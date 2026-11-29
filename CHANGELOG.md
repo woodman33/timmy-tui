@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `timmy mcp connect|close|sessions|tools|call|grep`: any MCP server as shell
+  commands, through the mcpc client the wire lane adopted (launched at the
+  pinned 0.6.0 via npx; `TIMMY_MCPC` overrides the launcher). Every `call`
+  seals one receipt on the `runs` stream that binds the session, the tool, a
+  hash of the arguments and a hash of the result. Raw arguments and raw
+  output are never written to the receipt.
+
 ## [2.0.0-rc.1] - 2026-10-06
 
 First release candidate for v2, published to npm's `next` channel. Everything
