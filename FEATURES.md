@@ -74,6 +74,7 @@ REACHABLE / CODED-UNMOUNTED / STUB-BROKEN.
 | receipts + verifyChain | REACHABLE | view 4 right card · `timmy_receipt_verify` |
 | companion server :4310 (SSE, /mission, /mission/escrows) | REACHABLE | browser http://127.0.0.1:4310 |
 | cmcp/mcporter bridge (lanes) | REACHABLE | view 5 · needs mcporter on PATH (present) |
+| MCP client verbs (mcpc 0.6.0) | REACHABLE | `timmy mcp connect\|tools\|call\|grep` · each `call` sealed on `runs` · needs npx or `TIMMY_MCPC` |
 
 Known cosmetic issue (2026-08-23): ink's TTY diff can clip the top chrome
 row on capture-heavy panels (views 5/6/9) after a view switch; content and
