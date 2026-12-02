@@ -43,7 +43,8 @@ const entry = (id: string) => catalog().entries.find((e) => e.id === id)!;
 describe('the integration catalog', () => {
   it('reads every registry and keeps each entry’s source', () => {
     const c = catalog();
-    expect(c.registries.map((r) => r.registry).sort()).toEqual(['apps', 'connectors', 'inventory', 'native', 'providers', 'spatial', 'vision', 'workflows']);
+    // round R20: the arsenal and the runtime profiles are read too (tests/arsenal.test.ts)
+    expect(c.registries.map((r) => r.registry).sort()).toEqual(['apps', 'arsenal', 'connectors', 'inventory', 'native', 'providers', 'runtimes', 'spatial', 'vision', 'workflows']);
     for (const r of c.registries) expect(r.error).toBeUndefined();
     for (const e of c.entries) {
       expect(e.sources.length).toBeGreaterThan(0);
