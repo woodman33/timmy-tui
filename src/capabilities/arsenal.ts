@@ -192,13 +192,16 @@ export const ARSENAL: readonly ArsenalTool[] = [
   // ── MCP, CLI and APIs ──
   {
     id: 'mcpc', name: 'mcpc (any MCP server as shell commands)', kind: 'mcp', purpose: 'mcp',
-    what: 'A shell MCP client: connect to a server once, then list and call its tools as commands. Each call is sealed as a receipt.',
-    find: mcpcFound, adapter: 'src/mcp/mcpc.ts', adapterNote: 'launches mcpc and seals each call',
+    what: 'A shell MCP client: connect to a server once, then list and call its tools as commands. Each call is sealed as a receipt, and refused when the server’s tool list no longer matches the one Timmy pinned on first sight.',
+    find: mcpcFound, adapter: 'src/mcp/mcpc.ts', adapterNote: 'launches mcpc, pins each session’s tool list (src/mcp/tool-pin.ts) and seals each call',
     operations: [
-      op('connect', 'Connect to a server and name the session', T, 'timmy mcp connect <server|config.json:entry> <@session>'),
-      op('tools', 'List a session’s tools', T, 'timmy mcp tools <@session>'),
-      op('call', 'Call a tool (sealed as a receipt: hashes only)', T, 'timmy mcp call <@session> <tool> [arg:=value ...]'),
+      op('connect', 'Connect to a server and name the session (its tool list is pinned on first sight)', T, 'timmy mcp connect <server|config.json:entry> <@session>'),
+      op('tools', 'List a session’s tools (a list that no longer matches its pin is not shown)', T, 'timmy mcp tools <@session>'),
+      op('call', 'Call a tool (sealed as a receipt: hashes only; refused when the list changed, or the tool is held)', T, 'timmy mcp call <@session> <tool> [arg:=value ...]'),
       op('grep', 'Search tools across sessions', T, 'timmy mcp grep <pattern>'),
+      op('pin', 'Review a session’s pinned tool list against the live one, and accept a change with your approval', T, 'timmy mcp pin <@session> [--accept <token>] [--json]'),
+      op('allow', 'Release a held tool (one whose name says it runs code, or one you hold) with your approval', T, 'timmy mcp allow <@session> <tool> [<token>]'),
+      op('hold', 'Hold a tool yourself', T, 'timmy mcp hold <@session> <tool>'),
     ],
     setup: 'install Node’s npx (mcpc is fetched by it), or point TIMMY_MCPC at another launcher',
     verified: mcpcVerified,

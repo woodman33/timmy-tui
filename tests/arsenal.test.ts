@@ -147,9 +147,11 @@ describe('the arsenal registry', () => {
     const yes = by(bare({ which: (p) => (p === 'npx' ? '/bin/npx' : null) })).get('arsenal:mcpc')!;
     expect(yes.states.installed.words).toMatch(/@apify\/mcpc@0\.6\.0/);
     expect(yes.states.callable.ok).toBe(true);
-    expect(yes.operations.map((o) => o.id)).toEqual(['connect', 'tools', 'call', 'grep']);
+    // connect, tools, call and grep go to mcpc; pin, allow and hold are the tool pin's own verbs (src/mcp/tool-pin-verbs.ts)
+    expect(yes.operations.map((o) => o.id)).toEqual(['connect', 'tools', 'call', 'grep', 'pin', 'allow', 'hold']);
     expect(yes.states.verified.ok).toBeNull();
-    const sealed = by(bare({ chain: () => [{ via: 'mcpc@0.6.0', status: 'failed', hash: 'sha256_aaaa' }, { via: 'mcpc@0.6.0', status: 'ok', hash: 'sha256_1234567890' }, { via: 'something else', status: 'ok' }] })).get('arsenal:mcpc')!;
+    // a receipt the tool pin sealed (a refusal, a pin, a release) is not a call that went through mcpc: it is never counted as one
+    const sealed = by(bare({ chain: () => [{ via: 'mcpc@0.6.0', status: 'failed', hash: 'sha256_aaaa' }, { via: 'mcpc@0.6.0', status: 'ok', hash: 'sha256_1234567890' }, { via: 'something else', status: 'ok' }, { via: 'timmy-mcp-pin@1', status: 'ok', hash: 'sha256_9999999999' }] })).get('arsenal:mcpc')!;
     expect(sealed.states.verified.ok).toBe(true);
     expect(sealed.states.verified.words).toMatch(/1 ok call sealed through mcpc.*12345678/);
     expect(by(bare({ chain: () => [{ via: 'mcpc@0.6.0', status: 'failed' }] })).get('arsenal:mcpc')!.states.verified.ok).toBe(false);

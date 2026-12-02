@@ -75,6 +75,7 @@ REACHABLE / CODED-UNMOUNTED / STUB-BROKEN.
 | companion server :4310 (SSE, /mission, /mission/escrows) | REACHABLE | browser http://127.0.0.1:4310 |
 | cmcp/mcporter bridge (lanes) | REACHABLE | view 5 · needs mcporter on PATH (present) |
 | MCP client verbs (mcpc 0.6.0) | REACHABLE | `timmy mcp connect\|tools\|call\|grep` · each `call` sealed on `runs` · needs npx or `TIMMY_MCPC` |
+| MCP tool pin (round R21) | REACHABLE | `timmy mcp pin\|allow\|hold` · a changed list, an unlisted tool or a held tool refuses the call (exit 20) · `bash scripts/mcp/pin-exercise.sh` (a scripted demonstration, run in a sandbox only) · docs/mcp-tool-pin.md |
 | integration catalog: arsenal and runtime profiles, by purpose and status (round R20) | REACHABLE | browser `/app` → Integrations · `GET /api/catalog` (`purposes`, `statuses`) · tests/arsenal.test.ts |
 
 Known cosmetic issue (2026-08-23): ink's TTY diff can clip the top chrome

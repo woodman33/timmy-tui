@@ -105,6 +105,7 @@ Commands:
   mcp status|inspect|probe  MCP wire visibility: mcpsnoop + mcp-probe (opt-in)
   mcp serve       Serve Timmy's MCP tools to any MCP client over stdio
   mcp connect|close|sessions|tools|call|grep  Any MCP server as shell commands (mcpc); every call is sealed as a receipt
+  mcp pin|allow|hold  The tool pin: a session's tool list is recorded on first sight; a changed list or a held tool refuses the call
   map             Open the Mission Map (vision server on :4336; --port N)
   export otio <run> | agentrun <job>  OTIO timeline or a portable .agentrun bundle
   epoch <n> [reason]  Rotate the receipt release epoch
@@ -919,6 +920,13 @@ if (command === 'mcp' && ['connect', 'close', 'sessions', 'tools', 'call', 'grep
   // `call` seals one receipt per tool call (hashes only, never raw args or output).
   const { mcpcMain } = await import('./mcp/mcpc.js');
   process.exit(mcpcMain(args.slice(1)));
+}
+
+if (command === 'mcp' && ['pin', 'allow', 'hold'].includes(args[1] ?? '')) {
+  // the operator's side of the tool pin (src/mcp/tool-pin.ts): review a session's pinned tool list against the live
+  // one, accept a changed list, release or hold a tool. Accepting and releasing each consume a `timmy approve` token.
+  const { pinMain } = await import('./mcp/tool-pin-verbs.js');
+  process.exit(pinMain(args.slice(1)));
 }
 
 if (command === 'mcp' && args[1] === 'serve') {
