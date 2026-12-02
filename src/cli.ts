@@ -104,6 +104,7 @@ Commands:
   doctor deps|network|hardware  Read-only posture checks (never auto-fixes)
   mcp status|inspect|probe  MCP wire visibility: mcpsnoop + mcp-probe (opt-in)
   mcp serve       Serve Timmy's MCP tools to any MCP client over stdio
+  mcp connect|close|sessions|tools|call|grep  Any MCP server as shell commands (mcpc); every call is sealed as a receipt
   map             Open the Mission Map (vision server on :4336; --port N)
   export otio <run> | agentrun <job>  OTIO timeline or a portable .agentrun bundle
   epoch <n> [reason]  Rotate the receipt release epoch
@@ -911,6 +912,13 @@ if (command === 'clip') {
   }
   console.error('Usage: timmy clip list | timmy clip run <id> | timmy clip replay <id>');
   process.exit(2);
+}
+
+if (command === 'mcp' && ['connect', 'close', 'sessions', 'tools', 'call', 'grep'].includes(args[1] ?? '')) {
+  // any MCP server as shell commands, through the mcpc client lanes/wire adopted;
+  // `call` seals one receipt per tool call (hashes only, never raw args or output).
+  const { mcpcMain } = await import('./mcp/mcpc.js');
+  process.exit(mcpcMain(args.slice(1)));
 }
 
 if (command === 'mcp' && args[1] === 'serve') {
