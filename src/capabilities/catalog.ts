@@ -12,6 +12,7 @@
  *   connectors  src/companion/connector-ops.ts       Treg's five words (given by the companion, each from a record)
  *   workflows   src/workflows/upmd.ts                the workflow runner (upmd) found the Workflows page's way
  *   spatial     src/spatial/tools.ts                 Brush, KIRI (Blender) and gsplat in the prepared spatial tools folder
+ *   opentools   src/opentools/registry.ts            the open command-line tools (the 2026-12-01 order): named and found, none routed yet
  *
  * Each entry keeps its source registry and namespaced id, its supported operations (with WHERE each can be started today),
  * the adapter that actually routes it, its setup blocker, and six facts kept apart:
@@ -34,6 +35,7 @@ import { locateNative, NATIVE_APPS, type NativeApp } from '../native/index.js';
 import { integrationCatalog } from '../vision/integrations/registry.js';
 import { findUpmd } from '../workflows/upmd.js';
 import { SPATIAL_TOOLS, spatialToolStates, type SpatialToolState } from '../spatial/tools.js';
+import { OPEN_TOOLS, openToolStates } from '../opentools/registry.js';
 import { readChain } from '../utils/receipts.js';
 import { whichOnPath } from './live.js';
 import type { Inventory, InventoryRow } from './inventory.js';
@@ -51,7 +53,7 @@ export const CATALOG_STATE_MEANS: Readonly<Record<CatalogState, string>> = {
 };
 
 export type CatalogKind = 'model' | 'tool' | 'mcp' | 'lane' | 'harness' | 'vision' | 'native' | 'provider' | 'app' | 'connector';
-export type CatalogRegistry = 'inventory' | 'lanes' | 'native' | 'vision' | 'providers' | 'apps' | 'connectors' | 'workflows' | 'spatial';
+export type CatalogRegistry = 'inventory' | 'lanes' | 'native' | 'vision' | 'providers' | 'apps' | 'connectors' | 'workflows' | 'spatial' | 'opentools';
 /** Where an operation can be started today: on the Workspace canvas (a node), in the Control Room, in the terminal, on its page. */
 export type OperationWhere = 'canvas' | 'control-room' | 'terminal' | 'page';
 
@@ -128,7 +130,7 @@ const F = (ok: boolean | null, words: string, source: string): CatalogFact => ({
 const SRC = {
   inventory: 'src/capabilities/inventory.ts', lanes: 'src/agent/lanes.ts', native: 'src/native/index.ts', vision: 'src/vision/integrations/registry.ts',
   providers: 'src/agent/provider-registry.ts', apps: 'src/companion/miniapps/registry.ts', connectors: 'src/companion/connector-ops.ts',
-  workflows: 'src/workflows/upmd.ts', spatial: 'src/spatial/tools.ts',
+  workflows: 'src/workflows/upmd.ts', spatial: 'src/spatial/tools.ts', opentools: 'src/opentools/registry.ts',
 } as const;
 const researched = (registry: CatalogRegistry): CatalogFact => F(true, `named in ${SRC[registry]}`, SRC[registry]);
 const notDiscovered = (how: string, source: string): CatalogFact => F(null, `not observed on this surface: ${how}`, source);
@@ -374,6 +376,35 @@ function spatialEntries(parts: CatalogParts): CatalogEntry[] {
   });
 }
 
+// ── open tools (the 2026-12-01 order) ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The open command-line tools: each named with its licence, source, control surface and boundary, and found by a PATH
+ * lookup. None has an adapter, so each is metadata only: never an operation, never callable, no receipt to match.
+ */
+function openToolEntries(parts: CatalogParts): CatalogEntry[] {
+  const which = parts.which ?? ((p: string) => whichOnPath(p, parts.env ?? process.env));
+  const states = new Map(openToolStates(which).map((s) => [s.id, s]));
+  return OPEN_TOOLS.map((t) => {
+    const st = states.get(t.id)!;
+    return {
+      id: `opentools:${t.id}`, name: t.name, kind: 'tool' as const,
+      sources: [{ registry: 'opentools' as const, id: t.id, file: SRC.opentools }],
+      operations: [],
+      adapter: null, metadataOnly: true,
+      setup: st.next,
+      states: {
+        researched: F(true, `${t.what} Licence: ${t.license} (${t.licenseFrom === 'homebrew' ? 'its Homebrew formula, 2026-12-01' : 'the project’s own statement'}). Control: ${t.control}. Boundary: ${t.boundary}.${t.caveat ? ` Note: ${t.caveat}.` : ''} Source: ${t.source}`, SRC.opentools),
+        installed: F(st.installed.ok, st.installed.words, 'openToolStates (src/opentools/registry.ts)'),
+        configured: F(st.configured.ok, st.configured.words, SRC.opentools),
+        discovered: notDiscovered('a program is looked up on the PATH, never run or listed live', SRC.opentools),
+        callable: F(false, st.callable.words, SRC.opentools),
+        verified: F(null, 'no receipt names it: nothing in Timmy runs it yet', SRC.opentools),
+      },
+    };
+  });
+}
+
 /** The catalog: every registry's entries, each fact from its own source. Nothing is run or contacted. */
 export function buildCatalog(parts: CatalogParts): Catalog {
   const registries: Catalog['registries'] = [];
@@ -393,6 +424,7 @@ export function buildCatalog(parts: CatalogParts): Catalog {
   else registries.push({ registry: 'connectors', file: SRC.connectors, entries: 0, error: 'Treg’s state was not given (the operator’s connection)' });
   take('workflows', () => [upmdEntry(parts)]);
   take('spatial', () => spatialEntries(parts));
+  take('opentools', () => openToolEntries(parts));
   return {
     schema: CATALOG_SCHEMA, readAt: new Date(parts.now ?? Date.now()).toISOString(), states: CATALOG_STATES, means: CATALOG_STATE_MEANS,
     read: 'files, settings, this project’s receipts and the host’s own state; nothing run, nothing contacted',

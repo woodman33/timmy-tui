@@ -10,7 +10,7 @@ import { projectQuery, useApp } from './store.js';
 import { Empty } from './ui.jsx';
 
 export const STATE_WORDS = Object.freeze({ researched: 'researched', installed: 'installed', configured: 'configured', discovered: 'discovered', callable: 'callable', verified: 'verified here' });
-const REGISTRY_WORDS = Object.freeze({ inventory: 'Capability inventory', lanes: 'Agent lanes', native: 'Native engines', vision: 'Vision adapters', providers: 'Providers', apps: 'Hosted apps', connectors: 'Connectors', workflows: 'Workflow runner' });
+const REGISTRY_WORDS = Object.freeze({ inventory: 'Capability inventory', lanes: 'Agent lanes', native: 'Native engines', vision: 'Vision adapters', providers: 'Providers', apps: 'Hosted apps', connectors: 'Connectors', workflows: 'Workflow runner', opentools: 'Open tools' });
 const KIND_WORDS = Object.freeze({ model: 'model', tool: 'tool', mcp: 'MCP', lane: 'lane', harness: 'harness', vision: 'vision', native: 'native', provider: 'provider', app: 'app', connector: 'connector' });
 export const SHOWS = Object.freeze([
   ['all', 'Everything'],

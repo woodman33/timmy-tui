@@ -79,7 +79,9 @@
 .tx-cat-marks span[data-state="callable"][data-ok="yes"] { color: var(--timmy-ui-accent, #8ABBE3); border-color: color-mix(in srgb, var(--timmy-ui-accent, #8ABBE3) 45%, transparent); }
 .tx-cat-row[data-metadata="yes"] .tx-cat-name { color: var(--timmy-ui-text-secondary, #C9CDD2); }
 .tx-cat-setup { margin: 0; font-size: 12px; color: var(--timmy-ui-text-secondary, #C9CDD2); overflow-wrap: anywhere; }
-.tx-cat-facts { grid-template-columns: 1fr; }
+/* one column that may shrink: app.css's two-column .ta-facts rule loads after this file and won the equal-specificity tie,
+   so every second fact sat in a column of no width on a phone (the 2026-12-01 open tools order found it) */
+.ta-facts.tx-cat-facts { grid-template-columns: minmax(0, 1fr); }
 .tx-cat-ops { margin: 6px 0 0; padding-left: 18px; font-size: 12px; display: grid; gap: 3px; }
 .tx-cat-pick { min-height: 30px; padding: 0 12px; }
 @media (max-width: 640px) { .tx-cat-marks { margin-left: 0; width: 100%; } }
