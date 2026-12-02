@@ -154,6 +154,12 @@ export const LANE_RUNNERS: Record<string, LaneRunner> = {
     blurb: 'procedural 3D · hython headless + MCP bridge',
     task: 'hython {task}',
   },
+  'reallusion-mcp': {
+    cmd: 'mcporter', label: 'Reallusion MCP', expected: 'mcporter',
+    install: 'npm i -g mcporter · PC side: rl-bridge/windows/setup.ps1, Mac side: rl-bridge/mac/setup.sh (woodman33/worker-publisher-app)',
+    blurb: 'iClone 8 + CC5 on the Windows PC · rl-bridge MCP over Tailscale (RLPy on the app main thread)',
+    task: 'mcporter call rl-bridge.{task}',
+  },
   openedit: {
     cmd: 'openedit', label: 'OpenEdit (OTIO editor)', expected: 'openedit',
     install: 'register OpenEdit CLI/MCP when available',
