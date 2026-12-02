@@ -59,7 +59,7 @@ export const PAGES = Object.freeze([
     lead: 'One canvas for this project: import any app’s results (images, video, meshes, scenes, drawings), wire them with Rive nodes and arrows, saved per project.',
     context: 'Selection' },
   { id: 'tools', group: 'tools', glyph: '⚙', title: 'Integrations', kicker: 'TOOLS / INTEGRATIONS',
-    lead: 'Every adapter in five words kept apart: installed, signed in, discovered, ran here, qualified.',
+    lead: 'Everything Timmy can use in one catalog, grouped by what it is for. Each entry says whether it can be called now, needs setup, or is only listed.',
     context: 'The selected tool' },
   // behind the WORKSPACES disclosure: the pages that feed the Workspace canvas
   { id: 'workflows', group: 'more', glyph: '⇶', title: 'Workflows', kicker: 'WORKSPACE / PLAN & RUN',

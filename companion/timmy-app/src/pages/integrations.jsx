@@ -4,7 +4,8 @@
 // Discover, a catalog search, the balance and a price preview are free; a paid call is proposed from a price preview, shows
 // its quote, and runs once only after Approve. The tldraw card puts a finished operation's result on the Canvas desk as a
 // note: the same host result, never a second way to call anything. No credential is ever on this page.
-import { CatalogList } from '../catalog.jsx';
+// Round R20 (2026-12-01): the one catalog of everything else is the page's first panel (pages/tools.jsx, src/catalog.jsx);
+// these two cards are the connectors that have controls of their own.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getJson, postJson } from '../api.js';
 import { placeOnCanvas, projectQuery, useApp } from '../store.js';
@@ -244,10 +245,6 @@ export function Integrations() {
     <div className="tx-int-grid">
       <TregCard data={data} reload={load} picked={picked} setPicked={setPicked} />
       <TldrawCard picked={op} />
-      <section className="tx-int-card tx-int-wide" aria-label="Every integration">
-        <p className="ta-context-k">EVERY INTEGRATION · ONE CATALOG</p>
-        <CatalogList />
-      </section>
     </div>
   );
 }
