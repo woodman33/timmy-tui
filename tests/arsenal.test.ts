@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ARSENAL, arsenalEntries, CADQUERY_SETUP, CLOUDFLARE_MCP_URL, runtimeEntries, RUNTIMES_COVERED, type ArsenalContext } from '../src/capabilities/arsenal.js';
-import { adapterModuleExists, buildCatalog, CATALOG_STATES } from '../src/capabilities/catalog.js';
+import { adapterModuleExists, buildCatalog, CATALOG_STATES, shippedVersion } from '../src/capabilities/catalog.js';
 import { inventory } from '../src/capabilities/inventory.js';
 import { PURPOSE_IDS, PURPOSE_OVERRIDE_IDS, purposeOf, STATUS_IDS, statusOf } from '../src/capabilities/purpose.js';
 import { AGENTS } from '../src/code-agents/index.js';
@@ -193,6 +193,25 @@ describe('the arsenal registry', () => {
     // no license key in the scope: the canvas still runs, and the page says the key is not set (never a value)
     expect(e('arsenal:tldraw').states.configured.ok).toBeNull();
     expect(e('arsenal:tldraw').status).toBe('callable');
+  });
+
+  it('a shipped package is found where npm put it: under this package, or beside it when it is hoisted', () => {
+    const files: Record<string, string> = {
+      '/pkg/checkout/node_modules/tldraw/package.json': '{"version":"5.5.2"}',
+      '/pkg/checkout/node_modules/@rive-app/canvas/package.json': '{"version":"2.37.8"}',
+      '/proj/node_modules/tldraw/package.json': '{"version":"5.5.2"}',
+      '/proj/node_modules/broken/package.json': 'not json',
+    };
+    const read = (f: string): string | undefined => files[f];
+    expect(shippedVersion('/pkg/checkout', 'tldraw', read)).toBe('5.5.2');
+    expect(shippedVersion('/pkg/checkout', '@rive-app/canvas', read)).toBe('2.37.8');
+    // a project install: this package is /proj/node_modules/timmy-tui, and its dependencies are its siblings
+    expect(shippedVersion('/proj/node_modules/timmy-tui', 'tldraw', read)).toBe('5.5.2');
+    expect(shippedVersion('/proj/node_modules/timmy-tui', 'broken', read)).toBeNull();
+    expect(shippedVersion('/pkg/checkout', 'not-there', read)).toBeNull();
+    // only a package name is read: nothing that could leave node_modules
+    for (const bad of ['../outside', 'a/b/c', '/etc/passwd', '@scope', '']) expect(shippedVersion('/pkg/checkout', bad, () => '{"version":"1.0.0"}'), bad).toBeNull();
+    expect(shippedVersion(undefined, 'tldraw', read)).toBeNull();
   });
 
   it('the CadQuery recipe’s setup line is the recipe module’s own', () => {

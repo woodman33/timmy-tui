@@ -36,7 +36,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { LANE_RUNNERS } from '../agent/lanes.js';
 import { auditProviders, getProviderRegistry, type ProviderId } from '../agent/provider-registry.js';
 import { locateNative, NATIVE_APPS, type NativeApp } from '../native/index.js';
@@ -398,6 +398,24 @@ function spatialEntries(parts: CatalogParts): CatalogEntry[] {
   });
 }
 
+/**
+ * The version of a package this Timmy ships with, read from that package's own package.json, or null. It is looked for where
+ * npm puts a dependency: under this package's node_modules (a checkout, a global install), else beside this package when
+ * this package is itself inside a node_modules folder (a project install, where dependencies are hoisted). A scoped name is
+ * two folders; a name of any other shape is not read.
+ */
+export function shippedVersion(root: string | undefined, pkg: string, read: (file: string) => string | undefined): string | null {
+  if (!root || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg)) return null;
+  const parent = dirname(root);
+  const places = [join(root, 'node_modules'), ...(basename(parent) === 'node_modules' ? [parent] : [])];
+  for (const place of places) {
+    const text = read(join(place, ...pkg.split('/'), 'package.json'));
+    if (text === undefined) continue;
+    try { const v = (JSON.parse(text) as { version?: unknown } | null)?.version; if (typeof v === 'string') return v; } catch { /* not a manifest: look in the next place */ }
+  }
+  return null;
+}
+
 /** What the arsenal reads by default: the PATH, files, this Timmy's own package and this project's receipts (each a seam). */
 function arsenalContext(parts: CatalogParts): ArsenalContext {
   const env = parts.env ?? process.env;
@@ -408,11 +426,7 @@ function arsenalContext(parts: CatalogParts): ArsenalContext {
     which: parts.which ?? ((p) => whichOnPath(p, env as NodeJS.ProcessEnv)),
     exists: (p) => existsSync(p),
     packaged: (rel) => packagedPath(rel, import.meta.url, { kind: 'file' }) !== undefined,
-    // a dependency's own package.json under this Timmy's node_modules (a scoped name is two folders); a name of any other shape is not read
-    version: (pkg) => {
-      if (!root || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg)) return null;
-      try { const v = (JSON.parse(readFileSync(join(root, 'node_modules', ...pkg.split('/'), 'package.json'), 'utf8')) as { version?: unknown }).version; return typeof v === 'string' ? v : null; } catch { return null; }
-    },
+    version: (pkg) => shippedVersion(root, pkg, (file) => { try { return readFileSync(file, 'utf8'); } catch { return undefined; } }),
     chain: () => (parts.cwd ? readChain('runs', parts.cwd) : []),
     ...parts.arsenal,
   };
