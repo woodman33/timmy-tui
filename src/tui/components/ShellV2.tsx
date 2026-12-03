@@ -334,6 +334,8 @@ export function ShellV2({ width = 120, agent, config, companionSync = true, intr
   const [swPick, setSwPick] = useState({ preset: 0, topology: 0, size: 0, budget: 0, judge: 0, policy: 0 });
   const [focusHarness, setFocusHarness] = useState('jcode');
   const [war2, setWar2] = useState<{ presets: w2.SwarmPreset[]; runs: w2.SwarmRun[]; nodes: w2.NodeStat[]; sbx: w2.SbxRun[]; ports: Record<string, string>; abilities: w2.AbilityRow[]; projects: w2.ProjectRow[] }>({ presets: [], runs: [], nodes: [], sbx: [], ports: {}, abilities: [], projects: [] });
+  const selectedSwarm = useRef<string | undefined>(undefined);
+  const swarmRoom = process.env.TIMMY_COMMANDER_ROOM ?? 'war-room';
   // chain-views-e6p2: [o] cross-links a swarm.run with its members + airgap
   const [chainLink, setChainLink] = useState<string | null>(null);
   // ui-next: the Signal game state (null when no checkpoint exists)
@@ -605,8 +607,9 @@ export function ShellV2({ width = 120, agent, config, companionSync = true, intr
           const res = w2.launchSwarm(pr, {
             topology: TOPOLOGIES[swPick.topology], size: swPick.size + 1,
             budgetUsd: BUDGETS[swPick.budget], judgeTier: JUDGES[swPick.judge], policy: POLICIES[swPick.policy],
-          }, sRef.current.input.trim() || `war room probe · ${pr.name}`, 'war-room');
-          setFlash(res.ok ? `swarm ${pr.name} launched · governor armed · panes materialized` : `swarm launch failed: ${res.note ?? 'unknown'}`);
+          }, sRef.current.input.trim() || `war room probe · ${pr.name}`, swarmRoom);
+          if (res.ok) selectedSwarm.current = res.runIdHint;
+          setFlash(res.ok ? `swarm ${pr.name} launched · worker started` : `swarm launch failed: ${res.note ?? 'unknown'}`);
           const nxt = { ...sRef.current, input: '' };
           sRef.current = nxt;
           setS(nxt);
@@ -614,8 +617,8 @@ export function ShellV2({ width = 120, agent, config, companionSync = true, intr
       }
       if (a === 'cmd-kill') {
         if (swarmOn) {
-          const r = w2.killSwarm('war-room');
-          setFlash(r.ok ? `swarm killed via governor · ${r.panes} pane(s) closed` : 'governor kill failed — see .timmy/runs');
+          const r = w2.killSwarm(swarmRoom, selectedSwarm.current);
+          setFlash(r.ok ? `cancellation requested · ${r.panes} pane(s) closed` : r.note ?? 'governor kill failed — see .timmy/runs');
         } else {
           warroom.killWar();
           setFlash('kill switch — war room session down');

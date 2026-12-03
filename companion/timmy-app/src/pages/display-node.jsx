@@ -333,7 +333,7 @@ const PRIMARY = {
     const r = await postJson(`/api/apps/card-lab/handoff${projectQuery()}`, { path: shape.props.path });
     say(r.ok ? `Sent to Image Analysis: run ${r.run}${r.receipt ? ` (handoff receipt ${String(r.receipt).slice(0, 12)})` : ''}.` : `Not sent: ${r.error || r.status}.`);
   } }),
-  video: (shape) => ({ label: 'Open in Video Breakdown', run: () => openApp('film-room') }),
+  video: (shape) => ({ label: 'Track people…', run: () => window.dispatchEvent(new CustomEvent('timmy:operation-for', { detail: { op: 'film-room.track-people', port: 'video', from: shape.id } })) }),
   model: () => ({ label: 'Open in 3D Model Studio', run: () => openApp('model-studio') }),
   html: (shape) => ({ label: `Open in ${appName(shape.props.app)}`, run: () => openApp(shape.props.app) }),
   rive: (shape) => ({ label: `Open in ${appName(shape.props.app)}`, run: () => openApp(shape.props.app) }),
@@ -371,6 +371,7 @@ function DisplayNode({ shape, editor }) {
               <MenuGroup label="This node">
                 {kind === 'model' || kind === 'splat' ? <><MenuItem close={close} disabled={!api} onSelect={() => api.fit()} data={{ 'data-act': 'fit' }}>{kind === 'splat' ? 'Fit the splat' : 'Fit the model'}</MenuItem><MenuItem close={close} disabled={!api} onSelect={() => api.reset()} data={{ 'data-act': 'reset' }}>Reset the view</MenuItem></> : null}
                 {kind === 'splat' ? <MenuItem close={close} onSelect={() => primary.run()} data={{ 'data-act': 'kiri' }} hint="a KIRI operation node beside it, its input connected">Crop and export with KIRI…</MenuItem> : null}
+                {kind === 'video' ? <MenuItem close={close} onSelect={() => openApp('film-room', '/')} data={{ 'data-act': 'video-breakdown' }}>Open Video Breakdown</MenuItem> : null}
                 {kind === 'video' || kind === 'rive' ? <><MenuItem close={close} disabled={!api} onSelect={() => api.play()} data={{ 'data-act': 'play' }}>Play</MenuItem><MenuItem close={close} disabled={!api} onSelect={() => api.pause()} data={{ 'data-act': 'pause' }}>Pause</MenuItem></> : null}
                 {kind === 'html' ? <MenuItem close={close} disabled={!api} onSelect={() => api.refresh()} data={{ 'data-act': 'refresh' }}>Reload the preview</MenuItem> : null}
                 <MenuItem close={close} onSelect={() => set({ panel: !shape.props.panel })} data={{ 'data-act': 'inspector' }}>{shape.props.panel ? 'Hide the inspector' : 'Show the inspector'}</MenuItem>

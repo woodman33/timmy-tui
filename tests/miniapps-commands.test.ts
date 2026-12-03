@@ -84,6 +84,33 @@ describe('timmy video and timmy animate through the C1 host (FAKE app)', () => {
     } finally { if (prev === undefined) delete process.env.TIMMY_HOME; else process.env.TIMMY_HOME = prev; }
   }, 60_000);
 
+  it('tracks a bounded range of the managed revision with scoped polling, cancellation and deliverable files', async () => {
+    const prev = process.env.TIMMY_HOME; process.env.TIMMY_HOME = env.TIMMY_HOME;
+    try {
+      const clip = join(box, 'track.mp4'); writeFileSync(clip, 'FAKE tracking sample');
+      const workspace = 'test:tracking';
+      lines.length = 0;
+      expect(await runVideoCli(['tracking-status', '--json'], io())).toBe(0);
+      expect(JSON.parse(lines.join(''))).toMatchObject({ available: true, profile: 'people' });
+      lines.length = 0;
+      expect(await runVideoCli(['import', clip, '--workspace', workspace, '--json'], io())).toBe(0);
+      const asset = JSON.parse(lines.join('')).result.result.asset;
+      const args = ['track', asset.id, '--workspace', workspace, '--first-frame', '3', '--frame-count', '4', '--json'];
+      lines.length = 0;
+      expect(await runVideoCli(args, io())).toBe(0);
+      const job = JSON.parse(lines.join('')).result;
+      expect(job).toMatchObject({ state: 'complete', workspaceId: workspace, request: { assetId: asset.id, sourceRevision: asset.sha256, firstFrame: 3, frameCount: 4 } });
+      expect(chain().at(-1)?.outputs?.map((f) => f.path.split('/').at(-1))).toEqual(['predictions.json', 'tracks.json']);
+      lines.length = 0;
+      expect(await runVideoCli([...args, '--revision', 'f'.repeat(64)], io())).toBe(1);
+      expect(lines.join('')).toContain('409');
+      lines.length = 0;
+      expect(await runVideoCli([...args, '--cancel-after', '0.05'], io())).toBe(130);
+      expect(chain().at(-1)).toMatchObject({ status: 'cancelled', outputs: [] });
+      expect(await runVideoCli(['track', asset.id, '--workspace', workspace, '--first-frame', '0', '--frame-count', '301'], io())).toBe(2);
+    } finally { if (prev === undefined) delete process.env.TIMMY_HOME; else process.env.TIMMY_HOME = prev; }
+  }, 60_000);
+
   it('timmy animate render: a failed export stays failed in its receipt; a good one is ok with its artifacts hashed; authoring commands need the hosted copy', async () => {
     const prev = process.env.TIMMY_HOME; process.env.TIMMY_HOME = env.TIMMY_HOME;
     try {

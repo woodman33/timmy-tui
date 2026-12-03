@@ -1,6 +1,7 @@
+import { OpenRouterRunBudget, parseSpendLimit } from './openrouter-budget.js';
 import { OpenRouterClient } from './openrouter-lean.js';
 import { tool } from '@openrouter/sdk/lib/tool.js';
-import { stepCountIs, maxCost } from '@openrouter/sdk/lib/stop-conditions.js';
+import { stepCountIs } from '@openrouter/sdk/lib/stop-conditions.js';
 import type { StreamableOutputItem } from '@openrouter/sdk/lib/stream-transformers.js';
 import { EventEmitter } from 'eventemitter3';
 import type { AgentEvents } from './events.js';
@@ -699,6 +700,11 @@ export class Agent extends EventEmitter<AgentEvents> {
       const c = checkRoute({ source: 'openrouter', model: modelId, role: 'turn' }, policy);
       if (!c.ok) return refusedBy(c);
     }
+    if (parseSpendLimit(this.config.maxCost) === 0) {
+      const error = 'OpenRouter health request skipped because the spending limit is zero.';
+      this.lastHealthError = error;
+      return { ok: false, error };
+    }
     const start = Date.now();
     try {
       this.logModelEvent('model.test.started', { modelId });
@@ -1006,20 +1012,31 @@ export class Agent extends EventEmitter<AgentEvents> {
         return local.fullText;
       }
 
+      let knownTransportCost = 0;
+      let missingTransportCost = false;
+      let toolTurnStarted = false;
+      const budget = new OpenRouterRunBudget(parseSpendLimit(this.config.maxCost), (cost, subtotal) => {
+        knownTransportCost = subtotal;
+        if (cost === null) missingTransportCost = true;
+      });
       const runCompletionWithModel = async (modelId: string, isFallback = false) => {
+        await budget.requireRemaining();
+        if (aborted()) throw cancelled();
         const result = this.client.callModel({
           model: modelId,
           instructions: this.config.instructions,
           input: history as any,
           tools: turnTools.length > 0 ? turnTools : undefined,
-          stopWhen: [
-            stepCountIs(this.config.maxSteps || 10),
-            maxCost(this.config.maxCost || 1),
-          ],
+          stopWhen: stepCountIs(this.config.maxSteps || 10),
+          onTurnStart: async () => {
+            await budget.requireRemaining();
+            if (aborted()) throw cancelled();
+            toolTurnStarted = true;
+          },
           ...(this.config.temperature !== undefined ? { temperature: this.config.temperature } : {}),
           // clamp: some providers (Meta) reject maxOutputTokens < 16
           ...(this.config.maxOutputTokens ? { maxOutputTokens: Math.max(16, this.config.maxOutputTokens) } : {}),
-        }, requestOptions);
+        }, requestOptions, budget);
 
         // What this request cost is what OpenRouter charged: the `cost` its usage reports on every
         // response of the tool loop, each counted once by its id (LIVE-01, ledger row 65: a flat
@@ -1063,8 +1080,9 @@ export class Agent extends EventEmitter<AgentEvents> {
         const sendCost = (complete: boolean): void => {
           if (costSent) return;
           costSent = true;
-          const total = [...charged.values()].reduce((sum, c) => sum + c, 0);
-          this.emit('cost:update', total, total, { complete: complete && unreported.size === 0 && charged.size > 0 });
+          // Transport totals can include rejected retry attempts absent from the SDK's completed-turn stream.
+          const total = Math.max(knownTransportCost, [...charged.values()].reduce((sum, c) => sum + c, 0));
+          this.emit('cost:update', total, total, { complete: complete && !missingTransportCost && unreported.size === 0 && charged.size > 0 });
         };
 
         this.emit('stream:start');
@@ -1132,6 +1150,8 @@ export class Agent extends EventEmitter<AgentEvents> {
         }
         } catch (err) {
           // What was charged before a cancel or a failure still counts, as a lower bound.
+          // Cancellation is immediate. The receipt retains only spend already confirmed.
+          if (!aborted()) await budget.settle();
           sendCost(false);
           if (aborted()) throw cancelled();
           throw err;
@@ -1153,6 +1173,7 @@ export class Agent extends EventEmitter<AgentEvents> {
         }
         // The full stream ends with the items stream; never wait on it for long.
         await Promise.race([collector, new Promise<void>((done) => { setTimeout(done, 1000).unref?.(); })]);
+        await budget.settle();
         sendCost(final !== undefined);
 
         this.modelHealthStatus = isFallback ? 'FALLBACK READY' : 'READY';
@@ -1179,6 +1200,7 @@ export class Agent extends EventEmitter<AgentEvents> {
         // is taken only under free-only or local-only, to the local model on this computer's Ollama that the policy allows
         // (R4 H103 D1c's last resort, said beside its answer and named in the receipt); with the policy off the turn ends with
         // the reason and the next step, and nothing else is asked.
+        if (toolTurnStarted || calls.size || streamed) throw err;
         const ollamaResult = guarded ? await this.tryOllamaLastResort(history, `${activeModel}: ${oneLine(sanitizedErr, 160)}`, policy) : null;
         if (ollamaResult) {
           executionResult = ollamaResult;

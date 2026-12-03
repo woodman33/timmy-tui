@@ -132,13 +132,13 @@ export const MINI_APPS: readonly MiniAppSpec[] = Object.freeze([
   },
   {
     id: 'film-room', title: 'Video Breakdown', kind: 'video',
-    lead: 'Video analysis: saved projects, clips, annotations and stats, with Airtable for data and notes.',
+    lead: 'Review video, annotate frames and track anonymous people in selected clips when the local tracking runtime is available.',
     availability: 'hostable',
     observed: {
       owner: 'Codex: Analyze NFL footage with AI',
-      revision: 'timmy-film-room adfb7a74 (theme completion; 143 tests, 24 browser checks and build at the owner, test parent and synthetic footage)',
-      observedAt: '2026-10-27',
-      next: 'Hosted as its owner built it, blank; the owner’s private project stays outside. Airtable and Roboflow need their own sign-ins here. Its ended jobs are sealed as Timmy receipts; `timmy video` (import, render, jobs) runs through the same host. Shared assets are still to map.',
+      revision: 'timmy-film-room ceb26c03 (local anonymous-person tracking, playback boxes and appearance clips; 152 passing app tests)',
+      observedAt: '2026-12-01',
+      next: 'Open Video Breakdown to import, review and render clips. Use timmy video tracking-status to check this installation for local anonymous-person tracking. Completed jobs have Timmy receipts. Cloud services require separate configuration.',
     },
     host: {
       sourceEnv: 'TIMMY_FILM_ROOM_DIR',
@@ -148,7 +148,7 @@ export const MINI_APPS: readonly MiniAppSpec[] = Object.freeze([
       // the owner's theme contract v1 (docs/Theme-Contract.md at 8c3cd19c): the exact parent origin in its environment, and
       // its timmy:theme-ready answered with the latest theme
       theme: { ready: true },
-      env: ({ port, dataDir, base, parentOrigin }) => envOf(base, ['FILMROOM_TLDRAW_LICENSE_FILE', 'FILMROOM_FFMPEG', 'FILMROOM_PYTHON', 'FILMROOM_MAX_UPLOAD_BYTES'], {
+      env: ({ port, dataDir, base, parentOrigin }) => envOf(base, ['FILMROOM_TLDRAW_LICENSE_FILE', 'FILMROOM_FFMPEG', 'FILMROOM_PYTHON', 'FILMROOM_TRACKING_PYTHON', 'FILMROOM_TRACKING_PYTHONPATH', 'FILMROOM_MAX_UPLOAD_BYTES'], {
         PORT: String(port), FILMROOM_DATA_DIR: dataDir, FILMROOM_THEME_PARENT_ORIGIN: parentOrigin,
       }),
       // its jobs/<id>.json: renders with their accepted outputs, ingests with their managed asset

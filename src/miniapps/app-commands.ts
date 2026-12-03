@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { hostProblem } from '../companion/miniapps/host.js';
 import { miniAppOf } from '../companion/miniapps/registry.js';
 import { openAppSession, waitFor, type AppSession } from '../companion/miniapps/session.js';
@@ -26,20 +27,25 @@ const without = (args: string[], ...names: string[]): string[] => { const out: s
 async function runJob(s: AppSession, o: { started: unknown; read: (id: string) => Promise<Record<string, unknown> | null>; ended: (j: Record<string, unknown> | null) => boolean; stateOf: (j: Record<string, unknown> | null) => string; cancel: (id: string) => Promise<void>; cancelAfterS?: number; out: Out; json: boolean; signal?: AbortSignal }): Promise<number> {
   const start = o.started as { id?: string; jobId?: string; error?: string } | null;
   const id = start?.jobId ?? start?.id;
-  if (!id) { o.out(`${s.spec.title} did not start the job: ${start?.error ?? 'no job id in its answer'}`); return 1; }
+  if (!id) { o.out(`${s.spec.title} did not start the job: ${start?.error ?? 'no job id in its answer'}`); await s.close(); return 1; }
   let cancelled = false;
   const doCancel = async () => { if (cancelled) return; cancelled = true; await o.cancel(id).catch(() => undefined); };
   const onSig = () => { void doCancel(); };
   process.once('SIGINT', onSig);
-  o.signal?.addEventListener('abort', onSig, { once: true });
+  if (o.signal?.aborted) onSig();
+  else o.signal?.addEventListener('abort', onSig, { once: true });
   const timer = o.cancelAfterS !== undefined ? setTimeout(() => { void doCancel(); }, o.cancelAfterS * 1000) : null;
   if (!o.json) o.out(`${s.spec.title} job ${id} started in ${s.project.name}.`);
-  const end = await waitFor(() => o.read(id), o.ended, 600_000);
-  if (timer) clearTimeout(timer);
-  process.removeListener('SIGINT', onSig);
-  // (the receipt: the app's own end word, sealed from its record once the record says it ended; then the worker stops)
-  await s.sealFor(id);
-  await s.close();
+  let end: Record<string, unknown> | null;
+  try {
+    end = await waitFor(() => o.read(id), o.ended, 600_000);
+    await s.sealFor(id);
+  } finally {
+    if (timer) clearTimeout(timer);
+    process.removeListener('SIGINT', onSig);
+    o.signal?.removeEventListener('abort', onSig);
+    await s.close();
+  }
   const receipts = s.receiptsOf(id);
   const state = o.stateOf(end);
   if (o.json) o.out(JSON.stringify({ app: s.spec.id, project: s.project.name, job: id, state, cancelRequested: cancelled, receipts, result: end }, null, 2));
@@ -53,40 +59,103 @@ async function runJob(s: AppSession, o: { started: unknown; read: (id: string) =
 
 const VIDEO_HELP = `timmy video: Video Breakdown (the Film Room app) through Timmy's mini-app host, in the active project
   status                         the app's capabilities here (ffmpeg, ffprobe, OpenTimelineIO, cloud: off)
-  assets                         the project's media
-  import <file>                  bring a video in (the app's own ingest job); prints the job's end and its receipt
+  assets                         the project's media and source hashes
+  tracking-status                local tracking profile, availability and frame limit
+  track <asset-id> --workspace <id> --first-frame <n> --frame-count <n> [--revision <sha256>]
+                                 track anonymous people in a managed clip; frame numbering starts at zero
+  import <file> [--workspace <id>]  bring a video in (the app's own ingest job); prints the job's end and its receipt
   render <asset-id> <manifest.json> [--reel] [--otio]
                                  cut clips (the app's render job); prints the job's end and its receipt
   jobs                           the project's video jobs as the app keeps them
-  job <id>                       one job, and the receipts Timmy sealed for it
-  --cancel-after <s>, Ctrl+C     on import and render: ask the app to cancel the job; its outcome is sealed as it ends
+  job <id> [--workspace <id>]    one job, and the receipts Timmy sealed for it
+  --cancel-after <s>, Ctrl+C     on import, track and render: ask the app to cancel the job; its outcome is sealed as it ends
   --json                         machine-readable answers
-No provider key or paid switch reaches the app (Airtable, Roboflow and Cloudflare stay off here).`;
+Tracking runs locally with the configured detector and Roboflow tracker. Hosted provider calls stay off.`;
 
 export async function runVideoCli(argv: string[], io: Io = {}): Promise<number> {
   const out = io.out ?? ((l) => console.log(l)); const err = io.err ?? ((l) => console.error(l));
-  const json = argv.includes('--json');
-  const cancelAfter = flag(argv, '--cancel-after');
-  const args = without(argv.filter((a) => a !== '--json'), '--cancel-after');
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: {
+      help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, reel: { type: 'boolean' }, otio: { type: 'boolean' },
+      workspace: { type: 'string' }, revision: { type: 'string' }, 'first-frame': { type: 'string' },
+      'frame-count': { type: 'string' }, 'cancel-after': { type: 'string' },
+    } });
+  } catch (e) { err(e instanceof Error ? e.message : 'Invalid video command.'); return 2; }
+  const { positionals: args, values } = parsed;
   const [op, a1, a2] = args;
-  if (!op || op === '--help' || op === '-h' || op === 'help') { out(VIDEO_HELP); return 0; }
+  const json = Boolean(values.json);
+  if (!op || values.help || op === 'help') { out(VIDEO_HELP); return 0; }
+  const workspace = values.workspace;
+  if (workspace !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(workspace) || workspace === 'legacy')) {
+    err('Use a Video Breakdown workspace ID.'); return 2;
+  }
+  const delay = values['cancel-after'] === undefined ? undefined : Number(values['cancel-after']);
+  if (delay !== undefined && (!Number.isFinite(delay) || delay < 0)) {
+    err('--cancel-after must be a nonnegative number of seconds.'); return 2;
+  }
+  const sha256 = /^[a-f0-9]{64}$/;
+  const firstFrame = Number(values['first-frame']), frameCount = Number(values['frame-count']);
+  if (op === 'track') {
+    if (!workspace || args.length !== 2 || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(a1 ?? '')) {
+      err('Track requires a managed asset ID and --workspace <id>.'); return 2;
+    }
+    if (!/^\d+$/.test(values['first-frame'] ?? '') || !Number.isSafeInteger(firstFrame) || firstFrame > 36000 ||
+        !/^\d+$/.test(values['frame-count'] ?? '') || !Number.isSafeInteger(firstFrame + frameCount) || frameCount < 1 || frameCount > 300) {
+      err('Set --first-frame to 0–36000 and --frame-count to 1–300.'); return 2;
+    }
+    if (values.revision !== undefined && !sha256.test(values.revision)) { err('--revision must be a SHA-256 source hash.'); return 2; }
+  }
   const env = io.env ?? process.env;
   const s = await openAppSession('film-room', { env });
   if ('error' in s) { err(s.error); return 2; }
   const done = async (code: number) => { await s.close(); return code; };
   const show = (v: unknown) => out(json ? JSON.stringify(v, null, 2) : JSON.stringify(v, null, 2));
   if (op === 'status') { const r = await s.request('GET', '/api/config'); show(r.json); return done(r.status === 200 ? 0 : 1); }
+  if (op === 'tracking-status') {
+    const r = await s.request('GET', '/api/tracking/config');
+    show(r.status === 404 ? { available: false, reason: 'This Video Breakdown installation has no tracking endpoint.' } : r.json);
+    return done(r.status === 200 ? 0 : 1);
+  }
+  const scope = workspace ? `?workspaceId=${encodeURIComponent(workspace)}` : '';
+  const headers: Record<string, string> = workspace ? { 'x-filmroom-workspace': workspace } : {};
   if (op === 'assets') { const r = await s.request('GET', '/api/assets'); show(r.json); return done(r.status === 200 ? 0 : 1); }
-  if (op === 'jobs') { const { APP_JOBS } = await import('../companion/miniapps/app-jobs.js'); show((await APP_JOBS['film-room']({ json: async () => null, dataDir: s.app.dataDir })).map((j) => ({ id: j.id, kind: j.kind, state: j.status, receipts: s.receiptsOf(j.id) }))); return done(0); }
-  if (op === 'job' && a1) { const r = await s.request('GET', `/api/jobs/${encodeURIComponent(a1)}`); show({ job: r.json, receipts: s.receiptsOf(a1) }); return done(r.status === 200 ? 0 : 1); }
-  const read = async (id: string) => (await s.request('GET', `/api/jobs/${encodeURIComponent(id)}`)).json as Record<string, unknown> | null;
+  if (op === 'jobs') {
+    if (workspace) { const r = await s.request('GET', '/api/jobs' + scope); show(r.json); return done(r.status === 200 ? 0 : 1); }
+    const { APP_JOBS } = await import('../companion/miniapps/app-jobs.js');
+    show((await APP_JOBS['film-room']({ json: async () => null, dataDir: s.app.dataDir })).map((j) => ({ id: j.id, kind: j.kind, state: j.status, receipts: s.receiptsOf(j.id) })));
+    return done(0);
+  }
+  const jobPath = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
+  if (op === 'job' && a1) {
+    const r = await s.request('GET', jobPath(a1) + scope);
+    show(r.status === 200 ? { job: r.json, receipts: s.receiptsOf(a1) } : r.json);
+    return done(r.status === 200 ? 0 : 1);
+  }
+  const read = async (id: string) => (await s.request('GET', jobPath(id) + scope)).json as Record<string, unknown> | null;
   const ended = (j: Record<string, unknown> | null) => !j || !['queued', 'running'].includes(String(j.state));
-  const cancel = async (id: string) => { await s.request('POST', `/api/jobs/${encodeURIComponent(id)}/cancel`, {}); };
-  const common = { read, ended, stateOf: (j: Record<string, unknown> | null) => String(j?.state ?? 'unknown'), cancel, cancelAfterS: cancelAfter ? Number(cancelAfter) : undefined, out, json, signal: io.signal };
+  const cancel = async (id: string) => { await s.request('POST', jobPath(id) + '/cancel' + scope, {}, headers); };
+  const common = { read, ended, stateOf: (j: Record<string, unknown> | null) => String(j?.state ?? 'unknown'), cancel, cancelAfterS: delay, out, json, signal: io.signal };
+  if (op === 'track' && a1) {
+    let sourceRevision = values.revision;
+    if (sourceRevision === undefined) {
+      const r = await s.request('GET', '/api/assets');
+      const list = r.json as { assets?: Array<{ id: string; sha256?: string }> } | null;
+      sourceRevision = list?.assets?.find((a) => a.id === a1)?.sha256;
+      if (r.status !== 200 || !sourceRevision || !sha256.test(sourceRevision)) {
+        err('The managed asset has no readable source revision. Check timmy video assets.'); return done(1);
+      }
+    }
+    const r = await s.request('POST', '/api/tracking/jobs', { assetId: a1, workspaceId: workspace, sourceRevision, firstFrame, frameCount }, headers);
+    if (r.status !== 202) {
+      err(`Video Breakdown refused tracking (${r.status}): ${(r.json as { error?: string } | null)?.error ?? 'tracking is unavailable'}`); return done(1);
+    }
+    return runJob(s, { ...common, started: r.json });
+  }
   if (op === 'import' && a1) {
     const file = resolve(a1);
     if (!existsSync(file)) { err(`No such file: ${a1}`); return done(2); }
-    const r = await s.request('POST', `/api/assets?name=${encodeURIComponent(basename(file))}`, readFileSync(file), { 'content-type': 'application/octet-stream' });
+    const r = await s.request('POST', `/api/assets?name=${encodeURIComponent(basename(file))}`, readFileSync(file), { 'content-type': 'application/octet-stream', ...headers });
     if (r.status >= 400) { err(`Video Breakdown refused the import (${r.status}): ${(r.json as { error?: string } | null)?.error ?? ''}`); return done(1); }
     return runJob(s, { ...common, started: r.json });
   }
@@ -103,7 +172,7 @@ export async function runVideoCli(argv: string[], io: Io = {}): Promise<number> 
       (manifest as Record<string, unknown>).asset = { id: chosen.id, name: chosen.name, ...(chosen.sha256 ? { sha256: chosen.sha256 } : {}) };
       if (!json) out(`The manifest names no asset: the chosen one (${chosen.name ?? chosen.id}) is named in it, as Video Breakdown asks.`);
     }
-    const r = await s.request('POST', '/api/render-jobs', { assetId: a1, manifest, ...(args.includes('--reel') ? { reel: true } : {}), ...(args.includes('--otio') ? { otio: true } : {}) });
+    const r = await s.request('POST', '/api/render-jobs', { assetId: a1, manifest, ...(values.reel ? { reel: true } : {}), ...(values.otio ? { otio: true } : {}) }, headers);
     if (r.status >= 400) { err(`Video Breakdown refused the render (${r.status}): ${(r.json as { error?: string } | null)?.error ?? ''}`); return done(1); }
     return runJob(s, { ...common, started: r.json });
   }

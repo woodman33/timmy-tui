@@ -1,3 +1,5 @@
+// Round R20 (2026-12-01): the Integrations view opens with the one catalog (src/catalog.jsx), grouped by purpose with one
+// status per entry; the connector cards and the setup inventory follow it. Panel ids, the page id and the rail are unchanged.
 // R12 (the finish brief): Tools & integrations — what Timmy can use, in the inventory's three words kept apart (available: the
 // files are here · configured: the key, setting or address is set · exercised: a receipt of a real run exists; installed is
 // not working, AGENTS.md §8), and the MCP inspector: list a server's tools through one of the two routes, check the arguments
@@ -11,6 +13,7 @@ import { Page, Panel } from '../shell.jsx';
 import { goTo, projectQuery, useApp } from '../store.js';
 import { Button, Empty, Facts, StateWord, clock, day } from '../ui.jsx';
 import { ConfigureRow, isConfigured, readInventory, useInventory } from '../configure.jsx';
+import { CatalogList } from '../catalog.jsx';
 import { Integrations } from './integrations.jsx';
 import './tools.css';
 
@@ -262,7 +265,7 @@ export default function ToolsPage({ view = 'integrations' }) {
       : (
         <>
           <p className="tx-tools-title">Nothing selected</p>
-          <p className="ta-muted">Select a capability’s name to see its three facts (available, configured, exercised) and where each was read, or a call to see its answer and receipt.</p>
+          <p className="ta-muted">The catalog answers “what can I use, and can I use it now?”. To set something up, select its name under Set up on this computer: its three facts (available, configured, exercised) and where each was read appear here.</p>
           {routes.length ? (
             <>
               <p className="ta-context-k">THE TWO MCP ROUTES</p>
@@ -318,10 +321,15 @@ export default function ToolsPage({ view = 'integrations' }) {
       actions={<Button onClick={() => loadInv(true)}>Read this computer again</Button>}
       band={[configuredBand, serversBand]}
       context={context}>
-      <Panel id="integrations" kicker="INTEGRATIONS" title="Treg and the Canvas: installed, signed in, discovered, ran here, qualified">
+      {/* Round R20: one order for the page. First everything Timmy can use, found by what it is for and whether it can be
+          used now; then the two connectors that have controls of their own; then where a key, setting or address is set. */}
+      <Panel id="catalog" kicker="EVERYTHING TIMMY CAN USE" title="One catalog, grouped by what each thing is for">
+        <CatalogList />
+      </Panel>
+      <Panel id="integrations" kicker="CONNECTORS WITH THEIR OWN CONTROLS" title="Treg and the Canvas: installed, signed in, discovered, ran here, qualified">
         <Integrations />
       </Panel>
-      <Panel id="inventory" kicker="WHAT TIMMY CAN USE" title="Capabilities on this computer">
+      <Panel id="inventory" kicker="SET UP ON THIS COMPUTER" title="Keys, settings and addresses, by kind">
         <Inventory inv={inv} group={group} setGroup={setGroup} picked={picked} pick={(id) => { setCall(null); setPicked(id); }} />
       </Panel>
     </Page>

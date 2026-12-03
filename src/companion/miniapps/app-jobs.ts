@@ -130,10 +130,20 @@ export function filmRoomJobs(jobs: unknown[]): FinishedAppJob[] {
         if (typeof v === 'string' && v.startsWith(prefix) && SAFE.test(v.slice(prefix.length).split('?')[0]!)) urls.add(v.split('?')[0]!);
         else if (v && typeof v === 'object') for (const x of Object.values(v)) visit(x);
       };
-      visit(o.result);
+      if (o.type === 'tracking') {
+        // Tracking artifacts are local JSON belonging to this job, source and workspace.
+        if (scope && str(o.result.sourceRevision) && /^[a-f0-9]{64}$/.test(o.result.sourceRevision)) {
+          for (const [key, name] of [['tracksUrl', 'tracks.json'], ['predictionsUrl', 'predictions.json']] as const) {
+            const url = prefix + name;
+            if (o.result[key] === url || o.result[key] === url + scope) urls.add(url);
+          }
+        }
+      } else {
+        visit(o.result);
+      }
       for (const u of [...urls].sort()) files.push({ name: `${o.id}/${u.slice(prefix.length)}`, path: u + scope });
       const asset = (o.result as { asset?: { id?: unknown; name?: unknown } }).asset;
-      if (asset && str(asset.id) && /^[a-f0-9-]{36}$/.test(asset.id)) files.push({ name: `assets/${asset.id}/${str(asset.name) && SAFE.test(asset.name) ? asset.name : 'media'}`, path: `/api/assets/${asset.id}/media` });
+      if (o.type !== 'tracking' && asset && str(asset.id) && /^[a-f0-9-]{36}$/.test(asset.id)) files.push({ name: `assets/${asset.id}/${str(asset.name) && SAFE.test(asset.name) ? asset.name : 'media'}`, path: `/api/assets/${asset.id}/media` });
     }
     const kind = str(o.type) ? o.type : 'job';
     return [{ id: o.id, kind, status: o.state, outcome: FILM[o.state]!, label: kind, ...errorOf(o.error), files, raw: j }];

@@ -13,6 +13,7 @@
  * 1.x otherwise takes OPENROUTER_BASE_URL from the environment, which would send the key and every turn somewhere the route
  * policy never sees.
  */
+import type { OpenRouterRunBudget } from './openrouter-budget.js';
 import type { OpenRouter } from '@openrouter/sdk';
 import { OpenRouterCore } from '@openrouter/sdk/core.js';
 import { callModel } from '@openrouter/sdk/funcs/call-model.js';
@@ -20,12 +21,18 @@ import { callModel } from '@openrouter/sdk/funcs/call-model.js';
 export interface LeanClientOptions { apiKey: string; serverURL?: string }
 
 /** The SDK's core client with its `callModel` (typed as `OpenRouter['callModel']`; the type import costs nothing at run time). */
+type BudgetedCall = (request: Parameters<OpenRouter['callModel']>[0], options: Parameters<OpenRouter['callModel']>[1],
+  budget: OpenRouterRunBudget) => ReturnType<OpenRouter['callModel']>;
+
 export class OpenRouterClient {
   readonly core: OpenRouterCore;
-  readonly callModel: OpenRouter['callModel'];
+  readonly callModel: OpenRouter['callModel'] & BudgetedCall;
   constructor(o: LeanClientOptions) {
-    const core = new OpenRouterCore({ apiKey: o.apiKey, ...(o.serverURL ? { serverURL: o.serverURL } : { server: 'production' as const }) });
-    this.core = core;
-    this.callModel = ((request: Parameters<OpenRouter['callModel']>[0], options?: Parameters<OpenRouter['callModel']>[1]) => callModel(core, request, options)) as OpenRouter['callModel'];
+    const settings = { apiKey: o.apiKey, ...(o.serverURL ? { serverURL: o.serverURL } : { server: 'production' as const }) };
+    this.core = new OpenRouterCore(settings);
+    this.callModel = ((request: Parameters<OpenRouter['callModel']>[0], options?: Parameters<OpenRouter['callModel']>[1], budget?: OpenRouterRunBudget) => {
+      const core = budget ? new OpenRouterCore({ ...settings, httpClient: budget.transport, retryConfig: { strategy: 'none' } }) : this.core;
+      return callModel(core, request, options);
+    }) as OpenRouter['callModel'] & BudgetedCall;
   }
 }

@@ -5,8 +5,10 @@
 // (swarm.mjs run/kill, tmux panes). Nothing is reimplemented: the presets are
 // parsed from the committed .cue files, the run facts from the run JSONs the
 // runtime wrote, the node facts from node.* receipts.
-import { existsSync, createWriteStream, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, openSync, closeSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { edgeRunnable, reserveJob, roomJobs, cancelJob, isCancelled, finishJob, isFinished } from '../../lanes/swarm/job-control.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readProject, PROJECTS_ROOT } from '../../fleet/harness-menu.mjs';
 import { WAR_SESSION } from './warroom.js';
@@ -254,40 +256,50 @@ export function launchSwarm(preset: SwarmPreset, over: { topology: string; size:
   };
   const dir = join(root(), '.timmy', 'swarm');
   mkdirSync(dir, { recursive: true });
-  const specPath = join(dir, `launch-${Date.now().toString(36)}.json`);
+  const demo = process.env.TIMMY_DEMO === '1';
+  const job = demo ? null : reserveJob(root(), room, edgeRunnable(spec));
+  const id = job?.id ?? randomUUID();
+  const specPath = join(dir, `launch-${id}.json`);
   writeFileSync(specPath, JSON.stringify(spec, null, 1));
-  // timmy demo: the scripted session must never spawn a real swarm
-  if (process.env.TIMMY_DEMO === '1') return { ok: true, note: 'demo: spec written, no spawn', specPath };
-  const log = join(root(), '.timmy', 'runs', `swarm-launch-${Date.now().toString(36)}.log`);
-  mkdirSync(join(root(), '.timmy', 'runs'), { recursive: true });
-  const child = spawn('node', [join(root(), 'lanes', 'swarm', 'swarm.mjs'), 'run', specPath, task, '--room', room], {
-    detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const out = createWriteStream(log);
-  child.stdout?.pipe(out); child.stderr?.pipe(out);
-  child.unref();
-  // materialize a pane per harness member, sized by activity like the rest
-  for (const m of members.filter(x => x.kind === 'harness' && x.harness)) {
-    if (tmux(['has-session', '-t', WAR_SESSION]).status !== 0) break;
-    tmux(['split-window', '-t', `${WAR_SESSION}:0`, '-d', '-l', '4', `${harnessCmd(String(m.harness))}`]);
-    const ps = tmux(['list-panes', '-t', `${WAR_SESSION}:0`, '-F', '#{pane_id}']);
-    const last = ps.out.trim().split('\n').pop();
-    if (last) tmux(['select-pane', '-t', last, '-T', `sw:${m.id}:${m.harness}`]);
+  if (!job) return { ok: true, note: 'demo: spec written, no spawn', specPath };
+
+  const logs = join(root(), '.timmy', 'runs');
+  mkdirSync(logs, { recursive: true });
+  const fd = openSync(join(logs, `swarm-launch-${id}.log`), 'ax', 0o600);
+  try {
+    const child = spawn(process.execPath, ['--import', 'tsx', join(root(), 'lanes', 'swarm', 'swarm.mjs'), 'run', specPath, task, '--room', room, '--launch-id', id], {
+      cwd: root(), detached: true, stdio: ['ignore', fd, fd],
+    });
+    child.on('error', () => finishJob(job, 1));
+    if (!child.pid) return { ok: false, note: 'swarm worker failed to start', specPath };
+    child.unref();
+  } finally {
+    closeSync(fd);
   }
-  return { ok: true, specPath };
+
+  for (const member of members) {
+    if (member.kind !== 'harness' || !member.harness || !/^(jcode|opencode|pi|hermes|openhands|minds)$/.test(member.harness)) continue;
+    if (isCancelled(job) || tmux(['has-session', '-t', WAR_SESSION]).status !== 0) break;
+    const split = tmux(['split-window', '-t', `${WAR_SESSION}:0`, '-d', '-l', '4', '-P', '-F', '#{pane_id}', harnessCmd(member.harness)]);
+    const pane = split.out.trim();
+    if (split.status !== 0 || !/^%[0-9]+$/.test(pane)) continue;
+    if (tmux(['set-option', '-p', '-t', pane, '@timmy_swarm_job', id]).status !== 0 || isCancelled(job)) {
+      tmux(['kill-pane', '-t', pane]);
+      continue;
+    }
+    tmux(['select-pane', '-t', pane, '-T', `sw:${member.id}:${member.harness}`]);
+  }
+  return { ok: true, specPath, runIdHint: id };
 }
 
-/** [X] — the whole swarm dies through the governor's kill file, then its panes. */
-export function killSwarm(room: string): { ok: boolean; panes: number } {
+/** Recover jobs from their room on disk and panes from their private tmux option. */
+export function killSwarm(room: string, id?: string): { ok: boolean; panes: number; note?: string } {
   if (process.env.TIMMY_DEMO === '1') return { ok: true, panes: 0 };
-  const r = spawnSync('node', [join(root(), 'lanes', 'swarm', 'swarm.mjs'), 'kill', '--room', room], { encoding: 'utf8', timeout: 20000 });
-  let killed = 0;
-  if (tmux(['has-session', '-t', WAR_SESSION]).status === 0) {
-    const ps = tmux(['list-panes', '-t', `${WAR_SESSION}:0`, '-F', '#{pane_id}|#{pane_title}']);
-    for (const line of ps.out.trim().split('\n')) {
-      const [id, title] = line.split('|');
-      if (id && String(title).startsWith('sw:')) { tmux(['kill-pane', '-t', id]); killed += 1; }
-    }
+  const jobs = roomJobs(root(), room).filter(j => id ? j.id === id : !isFinished(j));
+  if (jobs.length !== 1) {
+    return { ok: false, panes: 0, note: jobs.length ? 'multiple active swarms; select a run with timmy swarm kill --room <room> --run-id <id>' : 'no matching swarm in this room' };
   }
-  return { ok: r.status === 0, panes: killed };
+  const job = jobs[0];
+  if (job.edge) return { ok: false, panes: 0, note: 'remote run: timmy swarm kill --edge --room <room> stops the entire edge room' };
+  return { ok: true, panes: cancelJob(job) };
 }

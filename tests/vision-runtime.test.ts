@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getVisionStatus, listLearningCandidates, listVisionEvents, queryCloudVisionEvents,
   recordVisionFeedback, runVisionInspection, syncVisionEvent, type VisionRunner,
 } from '../src/vision/runtime.js';
+import { callVisionTool, VISION_TOOLS } from '../src/vision/mcp.js';
 import { imageHash, visionHash } from '../src/vision/store.js';
 import { readChain, verifyChain } from '../src/utils/receipts.js';
 
@@ -41,6 +42,55 @@ describe('vision orchestration unit contracts with an injected SDK runner (not r
     expect(status.reasons).toContain('The configured Workflow is unavailable: its runtime has not qualified sink controls. Select a single model or a qualified Workflow runtime.');
     expect(runner.mock.calls.map(call => call[0].action)).toEqual(['probe']);
     expect(readChain('runs', dir)).toEqual([]);
+  });
+
+  it.each([
+    ['http', 'http://127.11.12.13:9001', 'loopback_endpoint', 'http_to_loopback'],
+    ['http', 'http://[::1]:9001', 'loopback_endpoint', 'http_to_loopback'],
+    ['http', 'https://127.example.com', 'configured_host', 'http_to_configured_host'],
+    ['http', 'https://worker.internal', 'configured_host', 'http_to_configured_host'],
+    ['library', 'https://unused.example', 'library_process', 'local_file'],
+  ])('describes the configured first hop for %s %s', async (runtime, url, executionLocation, imageTransfer) => {
+    const options = { dir, env: { ...env, TIMMY_VISION_RUNTIME: runtime, TIMMY_VISION_SERVER_URL: url }, runner: mockRunner() };
+    const status = await getVisionStatus(options);
+    expect(status.configuredRoute).toEqual({ executionLocation, imageTransfer });
+    const result = await runVisionInspection({ imageBase64: PNG }, options);
+    expect(result.event?.provenance).toMatchObject({ configuredRoute: status.configuredRoute, workflowRevisionStatus: 'not_applicable' });
+  });
+
+  it('rejects mismatched, missing, or malformed inline definitions before reading the image or invoking the runner', async () => {
+    const options = { dir, env, runner: mockRunner() };
+    const expectedSpecificationHash = '0'.repeat(64);
+    for (const request of [{ specification: { x: 1 } }, { workflowId: 'latest' }, { specification: [] }]) {
+      const result = await runVisionInspection({ ...request, imagePath: 'missing', expectedSpecificationHash } as Parameters<typeof runVisionInspection>[0], options);
+      expect(result).toMatchObject({ ok: false, state: 'invalid_request', note: expect.stringContaining('Workflow definition') });
+    }
+    expect(options.runner).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, '.timmy'))).toBe(false);
+  });
+
+  it('records a pinned inline request while the shipped bridge refuses Workflow inference and ignores the project script', async () => {
+    const schema = VISION_TOOLS.find(tool => tool.name === 'timmy_vision_inspect')!.inputSchema.properties;
+    expect(schema).toMatchObject({ specification: { type: 'object' }, expectedSpecificationHash: { type: 'string' }, imageInput: { type: 'string' } });
+    mkdirSync(join(dir, 'scripts'));
+    writeFileSync(join(dir, 'scripts', 'vision-bridge.py'), 'raise AssertionError("untrusted project bridge executed")');
+    writeFileSync(join(dir, 'sample.png'), Buffer.from(PNG, 'base64'));
+    const previous = process.cwd();
+    try {
+      process.chdir(dir);
+      vi.stubEnv('TIMMY_VISION_RUNTIME', 'http');
+      vi.stubEnv('TIMMY_VISION_SERVER_URL', 'http://localhost:9001');
+      vi.stubEnv('TIMMY_VISION_PYTHON', 'python3');
+      vi.stubEnv('ROBOFLOW_API_KEY', env.ROBOFLOW_API_KEY);
+      const expectedSpecificationHash = visionHash({ steps: [], version: '1.0' });
+      const result = await callVisionTool('timmy_vision_inspect', {
+        imagePath: 'sample.png', imageInput: 'photo', specification: { version: '1.0', steps: [] }, expectedSpecificationHash,
+      });
+      expect(result).toMatchObject({ ok: false, state: 'not_available', note: expect.stringContaining('sink'),
+        event: { state: 'failed', provenance: { specificationHash: expectedSpecificationHash, workflowRevisionStatus: 'inline_sha256',
+        configuredRoute: { executionLocation: 'loopback_endpoint', imageTransfer: 'http_to_loopback' } } } });
+      expect(verifyChain('runs', dir).ok).toBe(true);
+    } finally { process.chdir(previous); vi.unstubAllEnvs(); }
   });
 
   it('refuses an unconfigured request before starting a model', async () => {
@@ -98,6 +148,8 @@ describe('vision orchestration unit contracts with an injected SDK runner (not r
     const runner = mockRunner();
     const result = await runVisionInspection({ imageBase64: PNG, workflowId: 'selected-workflow' }, { dir, env, runner });
     expect(result.ok).toBe(true);
+    expect(result.event?.provenance.workflowRevisionStatus).toBe('unknown');
+    expect(result.event?.provenance.specificationHash).toBeUndefined();
     expect(runner.mock.calls[0][0]).toMatchObject({ workflowId: 'selected-workflow', workspace: 'timmy' });
     expect(runner.mock.calls[0][0]).not.toHaveProperty('modelId');
   });

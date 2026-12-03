@@ -42,7 +42,7 @@ type Env = Record<string, string | undefined>;
 /** A port's type: what a display node of the Workspace carries (./display-node.jsx kinds), or a scene file. */
 export type PortType = 'image' | 'video' | 'model' | 'html' | 'svg' | 'rive' | 'animate-scene' | 'splat' | 'dataset' | 'file';
 export interface Port { name: string; label: string; type: PortType; required: boolean; accepts: string[] }
-export interface Param { name: string; label: string; kind: 'choice' | 'number' | 'text'; choices?: string[]; min?: number; max?: number; maxLength?: number; default: string | number }
+export interface Param { name: string; label: string; kind: 'choice' | 'number' | 'text'; choices?: string[]; min?: number; max?: number; integer?: boolean; maxLength?: number; default: string | number }
 export interface OperationSpec {
   id: string; app: string; label: string; lead: string;
   inputs: Port[]; params: Param[]; outputs: Array<{ name: string; label: string; type: PortType }>;
@@ -77,6 +77,18 @@ export const OPERATIONS: readonly OperationSpec[] = Object.freeze([
     outputs: [{ name: 'artifacts', label: 'Artifacts', type: 'file' }],
     adapter: 'Timmy Animate: POST /api/jobs (GET /api/jobs/:id, POST /api/jobs/:id/cancel)',
     heavy: 'runs Blender on this computer',
+  },
+  {
+    id: 'film-room.track-people', app: 'film-room', label: 'Track people in a shot',
+    lead: 'Find anonymous appearances in one continuous camera shot using local person detection and Roboflow BoT-SORT.',
+    inputs: [{ name: 'video', label: 'Video', type: 'video', required: true, accepts: ['mp4', 'webm', 'mov', 'm4v'] }],
+    params: [
+      { name: 'firstFrame', label: 'First frame (from 0)', kind: 'number', integer: true, min: 0, max: 36000, default: 0 },
+      { name: 'frameCount', label: 'Frame count', kind: 'number', integer: true, min: 1, max: 300, default: 60 },
+    ],
+    outputs: [{ name: 'tracks', label: 'Track timeline', type: 'file' }, { name: 'predictions', label: 'Frame observations', type: 'file' }],
+    adapter: 'Video Breakdown local tracking job (POST /api/tracking/clip)',
+    heavy: 'processes video frames on this computer',
   },
   // the spatial tools (2026-10-28): 3D Model Studio's splat work, run as Timmy's own jobs (src/spatial/jobs.ts)
   {
@@ -164,7 +176,14 @@ export function checkParams(op: OperationSpec, raw: unknown): { problems: string
   for (const prm of op.params) {
     const v = params[prm.name] ?? prm.default;
     if (prm.kind === 'choice') { if (typeof v !== 'string' || !prm.choices!.includes(v)) problems.push(`${prm.label}: choose one of ${prm.choices!.join(', ')}.`); else out[prm.name] = v; }
-    else if (prm.kind === 'number') { const n = Number(v); if (!Number.isFinite(n) || n < prm.min! || n > prm.max!) problems.push(`${prm.label}: ${prm.min}–${prm.max}.`); else out[prm.name] = n; }
+    else if (prm.kind === 'number') {
+      const n = Number(v);
+      if (prm.integer && ((typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) || !Number.isSafeInteger(n))) {
+        problems.push(`${prm.label}: enter a whole number.`);
+      } else if (!Number.isFinite(n) || n < prm.min! || n > prm.max!) {
+        problems.push(`${prm.label}: ${prm.min}–${prm.max}.`);
+      } else out[prm.name] = n;
+    }
     else { const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; if (t.length > (prm.maxLength ?? 200)) problems.push(`${prm.label}: at most ${prm.maxLength} characters.`); else out[prm.name] = t; }
   }
   for (const k of Object.keys(params)) if (!op.params.some((p) => p.name === k)) problems.push(`${op.label} has no parameter ${JSON.stringify(k).slice(0, 40)}.`);
@@ -177,14 +196,45 @@ export type RunState = 'queued' | 'running' | 'held' | 'failed' | 'cancelled' | 
 const TERMINAL: ReadonlySet<RunState> = new Set(['failed', 'cancelled', 'completed', 'interrupted']);
 export interface AppJobView { state: RunState; appWord: string; progress: number | null; error?: string }
 interface Adapter {
-  start(app: HostedApp, v: Validation, label: string): Promise<{ job: string } | { error: string }>;
-  read(app: HostedApp, job: string): Promise<AppJobView | null>;
-  cancel(app: HostedApp, job: string): Promise<void>;
+  start(app: HostedApp, v: Validation, label: string, workspace: string | undefined): Promise<{ job: string } | { error: string }>;
+  read(app: HostedApp, job: string, workspace: string | undefined): Promise<AppJobView | null>;
+  cancel(app: HostedApp, job: string, workspace: string | undefined): Promise<void>;
 }
 const errOf = (r: { status: number; json: unknown }): string => `the app answered ${r.status}${r.json && typeof (r.json as { error?: unknown }).error === 'string' ? `: ${(r.json as { error: string }).error}` : ''}`;
 const progressOf = (p: unknown): number | null => (typeof p === 'number' && Number.isFinite(p) && p > 0 ? Math.min(100, Math.max(0, Math.round(p))) : null);
 
 const ADAPTERS: Record<string, Adapter> = {
+  'film-room.track-people': {
+    async start(app, v, _label, workspace) {
+      if (!workspace) return { error: 'Tracking requires a project board.' };
+      const source = v.inputs.video!;
+      const query = new URLSearchParams({
+        name: source.path.split('/').pop()!,
+        firstFrame: String(v.params.firstFrame),
+        frameCount: String(v.params.frameCount),
+      });
+      const reply = await app.request('POST', '/api/tracking/clip?' + query, source.bytes, {
+        'content-type': 'application/octet-stream',
+        'x-source-revision': source.sha256,
+        'x-filmroom-workspace': workspace,
+      });
+      const id = (reply.json as { jobId?: string } | null)?.jobId;
+      return reply.status === 202 && typeof id === 'string'
+        ? { job: id } : { error: `Video Breakdown could not start tracking (${errOf(reply)}).` };
+    },
+    async read(app, job, workspace = 'timmy-canvas') {
+      const reply = await app.request('GET', `/api/jobs/${encodeURIComponent(job)}?workspaceId=${encodeURIComponent(workspace)}`);
+      if (reply.status !== 200 || !reply.json) return null;
+      const j = reply.json as { state?: string; progress?: { percent?: number }; error?: string };
+      const state = j.state === 'complete' ? 'completed' : j.state;
+      if (!state || !['queued', 'running', 'completed', 'cancelled', 'interrupted', 'failed'].includes(state)) return null;
+      return { state: state as RunState, appWord: j.state!, progress: state === 'completed' ? 100 : progressOf(j.progress?.percent), error: j.error };
+    },
+    async cancel(app, job, workspace = 'timmy-canvas') {
+      const r = await app.request('POST', `/api/jobs/${encodeURIComponent(job)}/cancel?workspaceId=${encodeURIComponent(workspace)}`, {});
+      if (r.status >= 400) throw new Error(`Video Breakdown could not cancel tracking (${errOf(r)}).`);
+    },
+  },
   'stream-studio.animate-image': {
     async start(app, v, label) {
       const img = v.inputs.image!;
@@ -257,6 +307,8 @@ export interface RunRecord {
   inputs: Record<string, { path: string; sha256: string }>;
   params: Record<string, string | number>;
   plan_sha256: string;
+  /** Owner app scope for this board, retained for cancellation and recovery after restart. */
+  appWorkspace?: string;
   state: RunState; appWord: string | null; progress: number | null; error: string | null;
   job: string | null;
   startedAt: string; endedAt: string | null;
@@ -318,8 +370,8 @@ export interface Engine {
 }
 export function hostedEngine(app: HostedApp, root: string, ms = 15_000): Engine {
   return {
-    read: async (r) => (r.job && ADAPTERS[r.op] ? ADAPTERS[r.op]!.read(app, r.job).catch(() => null) : null),
-    cancel: async (r) => { if (r.job && ADAPTERS[r.op]) await ADAPTERS[r.op]!.cancel(app, r.job); },
+    read: async (r) => (r.job && ADAPTERS[r.op] ? ADAPTERS[r.op]!.read(app, r.job, r.appWorkspace).catch(() => null) : null),
+    cancel: async (r) => { if (r.job && ADAPTERS[r.op]) await ADAPTERS[r.op]!.cancel(app, r.job, r.appWorkspace); },
     collect: async (r) => {
       // the app's ended job is sealed by the host from the app's own record (its receipt names every file it delivered into
       // from-apps/); an app's API can say "ended" before its record does, so the sealing is asked again for a while
@@ -489,6 +541,7 @@ export function mountWorkflowOps(app: express.Express, deps: WorkflowDeps): Work
     const label = typeof b.label === 'string' ? b.label.replace(/\s+/g, ' ').trim().slice(0, 80) : v.op.label;
     const inputs = Object.fromEntries(Object.entries(v.inputs).map(([k, x]) => [k, { path: x.path, sha256: x.sha256 }]));
     const rec: RunRecord = {
+      ...(v.op.id === 'film-room.track-people' ? { appWorkspace: `canvas-${projectId(s.project.root)}-${board}` } : {}),
       schema: RUN_SCHEMA, id, op: v.op.id, app: v.op.app, label, board, node, attempt, by: b.by === 'agent' ? 'agent' : 'person',
       inputs, params: v.params, plan_sha256: createHash('sha256').update(canon({ op: v.op.id, inputs, params: v.params })).digest('hex'),
       state: 'queued', appWord: null, progress: null, error: null, job: null,
@@ -498,7 +551,7 @@ export function mountWorkflowOps(app: express.Express, deps: WorkflowDeps): Work
     const first = Object.entries(v.inputs)[0];
     const started = local
       ? deps.spatial!.start({ home: s.home, root: s.project.root, project: s.project.name, principal: s.principal, run: id, op: v.op.id, tool: v.op.tool!, label, input: first ? { name: first[0], ...first[1] } : null, params: v.params })
-      : await ADAPTERS[v.op.id]!.start(hosted!, v, label).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+      : await ADAPTERS[v.op.id]!.start(hosted!, v, label, rec.appWorkspace).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
     if ('error' in started) {
       const failed: RunRecord = { ...rec, state: 'failed', error: started.error, endedAt: new Date().toISOString() };
       write(s.home, s.project.root, failed);

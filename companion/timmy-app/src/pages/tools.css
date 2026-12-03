@@ -55,31 +55,81 @@
 .tx-int-others td[data-ok="yes"] { color: var(--timmy-ui-verified, #00FF00); }
 .tx-int-others summary { cursor: pointer; }
 
-/* The unified Workspace order (2026-10-27): the one integration catalog (src/catalog.jsx) — Card Lab's Glacier composition:
-   compact rows on the dark surface, one hairline, the facts as six quiet marks, the blue accent only for callable now. */
-.tx-cat { display: grid; gap: 10px; min-width: 0; }
+/* The unified Workspace order (2026-10-27): the one integration catalog (src/catalog.jsx), on Card Lab's Glacier composition.
+   Round R20 (2026-12-01) organises it: a strip of four statuses (each a number and a filter), then ten groups by what a
+   thing is for, each opened on its own. A row is its name, what it is for, one status and the next step; the six facts are
+   under Details. A status is a glyph and a word, never a colour alone: the accent marks callable now, and green stays
+   earned (verified here: a receipt of a real run). Nothing moves or changes size on hover. */
+.tx-cat { display: grid; gap: 12px; min-width: 0; }
+.tx-cat-strip { display: grid; grid-template-columns: minmax(96px, .55fr) repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tx-cat-tile { display: grid; align-content: start; gap: 3px; min-width: 0; min-height: 44px; padding: 10px 12px; text-align: left; font: inherit; cursor: pointer;
+  color: var(--timmy-ui-text-secondary, #C9CDD2); border: 1px solid var(--ta-edge); border-radius: 12px; background: var(--ta-sunk); box-sizing: border-box; }
+.tx-cat-tile b { font-size: 22px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--timmy-ui-text, #F1F3F5); }
+.tx-cat-tile-label { display: inline-flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 500; color: var(--timmy-ui-text, #F1F3F5); }
+.tx-cat-tile small { font-size: 12px; line-height: 1.4; color: var(--timmy-ui-text-muted, #A5A9B0); }
+.tx-cat-tile:hover { border-color: var(--ta-edge-lit); }
+.tx-cat-tile[aria-pressed="true"] { border-color: var(--timmy-ui-accent, #8ABBE3); background: var(--timmy-ui-elev-raised, #1A1D21); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--timmy-ui-accent, #8ABBE3) 50%, transparent); }
+.tx-cat-glyph { font-family: var(--timmy-ui-font-mono, 'IBM Plex Mono', monospace); color: var(--timmy-ui-text-muted, #A5A9B0); }
+.tx-cat-glyph[data-status="callable"], .tx-cat-badge[data-status="callable"] .tx-cat-glyph { color: var(--timmy-ui-accent, #8ABBE3); }
+.tx-cat-glyph[data-status="setup"], .tx-cat-badge[data-status="setup"] .tx-cat-glyph { color: var(--ta-hl-warm, #D6AA64); }
 .tx-cat-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.tx-cat-bar input, .tx-cat-bar select { font: inherit; font-size: 13px; min-height: 34px; color: var(--timmy-ui-text, #ECF1F5); padding: 6px 10px; border-radius: 9px;
-  border: 1px solid var(--timmy-ui-border, #44586B); background: var(--ta-field, #0B1016); box-sizing: border-box; }
-.tx-cat-search { flex: 1 1 220px; min-width: 0; display: flex; }
+.tx-cat-bar input { font: inherit; font-size: 13px; min-height: 36px; color: var(--timmy-ui-text, #ECF1F5); padding: 6px 10px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--timmy-ui-text, #F1F3F5) 42%, transparent); background: var(--ta-field, #0B1016); box-sizing: border-box; }
+.tx-cat-search { flex: 1 1 240px; min-width: 0; display: flex; }
 .tx-cat-search input { width: 100%; }
-.tx-cat-bar input:focus-visible, .tx-cat-bar select:focus-visible { outline: 2px solid var(--timmy-ui-accent, #8ABBE3); outline-offset: 2px; }
-.tx-cat-legend { margin: 0; font-size: 12px; }
-.tx-cat-gap { color: var(--timmy-ui-warning, #E3C38A); }
-.tx-cat-rows { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--ta-edge); border-radius: 12px; overflow: hidden; }
-.tx-cat-row { padding: 9px 12px; display: grid; gap: 4px; min-width: 0; }
+.tx-cat-count { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.tx-cat-groups { display: grid; gap: 8px; min-width: 0; }
+.tx-cat-group { min-width: 0; border: 1px solid var(--ta-edge); border-radius: 12px; background: var(--ta-sunk); overflow: hidden; }
+.tx-cat-group[data-open="yes"] { border-color: var(--ta-edge-lit); }
+.tx-cat-group-h { margin: 0; font: inherit; }
+.tx-cat-group-btn { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; min-height: 44px; padding: 10px 14px; box-sizing: border-box; text-align: left;
+  font: inherit; color: var(--timmy-ui-text, #F1F3F5); background: none; border: 0; cursor: pointer; }
+.tx-cat-group-btn:hover { background: var(--timmy-ui-highlight, rgba(255, 255, 255, .04)); }
+.tx-cat-group-btn:focus-visible { outline-offset: -2px; }
+.tx-cat-caret { width: 12px; font-family: var(--timmy-ui-font-mono, 'IBM Plex Mono', monospace); color: var(--timmy-ui-text-muted, #A5A9B0); }
+.tx-cat-group-name { font-size: 15px; font-weight: 600; }
+.tx-cat-group-count { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--timmy-ui-text-muted, #A5A9B0); white-space: nowrap; }
+.tx-cat-group-count:not([data-callable="0"]) { color: var(--timmy-ui-text-secondary, #C9CDD2); }
+.tx-cat-preview { margin: 0; padding: 0 14px 12px 36px; font-size: 12.5px; line-height: 1.45; color: var(--timmy-ui-text-secondary, #C9CDD2); overflow-wrap: anywhere; }
+.tx-cat-rows { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--ta-edge); }
+.tx-cat-row { padding: 10px 14px; display: grid; gap: 4px; min-width: 0; }
 .tx-cat-row + .tx-cat-row { border-top: 1px solid var(--ta-edge); }
-.tx-cat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.tx-cat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .tx-cat-name { font-weight: 600; font-size: 14px; color: var(--timmy-ui-text, #F1F3F5); min-width: 0; overflow-wrap: anywhere; }
-.tx-cat-kind, .tx-cat-src { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--timmy-ui-text-muted, #A5A9B0); }
-.tx-cat-marks { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 4px; font-family: var(--timmy-ui-font-mono, 'IBM Plex Mono', monospace); font-size: 13px; }
-.tx-cat-marks span { display: inline-flex; align-items: baseline; gap: 3px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--ta-edge); color: var(--timmy-ui-text-muted, #A5A9B0); }
-.tx-cat-marks small { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
-.tx-cat-marks span[data-ok="yes"] { color: var(--timmy-ui-text, #F1F3F5); }
-.tx-cat-marks span[data-state="callable"][data-ok="yes"] { color: var(--timmy-ui-accent, #8ABBE3); border-color: color-mix(in srgb, var(--timmy-ui-accent, #8ABBE3) 45%, transparent); }
-.tx-cat-row[data-metadata="yes"] .tx-cat-name { color: var(--timmy-ui-text-secondary, #C9CDD2); }
-.tx-cat-setup { margin: 0; font-size: 12px; color: var(--timmy-ui-text-secondary, #C9CDD2); overflow-wrap: anywhere; }
-.tx-cat-facts { grid-template-columns: 1fr; }
+.tx-cat-kind { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--timmy-ui-text-muted, #A5A9B0); }
+.tx-cat-badge { margin-left: auto; display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--ta-edge-lit);
+  font-size: 12px; line-height: 20px; white-space: nowrap; color: var(--timmy-ui-text-secondary, #C9CDD2); }
+.tx-cat-badge[data-status="callable"] { color: var(--timmy-ui-text, #F1F3F5); border-color: color-mix(in srgb, var(--timmy-ui-accent, #8ABBE3) 50%, transparent); }
+.tx-cat-badge[data-status="listed"], .tx-cat-badge[data-status="installed"] { color: var(--timmy-ui-text-muted, #A5A9B0); }
+.tx-cat-verified { font-size: 12px; white-space: nowrap; color: var(--timmy-ui-verified, #28FE14); }
+.tx-cat-row[data-status="listed"] .tx-cat-name { color: var(--timmy-ui-text-secondary, #C9CDD2); }
+.tx-cat-what { margin: 0; max-width: 78ch; font-size: 13px; line-height: 1.45; color: var(--timmy-ui-text-secondary, #C9CDD2); overflow-wrap: anywhere; }
+.tx-cat-setup { margin: 0; max-width: 92ch; font-size: 12.5px; line-height: 1.45; color: var(--timmy-ui-text-muted, #A5A9B0); overflow-wrap: anywhere; }
+.tx-cat-next { margin-right: 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--timmy-ui-text-secondary, #C9CDD2); }
+.tx-cat-row > .ta-details > summary, .tx-cat-legend > summary { display: list-item; min-height: 24px; line-height: 24px; }
+/* The six facts under Details: one fact a row, its word beside its reading. (.ta-facts in app.css is a two-column grid and
+   comes later in the bundle: without the extra class here it won, each fact became a cell, and Details drew off the row.) */
+.tx-cat .tx-cat-facts { grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 8px; }
+.tx-cat .tx-cat-facts .ta-fact { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 2px 12px; min-width: 0; }
+.tx-cat .tx-cat-facts dt { color: var(--timmy-ui-text-secondary, #C9CDD2); }
+.tx-cat-row > .ta-details > summary code { font-size: 12px; }
 .tx-cat-ops { margin: 6px 0 0; padding-left: 18px; font-size: 12px; display: grid; gap: 3px; }
 .tx-cat-pick { min-height: 30px; padding: 0 12px; }
-@media (max-width: 640px) { .tx-cat-marks { margin-left: 0; width: 100%; } }
+.tx-cat-gap { margin: 0; font-size: 12px; color: var(--timmy-ui-text-muted, #A5A9B0); overflow-wrap: anywhere; }
+.tx-cat-legend { font-size: 12px; }
+.tx-cat-legend p + p { margin-top: 6px; }
+/* tablet: the four statuses in two rows under Everything; phone: one column, and a status sits under its row's name */
+@media (max-width: 1180px) { .tx-cat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tx-cat-tile-all { grid-column: 1 / -1; grid-auto-flow: column; justify-content: start; align-items: baseline; gap: 10px; } }
+@media (max-width: 520px) {
+  .tx-cat-strip { grid-template-columns: minmax(0, 1fr); }
+  .tx-cat-tile, .tx-cat-tile-all { grid-template-columns: 48px minmax(0, 1fr); grid-auto-flow: row; column-gap: 10px; justify-content: stretch; align-items: start; }
+  .tx-cat-tile b { grid-row: 1 / span 2; }
+  .tx-cat-tile-label, .tx-cat-tile small { grid-column: 2; }
+  .tx-cat-bar .ta-btn { flex: 1 1 auto; min-height: 44px; }
+  .tx-cat-bar input { min-height: 44px; font-size: 16px; }
+  .tx-cat-row > .ta-details > summary, .tx-cat-legend > summary { min-height: 44px; line-height: 44px; }
+  .tx-cat-group-count { margin-left: 22px; width: 100%; white-space: normal; }
+  .tx-cat-badge { margin-left: 0; }
+  .tx-cat-preview { padding-left: 14px; }
+  .tx-cat .tx-cat-facts .ta-fact { grid-template-columns: minmax(0, 1fr); }
+}
