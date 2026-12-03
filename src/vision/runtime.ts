@@ -1,17 +1,18 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { isIPv4 } from 'node:net';
 import { visionAsset } from './config.js';
 import {
   canonicalJson, imageHash, listLearningCandidates, listVisionEvents, readVisionEvent,
   recordVisionFeedback, saveVisionEvent, saveVisionSync, storeVisionImage, storeVisionManifest, visionHash,
-  visionStorageDir, verifyVisionEvent, type VisionEvent, type VisionProvenance, type VisionStoreOptions,
+  visionStorageDir, verifyVisionEvent, type VisionEvent, type VisionProvenance, type VisionRoute, type VisionStoreOptions,
 } from './store.js';
 
 export { listVisionEvents, recordVisionFeedback, listLearningCandidates } from './store.js';
 export interface VisionInspectionRequest {
   imageBase64?: string; imagePath?: string; filename?: string; modelId?: string;
-  workspace?: string; workflowId?: string; specification?: Record<string, unknown>;
+  workspace?: string; workflowId?: string; specification?: Record<string, unknown>; expectedSpecificationHash?: string;
   parameters?: Record<string, unknown>; imageInput?: string; templateId?: string;
   sourceId?: string; metadata?: Record<string, unknown>; confidenceThreshold?: number;
 }
@@ -140,14 +141,25 @@ function validateServer(raw: string): string | undefined {
   } catch { return undefined; }
 }
 
+function configuredVisionRoute(runtime: string, serverUrl: string | undefined): VisionRoute | null {
+  if (runtime === 'library') return { executionLocation: 'library_process', imageTransfer: 'local_file' };
+  if (runtime !== 'http' || !serverUrl) return null;
+  const host = new URL(serverUrl).hostname;
+  const loopback = host === 'localhost' || host === 'localhost.' || host === '[::1]' || (isIPv4(host) && host.startsWith('127.'));
+  return loopback
+    ? { executionLocation: 'loopback_endpoint', imageTransfer: 'http_to_loopback' }
+    : { executionLocation: 'configured_host', imageTransfer: 'http_to_configured_host' };
+}
+
 export async function getVisionStatus(options: VisionRuntimeOptions = {}) {
   const cfg = settings(options);
+  const serverUrl = validateServer(cfg.serverUrl);
   if (!options.runner) {
     const a = visionBridgeAvailability(options.dir ?? process.cwd());
     if (!a.available) {
       return {
         ok: false, state: a.state, note: a.words, bridge: VISION_BRIDGE, reasons: [a.words],
-        runtime: cfg.runtime, serverUrl: validateServer(cfg.serverUrl) ?? null,
+        runtime: cfg.runtime, serverUrl: serverUrl ?? null, configuredRoute: configuredVisionRoute(cfg.runtime, serverUrl),
         modelId: cfg.modelId || null, workspace: cfg.workspace || null, workflowId: cfg.workflowId || null,
         useCaseId: cfg.useCaseId || null, keyConfigured: Boolean(cfg.env.ROBOFLOW_API_KEY),
         storageDir: visionStorageDir(options), dependencies: {}, serverChecked: false,
@@ -164,12 +176,12 @@ export async function getVisionStatus(options: VisionRuntimeOptions = {}) {
   const needed = cfg.runtime === 'library' ? 'inference' : 'inference_sdk';
   if (probe.ok && !dependencies[needed]?.installed) reasons.push(`${needed === 'inference_sdk' ? 'inference-sdk' : 'inference'} Python package is missing.`);
   if (cfg.workflowId && supported.workflows !== true) reasons.push('The configured Workflow is unavailable: its runtime has not qualified sink controls. Select a single model or a qualified Workflow runtime.');
-  if (cfg.runtime === 'http' && !validateServer(cfg.serverUrl)) reasons.push('TIMMY_VISION_SERVER_URL must be an HTTP(S) address without credentials or query parameters.');
+  if (cfg.runtime === 'http' && !serverUrl) reasons.push('TIMMY_VISION_SERVER_URL must be an HTTP(S) address without credentials or query parameters.');
   if (!cfg.modelId && !(cfg.workspace && cfg.workflowId)) reasons.push('Choose a model or a workspace and Workflow before running.');
   if (!cfg.env.ROBOFLOW_API_KEY && (!cfg.modelId || cfg.modelId.includes('/') || cfg.workflowId || cfg.runtime === 'http')) reasons.push('ROBOFLOW_API_KEY is missing.');
   return {
     ok: reasons.length === 0, state: reasons.length ? 'not_configured' : 'configured_unchecked',
-    runtime: cfg.runtime, serverUrl: validateServer(cfg.serverUrl) ?? null,
+    runtime: cfg.runtime, serverUrl: serverUrl ?? null, configuredRoute: configuredVisionRoute(cfg.runtime, serverUrl),
     modelId: cfg.modelId || null, workspace: cfg.workspace || null, workflowId: cfg.workflowId || null,
     useCaseId: cfg.useCaseId || null, keyConfigured: Boolean(cfg.env.ROBOFLOW_API_KEY),
     storageDir: visionStorageDir(options), dependencies, reasons, serverChecked: false,
@@ -224,6 +236,9 @@ export async function runVisionInspection(req: VisionInspectionRequest, options:
   }
   const runtime = cfg.runtime;
   if (runtime !== 'http' && runtime !== 'library') return { ok: false, state: 'not_configured', note: 'Choose http or library as TIMMY_VISION_RUNTIME.' };
+  if (req.specification !== undefined && (!req.specification || typeof req.specification !== 'object' || Array.isArray(req.specification))) {
+    return { ok: false, state: 'invalid_request', note: 'An inline Workflow definition must be a JSON object.' };
+  }
   const workflowId = req.workflowId ?? (req.modelId !== undefined || req.specification ? '' : cfg.workflowId);
   const workspace = req.workspace ?? cfg.workspace;
   const modelId = req.modelId ?? cfg.modelId;
@@ -232,33 +247,42 @@ export async function runVisionInspection(req: VisionInspectionRequest, options:
   if (workflow && runtime === 'library') return { ok: false, state: 'not_configured', note: 'Use the HTTP Inference Server runtime for Workflows. The direct library runtime runs a model.' };
   if (workflowId && !req.specification && !workspace) return { ok: false, state: 'not_configured', note: 'A named Workflow requires ROBOFLOW_WORKSPACE.' };
   if (req.specification && req.workflowId) return { ok: false, state: 'invalid_request', note: 'Choose an inline Workflow definition or a named Workflow.' };
-  if (runtime === 'http' && !validateServer(cfg.serverUrl)) return { ok: false, state: 'not_configured', note: 'Inference server address is invalid.' };
+  const serverUrl = validateServer(cfg.serverUrl);
+  const configuredRoute = configuredVisionRoute(runtime, serverUrl);
+  if (!configuredRoute) return { ok: false, state: 'not_configured', note: 'Inference server address is invalid.' };
   if (!cfg.env.ROBOFLOW_API_KEY && (runtime === 'http' || modelId.includes('/') || workflow)) return { ok: false, state: 'not_configured', note: 'Set ROBOFLOW_API_KEY on the Timmy server.' };
   const threshold = req.confidenceThreshold ?? 0.6;
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) return { ok: false, state: 'invalid_request', note: 'Review confidence must be between 0 and 1.' };
   if (Buffer.byteLength(canonicalJson(req.parameters ?? {})) > 65536 || Buffer.byteLength(canonicalJson(req.specification ?? {})) > 1024 * 1024) return { ok: false, state: 'invalid_request', note: 'Workflow parameters or definition are too large.' };
+  const specificationHash = req.specification ? visionHash(req.specification) : undefined;
+  if (req.expectedSpecificationHash !== undefined &&
+      (typeof req.expectedSpecificationHash !== 'string' || !/^[a-f0-9]{64}$/.test(req.expectedSpecificationHash) || req.expectedSpecificationHash !== specificationHash)) {
+    return { ok: false, state: 'invalid_request', note: 'The supplied SHA-256 must match the inline Workflow definition.' };
+  }
+  const workflowRevisionStatus = specificationHash ? 'inline_sha256' : workflow ? 'unknown' : 'not_applicable';
   let input: ReturnType<typeof loadImage>;
   try { input = loadImage(req); }
   catch (error) { return { ok: false, state: 'invalid_request', note: error instanceof Error && !('code' in error) ? error.message : 'The image file could not be read.' }; }
   const image = storeVisionImage(input.bytes, input.mimeType, input.filename, options);
   const parameters = req.parameters ?? {};
   const execution = {
-    version: 1, runtime, ...(runtime === 'http' ? { serverUrl: validateServer(cfg.serverUrl), apiKeyTransport: 'header' } : {}),
+    version: 1, runtime, configuredRoute, workflowRevisionStatus, ...(specificationHash ? { specificationHash } : {}),
+    ...(runtime === 'http' ? { serverUrl, apiKeyTransport: 'header' } : {}),
     ...(workflow ? { workflowId, workspace, specification: req.specification, parameters, imageInput: req.imageInput ?? 'image', disableSinks: true }
       : { modelId, disableActiveLearning: true }),
   };
   const sanitizedExecution = redactVisionValue(execution, cfg.env);
   const executionManifest = storeVisionManifest(sanitizedExecution, canonicalJson(execution) !== canonicalJson(sanitizedExecution), options);
   const result = await bridge({
-    action: 'inspect', runtime, serverUrl: validateServer(cfg.serverUrl), imagePath: image.path,
+    action: 'inspect', runtime, serverUrl, imagePath: image.path,
     ...(workflow ? { workflowId, workspace, specification: req.specification, parameters, imageInput: req.imageInput ?? 'image' } : { modelId }),
   }, options);
   const cleanResult = redactVisionValue(result.ok ? result.result : { state: result.state, note: result.note }, cfg.env);
   const scores = confidences(cleanResult);
   const provenance: VisionProvenance = {
-    runtime, ...(runtime === 'http' ? { serverUrl: validateServer(cfg.serverUrl) } : {}),
+    runtime, configuredRoute, workflowRevisionStatus, ...(runtime === 'http' ? { serverUrl } : {}),
     ...(workflow ? { workspace, workflowId: workflowId || undefined } : { modelId }),
-    ...(req.specification ? { specificationHash: visionHash(req.specification) } : {}),
+    ...(specificationHash ? { specificationHash } : {}),
     workflowDefinitionCaptured: Boolean(req.specification), parametersHash: visionHash(parameters),
     executionManifest,
     ...(typeof result.sdkVersion === 'string' ? { sdkVersion: result.sdkVersion } : {}),

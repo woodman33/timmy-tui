@@ -985,6 +985,13 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
       return { revision: st.revision, sourceRevision: st.sourceRevision, snapshot: st.snapshot };
     },
     apps: (req) => (miniApps.listing ? (miniApps.listing(req) as Array<{ id: string; title: string; hostable: boolean; problem: string | null }> | null) : null),
+    trackingRefusal: async (req) => {
+      const hosted = await miniApps.appFor?.(req, 'film-room');
+      if (!hosted || 'error' in hosted) return hosted?.error ?? 'Video Breakdown is unavailable.';
+      const r = await hosted.request('GET', '/api/tracking/config');
+      const config = r.json as { profile?: string; available?: boolean } | null;
+      return r.status === 200 && config?.profile === 'people' && config.available === true ? null : 'Video Breakdown has no ready people tracker.';
+    },
     localRefusal: (op) => (op.tool ? spatialExecutor.refusal(op.tool) : 'not a spatial tool'),
   });
   // The unified Workspace order (2026-10-27): the one integration catalog (src/capabilities/catalog.ts) for the Integrations

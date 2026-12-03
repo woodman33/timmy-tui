@@ -33,6 +33,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/') return send(200, page, 'text/html');
   if (url.pathname === '/api/config' || url.pathname === '/api/health') return send(200, { fake: true, mode: film ? 'film-room' : 'animate' });
+  if (film && req.method === 'GET' && url.pathname === '/api/tracking/config') return send(200, { available: true, profile: 'people', maxFrames: 300 });
   const finish = (j, after) => setTimeout(() => { if (['cancelled'].includes(j[film ? 'state' : 'status'])) return; after(j); save(j); }, 400);
   if (film && req.method === 'POST' && url.pathname === '/api/assets') {
     const bytes = await body(req); const id = randomUUID(); const aid = randomUUID();
@@ -43,6 +44,21 @@ const server = http.createServer(async (req, res) => {
   if (film && req.method === 'GET' && url.pathname === '/api/assets') return send(200, { assets: [...assets.entries()].map(([id, b]) => ({ id, name: names.get(id), sha256: sha(b) })) });
   const media = /^\/api\/assets\/([a-f0-9-]{36})\/media$/.exec(url.pathname);
   if (film && media && assets.has(media[1])) return send(200, assets.get(media[1]), 'video/mp4');
+  if (film && req.method === 'POST' && ['/api/tracking/jobs', '/api/tracking/clip'].includes(url.pathname)) {
+    const bytes = await body(req);
+    const rawClip = url.pathname === '/api/tracking/clip';
+    const b = rawClip ? {
+      firstFrame: Number(url.searchParams.get('firstFrame')), frameCount: Number(url.searchParams.get('frameCount')),
+      workspaceId: req.headers['x-filmroom-workspace'], sourceRevision: req.headers['x-source-revision'],
+    } : JSON.parse(bytes.toString());
+    if (!b.workspaceId || req.headers['x-filmroom-workspace'] !== b.workspaceId || (!rawClip && !assets.has(b.assetId))) return send(403, { error: 'Invalid tracking scope.' });
+    if (b.sourceRevision !== sha(rawClip ? bytes : assets.get(b.assetId))) return send(409, { error: 'Stale asset revision.' });
+    const id = randomUUID(), base = `/api/jobs/${id}/files/`, scope = `?workspaceId=${encodeURIComponent(b.workspaceId)}`;
+    const j = { id, type: 'tracking', state: 'running', workspaceId: b.workspaceId, request: b };
+    jobs.set(id, j); save(j);
+    finish(j, (x) => { x.state = 'complete'; x.result = { sourceRevision: b.sourceRevision, tracksUrl: base + 'tracks.json' + scope, predictionsUrl: base + 'predictions.json' + scope }; });
+    return send(202, { jobId: id });
+  }
   if (film && req.method === 'POST' && url.pathname === '/api/render-jobs') {
     const b = JSON.parse((await body(req)).toString() || '{}'); const id = randomUUID();
     // (as the real app's validateManifest: the selected asset must exist, and the manifest must name it)
@@ -54,6 +70,11 @@ const server = http.createServer(async (req, res) => {
     return send(202, { jobId: id });
   }
   const file = /^\/api\/jobs\/([a-f0-9-]{36})\/files\/([\w.-]+)$/.exec(url.pathname);
+  if (film && file && ['tracks.json','predictions.json'].includes(file[2])) {
+    const j = jobs.get(file[1]);
+    if (!j || j.state !== 'complete' || j.workspaceId !== url.searchParams.get('workspaceId')) return send(403, { error: 'Invalid file workspace.' });
+    return send(200, { fixture: true, artifact: file[2], revision: j.result.sourceRevision, firstFrame: j.request.firstFrame, frameCount: j.request.frameCount });
+  }
   if (film && file) return send(200, Buffer.from(`FAKE clip ${file[2]}`), 'video/mp4');
   if (anim && req.method === 'POST' && url.pathname === '/api/jobs') {
     const b = JSON.parse((await body(req)).toString() || '{}'); const id = randomUUID();
@@ -66,6 +87,7 @@ const server = http.createServer(async (req, res) => {
   const jm = /^\/api\/jobs\/([a-f0-9-]{36})(\/cancel)?$/.exec(url.pathname);
   if (jm) {
     const j = jobs.get(jm[1]); if (!j) return send(404, { error: 'Job not found' });
+    if (film && j.type === 'tracking' && url.searchParams.get('workspaceId') !== j.workspaceId) return send(403, { error: 'Wrong workspace.' });
     if (jm[2] && req.method === 'POST') { const k = film ? 'state' : 'status'; if (j[k] === 'running') { j[k] = 'cancelled'; if (film) save(j); else setTimeout(() => save(j), 700); } } // (Animate, as the real app: its API says cancelled at once, its job.json once Blender has exited)
     return send(200, j);
   }

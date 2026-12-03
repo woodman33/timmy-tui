@@ -13,6 +13,7 @@ import { render } from 'ink';
 import { loadConfig } from './src/utils/config.js';
 import type { Mode } from './src/tui/attic/router.js';
 import type { AgentConfig } from './src/types/index.js';
+import { parseSpendLimit } from './src/agent/openrouter-budget.js';
 import { VERSION } from './src/version.js';
 import { TerminalSession } from './src/term/session.js';
 import { BootFrame } from './src/tui/ui/BootFrame.js';
@@ -91,7 +92,7 @@ program
   // R4 (H87): no lane program and no tmux session start unless the operator asks for them here (src/agent/lane-server.ts)
   .option('--lanes', LANES_OPTION_WORDS)
   .option('--max-steps <n>', 'Max agentic loop iterations', '10')
-  .option('--max-cost <n>', 'Max cost per session in USD', '1.0')
+  .option('--max-cost <n>', 'OpenRouter stop threshold per message, including retries (USD)', parseSpendLimit, 1)
   .option('--debug', 'Enable debug logging')
   .parse();
 
@@ -117,7 +118,7 @@ Two Cloudflare tools are listed and need setup before they do anything: cloudfla
 
 When you call a tool, say briefly why, and report what it returned, including failures.`,
   maxSteps: parseInt(opts.maxSteps, 10) || 10,
-  maxCost: parseFloat(opts.maxCost) || 1.0,
+  maxCost: opts.maxCost,
 };
 
 // Headless mode

@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
-import { startFakeOllama, textChunks, type FakeOllama } from './fixtures/fake-ollama-chat.js';
+import { startFakeOllama, textChunks, toolCallChunks, type FakeOllama } from './fixtures/fake-ollama-chat.js';
 
 const STREAM = fileURLToPath(new URL('./fixtures/fake-stream-studio', import.meta.url));
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -49,7 +49,7 @@ describe('the canvas agent: plans in the board’s own operations, admitted agai
     writeFileSync(join(root, 'scene.json'), '{"name":"chair","objects":[]}');
     // a scripted answer per /api/chat request, taken from `scripts` in order (FAKE)
     ollama = await startFakeOllama({ models: [{ name: MODEL }], chat: Array.from({ length: 20 }, () => (req: Record<string, any>) => { const s = scripts.shift(); return s ? s(req) : { status: 500, error: 'FAKE: nothing scripted' }; }) });
-    const env = { TIMMY_HOME: home, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR, TIMMY_STREAM_STUDIO_DIR: STREAM };
+    const env = { TIMMY_HOME: home, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR, TIMMY_STREAM_STUDIO_DIR: STREAM, TIMMY_FILM_ROOM_DIR: fileURLToPath(new URL('./fixtures/fake-jobs-app', import.meta.url)) };
     process.env.TIMMY_REPO = root;
     companion = await startCompanionServer(0, { chatEnv: env, workspace: { env } });
     origin = `http://127.0.0.1:${companion.port}`;
@@ -103,6 +103,29 @@ describe('the canvas agent: plans in the board’s own operations, admitted agai
     expect(JSON.stringify(sent.messages)).toMatch(/animate\.export: .*not installed|Not available here/);
     const got = await api('GET', `/api/canvas-agent/plans/${p.id}`);
     expect(got.json.plan.id).toBe(p.id);
+  });
+
+  it('the video agent offers a ready tracker for a saved video and requires real source-bound cite calls before admission', async () => {
+    const video = { typeName: 'shape', id: 'shape:shot', type: 'timmy-display', props: { path: 'shot.mp4', kind: 'video', title: 'shot.mp4' } };
+    const board = (await api('POST', '/api/app/boards', { name: 'Tracker review' })).json.board.id;
+    const saved = await api('POST', `/api/app/desk?board=${board}`, { snapshot: { ...snapshot, store: { [video.id]: video } }, baseRevision: 0, revision: 1 });
+    expect(saved.json.ok).toBe(true);
+    const proposal = { say: 'Track anonymous appearances in the opening eight frames.', cites: [video.id], done: false, steps: [
+      { do: 'add', ref: 'n1', operation: 'film-room.track-people', params: { firstFrame: 0, frameCount: 8 } },
+      { do: 'connect', node: 'n1', port: 'video', from: video.id }, { do: 'run', node: 'n1' },
+    ] };
+    const ask = () => api('POST', '/api/canvas-agent/plan', { board, goal: 'track people in the first eight frames', mode: 'run' });
+    scripts.push(answer(proposal), () => ({ chunks: toolCallChunks(MODEL, [{ name: 'cite', arguments: { handle_id: video.id } }]) }));
+    const ok = await ask();
+    expect(ok.json.plan).toMatchObject({ state: 'proposed', problems: [], trackingCitations: { observed: [{ handle_id: video.id, run_id: ok.json.plan.id, source_revision: ok.json.plan.sourceRevision }] } });
+    const sent = ollama.chats().at(-2);
+    expect(sent.format.properties.steps.items.properties.operation.enum).toContain('film-room.track-people');
+    expect(sent.format.properties.steps.items.properties.params.properties.frameCount).toMatchObject({ type: 'integer', minimum: 1, maximum: 300 });
+    scripts.push(answer(proposal), answer({ handle_id: video.id, observed: true }));
+    const refused = await ask();
+    expect(refused.json.plan).toMatchObject({ state: 'refused', steps: [], trackingCitations: { observed: [] } });
+    expect(refused.json.plan.raw.text).toBe(JSON.stringify(proposal));
+    expect(refused.json.plan.refusal).toMatch(/did not call cite/);
   });
 
   it('an answer naming what is not there, uncited, incompatible, unavailable or out of range is refused with every problem, never repaired', async () => {

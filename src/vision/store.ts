@@ -5,7 +5,14 @@ import { appendReceipt, readChain, verifySignature, withLockDir } from '../utils
 
 export interface VisionStoreOptions { dir?: string; env?: NodeJS.ProcessEnv }
 export interface VisionImage { path: string; sha256: string; mimeType: string; filename: string }
+export type VisionRoute =
+  | { executionLocation: 'library_process'; imageTransfer: 'local_file' }
+  | { executionLocation: 'loopback_endpoint'; imageTransfer: 'http_to_loopback' }
+  | { executionLocation: 'configured_host'; imageTransfer: 'http_to_configured_host' };
 export interface VisionProvenance {
+  /** Configured first hop for this attempt, including failures. Downstream processing is opaque. */
+  configuredRoute?: VisionRoute;
+  workflowRevisionStatus?: 'inline_sha256' | 'unknown' | 'not_applicable';
   runtime: 'http' | 'library'; serverUrl?: string; modelId?: string; workspace?: string;
   workflowId?: string; specificationHash?: string; workflowDefinitionCaptured: boolean;
   parametersHash: string; sdkVersion?: string;

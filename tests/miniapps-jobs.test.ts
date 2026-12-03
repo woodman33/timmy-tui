@@ -79,6 +79,17 @@ describe('each app’s ended jobs, from its own record', () => {
     expect(jobs[2]).toMatchObject({ error: 'ffmpeg exited 1', files: [] });
   });
 
+  it('publishes only the tracking files recorded for the same job and workspace with a known source revision', () => {
+    const id = U(14), p = `/api/jobs/${id}/files/`, scope = '?workspaceId=review%3A1';
+    const result = { sourceRevision: 'a'.repeat(64), tracksUrl: p + 'tracks.json' + scope, predictionsUrl: p + 'predictions.json',
+      ignored: p + 'other.json', asset: { id: U(20), name: 'private.mp4' } };
+    const job = { id, type: 'tracking', state: 'complete', workspaceId: 'review:1', result };
+    expect(filmRoomJobs([job])[0]?.files.map((f) => f.path)).toEqual([p + 'predictions.json' + scope, p + 'tracks.json' + scope]);
+    expect(filmRoomJobs([{ ...job, workspaceId: null }])[0]?.files).toEqual([]);
+    expect(filmRoomJobs([{ ...job, result: { ...result, sourceRevision: '' } }])[0]?.files).toEqual([]);
+    expect(filmRoomJobs([{ ...job, result: { ...result, tracksUrl: p + 'tracks.json?workspaceId=elsewhere', predictionsUrl: '/other' } }])[0]?.files).toEqual([]);
+  });
+
   it('Animate: its native exports; interrupted is failed; the artifacts it lists', () => {
     const jobs = animateJobs([
       { id: U(30), status: 'succeeded', artifacts: [{ name: 'scene.blend' }, { name: 'preview.png' }, { name: '../etc' }] },

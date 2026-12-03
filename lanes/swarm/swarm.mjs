@@ -8,7 +8,7 @@
 //        [--room r] [--edge|--local] [--max-tokens N]     member can run there, else here (Ollama slots,
 //        [--ctx 8192] [--port 11435] [--no-seal]          harnesses, Timmys over HTTPS); seals swarm.member
 //        [--no-record] [--dry]                            per call + swarm.run (+ swarm.airgap when closed)
-//   timmy swarm kill [--room r] [--edge]                  local: drops the kill file the governor polls;
+//   timmy swarm kill [--room r] [--run-id id] [--edge]     local: cancel the selected run or active runs in the room;
 //                                                          --edge: the room's kill switch (aborts in-flight)
 //   timmy swarm swarms [--room r]                         the room's swarm runs
 //   timmy swarm timmys <name,name,…> [--no-seal]          Level 2: push each project's profile.cue into its
@@ -24,24 +24,25 @@
 //
 // Secrets: OPENROUTER_API_KEY from the environment; TIMMY_EDGE_TOKEN from the
 // environment or workers/ai-proxy/.dev.vars. Never printed, never sealed.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRESETS, SCHEMA, PRESETS_DIR, presetSpec, vetPreset } from './presets.mjs';
+import { reserveJob, roomJobs, claimJob, isCancelled, cancelJob, isFinished, edgeRunnable } from './job-control.mjs';
 import { edgeUrlOrInert } from '../privacy/overlay.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 const CACHE = join(HERE, '.cache');
 const RUNS = join(HERE, 'runs');
-const KILL_FILE = join(CACHE, 'kill');
+
 const args = process.argv.slice(2);
 const flag = (k, d) => { const i = args.indexOf(k); return i >= 0 && args[i + 1] !== undefined && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
 const has = (k) => args.includes(k);
-const VALUE_FLAGS = new Set(['--room', '--max-tokens', '--ctx', '--port', '--worker', '--node', '--model', '--parallel', '--sizes', '--timeout', '--topology', '--reason', '--limit']);
+const VALUE_FLAGS = new Set(['--launch-id', '--run-id', '--room', '--max-tokens', '--ctx', '--port', '--worker', '--node', '--model', '--parallel', '--sizes', '--timeout', '--topology', '--reason', '--limit']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && VALUE_FLAGS.has(args[i - 1])));
 const WORKER = (flag('--worker', process.env.TIMMY_AI_PROXY ?? edgeUrlOrInert())).replace(/\/$/, '');
 const ROOM = flag('--room', process.env.TIMMY_COMMANDER_ROOM ?? 'war-room');
@@ -231,12 +232,13 @@ async function harnessRun(member, messages, o, runId) {
   const h = harnessPlan()[member.harness];
   const c = blank(member, `${member.harness}:${member.model ?? h?.model ?? ''}`);
   if (!h) return { ...c, error: `no launch plan for harness ${member.harness} in lanes/abilities/harnesses.json` };
-  if (!existsSync(h.bin)) return { ...c, error: `harness binary missing: ${h.bin}` };
+  const bin = h.bin.replace(/^<home>(?=\/)/, () => homedir());
+  if (!existsSync(bin)) return { ...c, error: `harness binary missing: ${bin}` };
   const home = join(CACHE, 'harness', runId, member.id, 'home');
   const cwd = join(CACHE, 'harness', runId, member.id, 'work');
   mkdirSync(home, { recursive: true }); mkdirSync(cwd, { recursive: true });
   const prompt = messages.map((m) => (m.role === 'system' ? `(${m.content})` : m.content)).join('\n\n');
-  const ctx = { BIN: h.bin, MODEL: member.model ?? h.model, HOME: home, CWD: cwd, PROMPT: prompt, SCRATCH: join(CACHE, 'harness', runId), TSX: join(ROOT, 'node_modules', '.bin', 'tsx'), CLI: join(ROOT, 'src', 'cli.ts'), WORKTREE: ROOT, HOMEDIR: homedir() };
+  const ctx = { BIN: bin, MODEL: member.model ?? h.model, HOME: home, CWD: cwd, PROMPT: prompt, SCRATCH: join(CACHE, 'harness', runId), TSX: join(ROOT, 'node_modules', '.bin', 'tsx'), CLI: join(ROOT, 'src', 'cli.ts'), WORKTREE: ROOT, HOMEDIR: homedir() };
   for (const f of h.setup_files ?? []) { const p = fill(f.path, ctx); mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, f.json ? JSON.stringify(fillDeep(f.json, ctx), null, 1) : fill(f.text ?? '', ctx)); }
   const plan = (Array.isArray(h.probes) ? h.probes.find((p) => p.name === 'one_shot') : h.probes?.one_shot) ?? { argv: ['...base', '{PROMPT}'] };
   const argv = plan.argv.flatMap((a) => (a === '...base' ? h.base_argv ?? [] : [a])).map((a) => fill(a, ctx));
@@ -246,13 +248,27 @@ async function harnessRun(member, messages, o, runId) {
   const r = await new Promise((res) => {
     let stdout = '', stderr = '', done = false;
     const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-    const timer = setTimeout(() => { if (!done) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }, 3000); } }, timeout);
-    const onAbort = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } };
-    o.signal?.addEventListener('abort', onAbort, { once: true });
+    let forceTimer;
+    const stop = () => {
+      if (done || forceTimer || !child.pid) return;
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { return; }
+      forceTimer = setTimeout(() => {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already exited */ }
+      }, 3000);
+    };
+    const timer = setTimeout(stop, timeout);
+    const cleanup = () => {
+      done = true;
+      clearTimeout(timer);
+      clearTimeout(forceTimer);
+      o.signal?.removeEventListener('abort', stop);
+    };
+    o.signal?.addEventListener('abort', stop, { once: true });
+    if (o.signal?.aborted) stop();
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
-    child.on('exit', (code, signal) => { done = true; clearTimeout(timer); o.signal?.removeEventListener('abort', onAbort); res({ code, signal, stdout, stderr }); });
-    child.on('error', (e) => { done = true; clearTimeout(timer); res({ code: -1, signal: null, stdout, stderr: stderr + String(e) }); });
+    child.on('close', (code, signal) => { cleanup(); res({ code, signal, stdout, stderr }); });
+    child.on('error', (e) => { cleanup(); res({ code: -1, signal: null, stdout, stderr: stderr + String(e) }); });
   });
   const content = extractAnswer(member.harness, r.stdout).replace(prompt, '').trim();
   const ok = r.code === 0 && !!content;
@@ -272,11 +288,6 @@ function loadAbilities() {
   return out;
 }
 
-/** True when the durable commander can run every member and the judge itself. */
-function edgeRunnable(spec) {
-  return spec.topology !== 'closed' && spec.judge.tier === 'edge' && spec.members.every((m) => (m.kind === 'model' && m.provider === 'openrouter') || m.kind === 'timmy');
-}
-
 async function post(path, body, auth = true) {
   const headers = { 'content-type': 'application/json' };
   if (auth) { const t = token(); if (!t) throw new Error('no TIMMY_EDGE_TOKEN (env or workers/ai-proxy/.dev.vars)'); headers.Authorization = `Bearer ${t}`; }
@@ -290,6 +301,13 @@ async function run() {
   const ref = positional[1];
   const task = positional[2];
   if (!ref || !task) { console.error('usage: timmy swarm run <preset|file> "<task>" [--room r] [--edge|--local] [--max-tokens N] [--ctx N] [--port 11435] [--no-seal] [--no-record] [--dry]'); process.exit(2); }
+  const launchId = flag('--launch-id');
+  let job;
+  if (launchId) {
+    job = roomJobs(ROOT, ROOM).find(j => j.id === launchId);
+    if (!job) throw new Error('launch ID was not reserved in this room');
+    claimJob(job);
+  }
   const { parseSwarmSpec, runSwarm, swarmReceiptData, memberReceiptData } = await core();
   const loaded = loadSpec(ref);
   if (!loaded.vet.ok) throw new Error(`spec fails cue vet: ${loaded.vet.note}`);
@@ -298,6 +316,11 @@ async function run() {
   const maxTokens = Number(flag('--max-tokens', 1024));
   const ctx = Number(flag('--ctx', 8192));
   const atEdge = has('--edge') || (!has('--local') && edgeRunnable(spec));
+  if (!job) {
+    job = reserveJob(ROOT, ROOM, atEdge);
+    claimJob(job);
+  }
+  if (job.edge !== atEdge) throw new Error('swarm route differs from reserved job');
   const specSha = sha(JSON.stringify(spec));
   log(`spec ${spec.id} (${spec.topology}, ${spec.size} members, budget $${spec.budget.usd}) vet ok · ${atEdge ? 'edge run on room ' + ROOM : 'local run'}`);
   mkdirSync(RUNS, { recursive: true });
@@ -309,7 +332,7 @@ async function run() {
     const b = res.body;
     const memberReceipts = (b.calls ?? []).map((c) => c.receipt).filter(Boolean);
     const receipt = seal('swarm.run', { run_id: b.run_id, swarm_id: spec.id, preset: spec.preset ?? '', topology: spec.topology, size: spec.size, where: 'edge', room: ROOM, ok: b.ok, task_sha256: sha(task), answer_sha256: sha(String(b.answer ?? '')), spec_sha256: specSha, edge_receipt: b.receipt?.hash, member_receipts: memberReceipts.join(','), members: spec.members.map((m) => m.id).join(','), winner: b.winner ?? '', losers: (b.losers ?? []).join(','), votes: b.votes ? JSON.stringify(b.votes) : '', roles: b.roles ? JSON.stringify(b.roles) : '', calls: (b.calls ?? []).length, killed: (b.calls ?? []).filter((c) => c.killed).length, budget_usd: spec.budget.usd, spent_usd: b.usd, ms: b.ms, judge: `${spec.judge.tier}:${spec.judge.model ?? ''}`, network: spec.network.policy, order: ORDER });
-    const rec = { where: 'edge', room: ROOM, worker: WORKER, spec, task, result: b, receipt };
+    const rec = { where: 'edge', launch_id: job.id, room: ROOM, worker: WORKER, spec, task, result: b, receipt };
     writeFileSync(join(RUNS, `${b.run_id}.json`), JSON.stringify(rec, null, 1));
     out({ ok: b.ok, where: 'edge', run_id: b.run_id, topology: spec.topology, answer: b.answer, winner: b.winner, losers: b.losers, votes: b.votes, roles: b.roles, calls: b.calls, budget: b.budget, usd: b.usd, ms: b.ms, edge_receipt: b.receipt?.hash, receipt, run_file: join(RUNS, `${b.run_id}.json`) });
     process.exit(b.ok ? 0 : 1);
@@ -318,9 +341,14 @@ async function run() {
   // ---- local run
   const eps = await endpoints(spec);
   const abilities = loadAbilities();
-  const runId = `swarm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  try { unlinkSync(KILL_FILE); } catch { /* none */ }
+  const runId = job.id;
   const ac = new AbortController();
+  const checkCancellation = () => {
+    if (isCancelled(job)) ac.abort();
+  };
+  checkCancellation();
+  const cancelTimer = setInterval(checkCancellation, 100);
+  cancelTimer.unref();
   const sealed = [];
   const closed = spec.topology === 'closed';
   let airgap = null;
@@ -348,7 +376,7 @@ async function run() {
   };
   const judgeMember = { id: 'judge', kind: 'model', node: spec.judge.tier === 'edge' ? 'edge' : 'mac', sandbox: 'none', weight: 1, model: spec.judge.model, provider: spec.judge.tier === 'edge' ? 'openrouter' : (spec.members.find((m) => String(m.provider).startsWith('ollama'))?.provider ?? 'ollama:mac') };
   const judge = (messages, o) => callMember(judgeMember, messages, o);
-  const gate = () => (existsSync(KILL_FILE) ? 'kill file (timmy swarm kill)' : null);
+  const gate = () => isCancelled(job) ? 'local run cancelled' : null;
   const started = Date.now();
   const runIt = () => runSwarm(spec, task, { exec: callMember, judge, signal: ac.signal, maxTokens, abilities, gate });
   let result;
@@ -359,7 +387,8 @@ async function run() {
   } else {
     result = await runIt();
   }
-  result = { ...result, run_id: runId };
+  clearInterval(cancelTimer);
+  result = { ...result, run_id: runId, ok: result.ok && !isCancelled(job) };
   const data = await swarmReceiptData(spec, task, result, 'lane', { where: 'local', endpoints: eps });
   const memberReceipts = result.calls.map((c) => c.receipt).filter(Boolean);
   const receipt = seal('swarm.run', { run_id: runId, swarm_id: spec.id, preset: spec.preset ?? '', topology: spec.topology, size: spec.size, where: 'local', room: ROOM, ok: result.ok, task_sha256: data.task_sha256, answer_sha256: data.answer_sha256, spec_sha256: specSha, member_receipts: memberReceipts.join(','), members: spec.members.map((m) => `${m.id}:${m.kind}:${m.provider ?? m.harness ?? m.room}`).join(','), endpoints: JSON.stringify(eps), winner: result.winner ?? '', losers: result.losers.join(','), votes: result.votes ? JSON.stringify(result.votes) : '', roles: result.roles ? JSON.stringify(result.roles) : '', rounds: result.rounds.length, calls: result.calls.length, killed: result.budget.kills.length, budget_usd: spec.budget.usd, budget_max_calls: spec.budget.max_calls, spent_usd: result.usd, exhausted: result.budget.exhausted ?? '', ms: Date.now() - started, judge: `${spec.judge.tier}:${spec.judge.model ?? ''}`, network: spec.network.policy, order: ORDER });
@@ -423,8 +452,15 @@ try {
     case 'show': { const l = loadSpec(positional[1] ?? ''); out({ source: l.source, vet: l.vet, where: edgeRunnable(l.spec) ? 'edge' : 'local', spec: l.spec }); break; }
     case 'run': await run(); break;
     case 'kill': {
+      if (has('--edge') && has('--run-id')) throw new Error('edge kill targets the entire room and cannot take --run-id');
       if (has('--edge')) { const res = await post(`/commander/${encodeURIComponent(ROOM)}/kill`, { reason: flag('--reason', 'timmy swarm kill') }); out(res.body); process.exit(res.status < 400 ? 0 : 1); }
-      mkdirSync(CACHE, { recursive: true }); writeFileSync(KILL_FILE, new Date().toISOString()); out({ ok: true, kill_file: KILL_FILE, note: 'the local governor refuses every further call; the file is cleared when the next run starts' });
+      const id = flag('--run-id');
+      if (has('--run-id') && !id) throw new Error('--run-id needs a run ID');
+      const jobs = roomJobs(ROOT, ROOM).filter(j => id ? j.id === id : !j.edge && !isFinished(j));
+      if (id && !jobs.length) throw new Error('unknown run ID for this room');
+      let panes = 0;
+      for (const job of jobs) panes += cancelJob(job);
+      out({ ok: true, room: ROOM, runs: jobs.map(j => j.id), panes });
       break;
     }
     case 'swarms': { const r = await fetch(`${WORKER}/commander/${encodeURIComponent(ROOM)}/swarms?limit=${flag('--limit', 20)}`); out(await r.json()); break; }

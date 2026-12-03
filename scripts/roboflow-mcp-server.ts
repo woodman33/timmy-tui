@@ -4,12 +4,13 @@
 import { roboflowRun, type RoboflowReq } from '../src/utils/roboflow-adapter.js';
 
 const TOOLS = [
-  { name: 'roboflow_upload', description: 'Upload an image to a roboflow project version.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, version: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'path'] } },
-  { name: 'roboflow_detect', description: 'Run detection on an image with a project model.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, version: { type: 'number' }, confidence: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'path'] } },
-  { name: 'roboflow_sample', description: 'Observer: sample N frames from a video (ffmpeg) and upload as evidence.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, video: { type: 'string' }, frames: { type: 'number' }, every: { type: 'number' }, version: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'video'] } }
+  { name: 'roboflow_upload', description: 'Send an image to Roboflow and store it in the selected project dataset.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, version: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'path'] } },
+  { name: 'roboflow_detect', description: 'Send an image to the configured inference endpoint. The default is Roboflow hosted inference.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, version: { type: 'number' }, confidence: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'path'] } },
+  { name: 'roboflow_sample', description: 'Extract video frames locally with ffmpeg, then upload each extracted image to the selected Roboflow project dataset.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, video: { type: 'string' }, frames: { type: 'number' }, every: { type: 'number' }, version: { type: 'number' }, workspace: { type: 'string' } }, required: ['project', 'video'] } }
 ];
 
 const call = (name: string, args: any) => {
+  if (!TOOLS.some(tool => tool.name === name)) return { ok: false, state: 'invalid_request', note: 'Unknown Roboflow tool.' };
   const req: RoboflowReq = {
     action: name === 'roboflow_upload' ? 'upload' : name === 'roboflow_detect' ? 'detect' : 'sample',
     project: args?.project ?? '', path: args?.path, video: args?.video,

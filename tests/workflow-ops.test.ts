@@ -44,8 +44,9 @@ describe('Workspace operations: validated, dispatched to the app’s own job, fo
     mkdirSync(join(root, 'from-apps', 'card-lab', 'c1'), { recursive: true });
     writeFileSync(join(root, 'from-apps', 'card-lab', 'c1', 'card.png'), PNG);
     writeFileSync(join(root, 'scene.json'), JSON.stringify({ name: 'chair', objects: [] }));
+    writeFileSync(join(root, 'shot.mp4'), 'FAKE continuous shot');
     writeFileSync(join(root, 'fail.json'), JSON.stringify({ name: 'FAIL', objects: [] }));
-    env = { TIMMY_HOME: process.env.TIMMY_HOME!, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR, TIMMY_STREAM_STUDIO_DIR: STREAM, TIMMY_ANIMATE_DIR: ANIMATE };
+    env = { TIMMY_HOME: process.env.TIMMY_HOME!, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR, TIMMY_STREAM_STUDIO_DIR: STREAM, TIMMY_ANIMATE_DIR: ANIMATE, TIMMY_FILM_ROOM_DIR: ANIMATE };
     process.env.TIMMY_REPO = root;
     await start();
   }, 120_000);
@@ -60,7 +61,7 @@ describe('Workspace operations: validated, dispatched to the app’s own job, fo
     expect(r.status).toBe(200);
     const ops = r.json.operations as Array<{ id: string; inputs: Array<{ type: string }>; adapter: string }>;
     // the apps' operations first; the spatial tools' (Timmy's own jobs: tests/spatial-jobs.test.ts) after them
-    expect(ops.map((o) => o.id)).toEqual(['stream-studio.animate-image', 'animate.export', 'spatial.kiri-crop-export', 'spatial.brush-train', 'spatial.gsplat-smoke']);
+    expect(ops.map((o) => o.id)).toEqual(['stream-studio.animate-image', 'animate.export', 'film-room.track-people', 'spatial.kiri-crop-export', 'spatial.brush-train', 'spatial.gsplat-smoke']);
     expect(ops[0].inputs[0].type).toBe('image');
     expect(ops[0].adapter).toMatch(/POST \/api\/jobs/);
   });
@@ -82,6 +83,24 @@ describe('Workspace operations: validated, dispatched to the app’s own job, fo
     expect(refused.status).toBe(422);
     expect((await api('GET', '/api/workflow/runs?node=shape:a')).json.runs).toEqual([]);
   });
+
+  it('submits a bounded video shot under this project board and reads both revision-linked artifacts', async () => {
+    const input = { op: 'film-room.track-people', inputs: { video: 'shot.mp4' }, board: 'desk', node: 'shape:track', by: 'agent' };
+    for (const params of [{ frameCount: 301 }, { firstFrame: -1 }, { firstFrame: 1.5 }, { frameCount: true }]) {
+      const refused = await api('POST', '/api/workflow/runs', { ...input, params });
+      expect(refused.status).toBe(422);
+    }
+    const started = await api('POST', '/api/workflow/runs', { ...input, params: { firstFrame: 3, frameCount: 15 } });
+    expect(started.status, started.json.error).toBe(200);
+    const done = await until(started.json.run.id, (r) => r.terminal && r.collected);
+    expect(done).toMatchObject({ state: 'completed', by: 'agent', appWorkspace: `canvas-${projectId(root)}-desk`, readback: { checked: 2, matched: 2 } });
+    expect(done.outputs.map((o: { path: string }) => o.path.split('/').pop()).sort()).toEqual(['predictions.json', 'tracks.json']);
+    for (const output of done.outputs) expect(JSON.parse(readFileSync(join(root, output.path), 'utf8'))).toMatchObject({ revision: sha('FAKE continuous shot'), firstFrame: 3, frameCount: 15 });
+    const other = await api('POST', '/api/workflow/runs', { ...input, board: 'review' });
+    expect(other.json.run.appWorkspace).toBe(`canvas-${projectId(root)}-review`);
+    expect((await api('POST', `/api/workflow/runs/${other.json.run.id}/cancel`)).status).toBe(200);
+    expect((await until(other.json.run.id, (r) => r.terminal)).state).toBe('cancelled');
+  }, 30_000);
 
   it('a run is the app’s own export job: followed to its end, sealed, and every delivered file collected with its hash', async () => {
     const r = await api('POST', '/api/workflow/runs', { op: 'stream-studio.animate-image', inputs: { image: 'from-apps/card-lab/c1/card.png' }, params: { motion: 'sway', format: 'html' }, board: 'desk', node: 'shape:anim', label: 'Card in motion' });
