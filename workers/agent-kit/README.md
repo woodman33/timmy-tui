@@ -54,6 +54,7 @@ Use Node 24 and npm for the host, uv and Python 3.12 for Python agents, and a JD
 
 ```sh
 npm ci --include=dev
+uv sync --project packages/python-agents --locked
 npm ci --prefix workers/agent-kit/sdk
 npm ci --prefix workers/agent-kit/pi-cloudflare
 python3 workers/agent-kit/contracts/setup.py
@@ -62,6 +63,6 @@ sh workers/agent-kit/install-ncap.sh
 npm run build
 ```
 
-Use the shared `packages/python-agents` project from the Timmy checkout with the Python agent lockfile. From that checkout, run `uv sync --project packages/python-agents --locked`. When using a separate worktree, set `TIMMY_KIT_PYTHON` to that environment's absolute Python executable path. Configure the existing Sherlock installation and the OAPI source checkout. The packet stage also requires the Wireshark CLI distribution and tcpdump on PATH.
+The kit uses `packages/python-agents/.venv/bin/python` by default. To reuse an environment in another checkout, set `TIMMY_KIT_PYTHON` to its absolute Python executable path. Configure the existing Sherlock installation and the OAPI source checkout. The packet stage also requires the Wireshark CLI distribution and tcpdump on PATH.
 
 For persistent settings, create `~/.config/timmy/agent-kit.json` with the keys `python`, `sherlock`, `oapiRepo` (absolute paths) and optionally `localModel` (an installed Ollama model name). Environment variables take precedence. In a source checkout the equivalent entry point is `npm run --silent timmy -- kit`.
