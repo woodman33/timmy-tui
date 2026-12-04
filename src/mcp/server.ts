@@ -28,10 +28,21 @@ import { FLEET_TOOLS, callFleetTool } from '../fleet/mcp.js';
 import { DECISION_TOOLS, callDecisionTool } from '../decision/mcp.js';
 import { forgeRun, forgeStatus, forgeApprove } from '../forge/mcp-tools.js';
 import { VERSION } from '../version.js';
+import { kitFile } from '../agent-kit/index.js';
 
 const sleepSync = (ms: number) => spawnSync('sleep', [String(ms / 1000)]);
 
+type KitSession = {
+  callKit(name: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<Record<string, unknown>>;
+  close(): void;
+};
+const { kitTools, callKit, createKitSession } = await import(pathToFileURL(kitFile('mcp.mjs')).href) as {
+  kitTools: Array<{name: string; description: string; inputSchema: Record<string, unknown>}>;
+  callKit: KitSession['callKit'];
+  createKitSession(): KitSession;
+};
 const TOOLS = [
+  ...kitTools,
   ...VISION_TOOLS,
   // R13: Timmy Animate's authoring tools (candidates, no receipt) and its native export through the C1 host (receipted)
   ...ANIMATE_TOOLS,
@@ -633,6 +644,7 @@ const call = (name: string, args: any): unknown => {
   if (name.startsWith('timmy_animate_')) return callAnimateTool(name, args ?? {});
   if (name.startsWith('timmy_vision_')) return callVisionTool(name, args);
   if (name.startsWith('timmy_geo_')) return callGeoTool(name, args ?? {});
+  if (name.startsWith('timmy_kit_')) return callKit(name, args ?? {});
   if (name.startsWith('timmy_fleet_')) return callFleetTool(name, args ?? {});
   if (name === 'timmy_decide_route') return callDecisionTool(name, args ?? {});
   switch (name) {
@@ -697,6 +709,12 @@ export function startMcpServer(): void {
 }
 
 function serveStdio(): void {
+const kitSession = createKitSession();
+const kitRequests = new Map<string | number, AbortController>();
+process.stdin.once('end', () => {
+  for (const request of kitRequests.values()) request.abort();
+  kitSession.close();
+});
 let buf = '';
 process.stdin.on('data', d => {
   buf += d.toString();
@@ -711,15 +729,25 @@ process.stdin.on('data', d => {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'timmy', version: VERSION } } }) + '\n');
     } else if (msg.method === 'notifications/initialized') {
       // no response for notifications
+    } else if (msg.method === 'notifications/cancelled') {
+      kitRequests.get(msg.params?.requestId)?.abort();
     } else if (msg.method === 'tools/list') {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: TOOLS } }) + '\n');
     } else if (msg.method === 'tools/call') {
       (async () => {
         try {
-          const result = await call(msg.params?.name, msg.params?.arguments);
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }) + '\n');
+          const name = msg.params?.name;
+          const request = typeof name === 'string' && name.startsWith('timmy_kit_') ? new AbortController() : undefined;
+          if (request) kitRequests.set(msg.id, request);
+          const result = request
+            ? await kitSession.callKit(name, msg.params?.arguments ?? {}, { signal: request.signal })
+            : await call(name, msg.params?.arguments);
+          const failed = request && result && typeof result === 'object' && 'ok' in result && result.ok === false;
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }], ...(failed ? {isError: true} : {}) } }) + '\n');
         } catch (e) {
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: `error: ${(e as Error).message}` }], isError: true } }) + '\n');
+        } finally {
+          kitRequests.delete(msg.id);
         }
       })();
     }

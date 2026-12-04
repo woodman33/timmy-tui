@@ -1,0 +1,22 @@
+{
+  "name": "timmy-agent-kit-sdks",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test index.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.96",
+    "@openai/agents": "0.23.1",
+    "@openrouter/agent": "0.7.1",
+    "@openrouter/sdk": "0.12.79",
+    "ai": "6.0.342",
+    "flags": "4.6.1",
+    "openai": "7.69.0",
+    "zod": "4.6.7"
+  }
+}

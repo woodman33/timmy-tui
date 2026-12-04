@@ -90,6 +90,7 @@ export interface ReplContext {
 
 /** The workspace surfaces (src/repl/workspace.ts), one per command. */
 export interface WorkspaceViews {
+  kit?(args: string): Promise<Segment[][]>;
   project_(args: string): Segment[][];
   files(args: string): Segment[][];
   open(args: string): Segment[][];
@@ -196,6 +197,7 @@ async function printView(view: ((args: string) => Promise<Segment[][]>) | undefi
 }
 
 export const COMMANDS: SlashCommand[] = [
+  { name: 'kit', group: 'work', raw: true, description: 'Run tool pack (/kit list for options)', run: inWorkspace((w, a) => w.kit ? w.kit(a) : [[{ text: 'Agent Kit is unavailable in this workspace.' }]]) },
   { name: 'project', group: 'work', description: 'Projects: new [--from starter], list, <name>', run: inWorkspace((w, a) => w.project_(a)) },
   { name: 'files', group: 'work', description: 'Project files by role; /files <role|folder>', run: inWorkspace((w, a) => w.files(a)) },
   { name: 'open', group: 'work', description: 'Show a file: /open <file>', run: inWorkspace((w, a) => w.open(a)) },

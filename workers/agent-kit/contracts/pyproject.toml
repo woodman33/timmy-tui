@@ -1,0 +1,8 @@
+[project]
+name = "timmy-agent-kit-contracts"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = ["datamodel-code-generator==0.107.0", "openapi-generator-cli==7.28.0", "temporalio==1.37.0"]
+
+[tool.uv]
+package = false

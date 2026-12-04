@@ -1,0 +1,21 @@
+{
+  "name": "timmy-agent-kit-pi-cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test index.test.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-durable": "1.6.1",
+    "@earendil-works/pi-schema": "1.6.1",
+    "agents": "0.34.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261201.0-beta"
+  }
+}

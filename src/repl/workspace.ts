@@ -452,6 +452,31 @@ export class Workspace {
     }, () => undefined);
   }
 
+  async kit(args: string): Promise<Line[]> {
+    const { kitFile } = await import('../agent-kit/index.js');
+    const { splitWords } = await import('../connect/repl.js');
+    const argv = args.trim() ? splitWords(args.trim()) : ['run', 'rive'];
+    if (!Array.isArray(argv)) return this.say(argv.error, 'failure');
+    const [verb] = argv;
+    if (!['run', 'team', 'local', 'pack', 'inspect', 'read', 'contracts', 'packets', 'list', 'agent', 'status', 'clients', 'host'].includes(verb))
+      return this.say('Use /kit run rive, /kit list, /kit agent <harness>, /kit contracts or /kit packets.');
+    if (verb === 'list' || verb === 'inspect') {
+      const { pathToFileURL } = await import('node:url');
+      const { main, formatResult } = await import(pathToFileURL(kitFile('kit.mjs')).href);
+      try {
+        const result = await main(argv);
+        const lines: string[] = verb === 'list' ? formatResult(result).split('\n')
+          : result.tools.map((tool: {name: string; description: string}) => tool.name + ' — ' + tool.description);
+        return lines.map(text => [{ text }]);
+      } catch (e) { return this.say((e as Error).message, 'failure'); }
+    }
+    const job = this.jobs.start({ kind: 'task', project: this.project.name, root: this.root,
+      label: 'kit ' + argv.join(' '), command: process.execPath, args: [kitFile('kit.mjs'), ...argv],
+      stdin: 'closed', timeoutMs: 20 * 60_000 });
+    this.mine.add(job.id);
+    return this.say('Agent Kit job ' + job.id + ' queued. /jobs ' + job.id + ' shows output. Use /stop ' + job.id + ' to cancel.');
+  }
+
   get root(): string { return this.project.root; }
   /** R4 (H90): the NEEDS YOU box this REPL was given (askPerson), for a command that asks a person itself (/connect trust). */
   get askBox(): ((req: ApprovalRequest) => Promise<Decision>) | undefined { return this.d.askPerson; }

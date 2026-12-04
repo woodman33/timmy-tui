@@ -1,3 +1,4 @@
+import { kitRuntimes } from '../agent-kit/registry.js';
 import { CallbackAgentRuntime } from './callback-runtime.js';
 import { AgentRuntimeRegistry } from './registry.js';
 import { SpawnAgentRuntime } from './spawn-runtime.js';
@@ -33,16 +34,7 @@ export function createDefaultRuntimeRegistry(): AgentRuntimeRegistry {
     capabilities: ['analyze', 'edit', 'shell', 'mcp', 'streaming'],
   }, request => ['run', request.task]));
 
-  registry.register(new CallbackAgentRuntime({
-    descriptor: {
-      id: 'openrouter-agents', displayName: 'OpenRouter Agents SDK', transport: 'sdk', maturity: 'mvp', risk: 'workspace_mutation',
-      capabilities: ['analyze', 'edit', 'mcp', 'streaming', 'usage'], requiredEnv: ['OPENROUTER_API_KEY'],
-    },
-    detect: async () => process.env.OPENROUTER_API_KEY
-      ? { available: true, reason: 'SDK available through the TIMMY OpenRouter client' }
-      : { available: false, missingEnv: ['OPENROUTER_API_KEY'], reason: 'Missing OPENROUTER_API_KEY' },
-    execute: async () => ({ status: 'failed', error: 'Bind this adapter to the existing Agent client before execution' }),
-  }));
+  for (const runtime of kitRuntimes()) registry.register(runtime);
 
   const planned: Array<[string, string, string, RuntimeDescriptor['transport']]> = [
     ['hermes-agent', 'Hermes Agent', 'hermes', 'remote'],

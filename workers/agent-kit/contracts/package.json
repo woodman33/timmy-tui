@@ -1,0 +1,14 @@
+{
+  "name": "timmy-agent-kit-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/conformance": "0.1.16",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@pact-foundation/pact": "17.1.4",
+    "@stoplight/prism-cli": "5.16.0",
+    "@stoplight/spectral-cli": "6.17.1",
+    "ajv-cli": "5.0.0"
+  }
+}

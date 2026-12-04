@@ -74,6 +74,7 @@ Commands:
   init --tui      Edit private operator, connection and model settings interactively
   release check   Release gate: fresh clone in a clean container, zero personal matches, wizard shown, §12 control
   doctor          What works here: the REPL, then the optional lanes (exit 0 ready, 78 no model key, 1 cannot start)
+  kit run [rive]  Run the shared creative tool pack, contracts, saved-trace checks and agent team (kit list shows options)
   cockpit up      One tmux pane per local hand (cd worktree, launch its CLI, pipe-pane log); attach|status|down|hands
   cockpit shot    Capture a labeled read-only HANDS view (--rounds file, --out dir)
   docs verify     Verify GitBook docs structure, CLI, and safe env setup
@@ -173,12 +174,21 @@ if (cleanArgs.length === 0 && !args.includes('--help') && !args.includes('-h')) 
   const { isBlankSlate, runInit } = await import('./utils/init.js');
   if (isBlankSlate()) process.exit(await runInit(args));
 }
-if (cleanArgs.length === 0 || ((args.includes('--help') || args.includes('-h')) && !['app', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect', 'cloud', 'fleet', 'decide'].includes(cleanArgs[0])) || cleanArgs[0] === 'help') {
+if (cleanArgs.length === 0 || ((args.includes('--help') || args.includes('-h')) && !['app', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect', 'cloud', 'fleet', 'decide', 'kit'].includes(cleanArgs[0])) || cleanArgs[0] === 'help') {
   printHelp();
   process.exit(0);
 }
 
 const command = cleanArgs[0];
+
+if (command === 'kit') {
+  const { kitFile } = await import('./agent-kit/index.js');
+  const { pathToFileURL } = await import('node:url');
+  const { cli } = await import(pathToFileURL(kitFile('kit.mjs')).href);
+  const code = await cli(args.slice(1));
+  if (cleanArgs[1] === 'mcp' && code === 0 && !process.stdin.readableEnded) await new Promise<void>(resolve => process.stdin.once('end', resolve));
+  process.exit(code);
+}
 
 if (command === 'act') {
   // Round R4 (H51): one REPL command run headlessly in a project, as one operation (src/ops/act.ts).

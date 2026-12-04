@@ -6,11 +6,20 @@
   "main": "dist/cli.js",
   "bin": {
     "timmy": "dist/timmy.js",
+    "timmy-kit": "workers/agent-kit/bin.mjs",
     "timmy-tui": "dist/timmy.js",
     "timmy-agentops": "dist/timmy.js"
   },
   "files": [
     "dist",
+    "workers/agent-kit/*.mjs",
+    "workers/agent-kit/python_worker.py",
+    "workers/agent-kit/install-ncap.sh",
+    "workers/agent-kit/fixtures/ncap-udp.pcap",
+    "workers/agent-kit/README.md",
+    "workers/agent-kit/contracts/*.{mjs,py,json,toml,lock,md}",
+    "workers/agent-kit/sdk/*.{mjs,json,md}",
+    "workers/agent-kit/pi-cloudflare/*.{mjs,js,ts,json,jsonc,md}",
     "assets/themes",
     "companion/studio-canvas",
     "companion/timmy-app",
