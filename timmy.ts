@@ -92,7 +92,11 @@ function decide(decision: Record<string, unknown>): void {
 const forwarded = args.length === 0 ? ['repl'] : args;
 const command = args.length === 0 ? 'repl' : cleanArgs[0];
 
-if (command === 'version' || args.includes('--version') || args.includes('-v')) {
+// Round R22: what follows `--` is another program's argv or text to type (`timmy session open -- <program…>`): a `-v` or
+// `--version` there is that program's own word, not a request for Timmy's version.
+const ownArgs = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+
+if (command === 'version' || ownArgs.includes('--version') || ownArgs.includes('-v')) {
   decide({ native: 'version', argv: args });
   // R10 (H163): the version and the git revision this build was made from, or "revision unknown" (src/build-info.ts; loaded
   // for this line only, so the forwarding path below keeps the bin's two modules)

@@ -98,6 +98,7 @@ Commands:
   connect add|probe|run|status|stop|fetch …  Your own computers over SSH (timmy connect help)
   cloud use|status      Timmy Cloud's backend, read by its operator (timmy cloud help)
   fleet providers|connect|plan|run|status|events|stop|reconcile|collect  A fleet of workers on an execution backend: FAKE (a simulation) or one self-hosted Cloudroom Core, not verified live (timmy fleet help)
+  session engines|harnesses|endpoints|plan|open|pending|send|keys|read|wait|interrupt|ls|show|close  One long-lived program (a harness, a shell, any CLI) that stays open between commands, on a tmux server of its own (timmy session --help)
   workspace [check]     The frame every surface shares: project, tabs, actions, connections as observed (check: free requests only)
   decide route|queue|mode|vox-review --option <id> …  A recommendation among the options Timmy built (the decision model clef.json names, while decision-model routing is on; off by default), recorded, never applied (timmy decide --help)
   design list|run       Open Design (MCP) gens: queue in GENS, execute + seal here
@@ -147,6 +148,16 @@ const args = process.argv.slice(2);
 if (args[0] === 'video' || args[0] === 'animate') {
   const { runVideoCli, runAnimateCli } = await import('./miniapps/app-commands.js');
   process.exit(await (args[0] === 'video' ? runVideoCli : runAnimateCli)(args.slice(1)));
+}
+
+// Round R22: sessions (src/session/cli.ts). Its arguments are passed whole too: what follows `--` is a program's own argv
+// or the text to type, and none of it is an option of Timmy's (a program's own --json or --out must reach the program).
+{
+  const at = args[0] === '--json' ? 1 : 0;
+  if (args[at] === 'session') {
+    const { sessionMain } = await import('./session/cli.js');
+    process.exit(await sessionMain(args.slice(at + 1), { json: at === 1 }));
+  }
 }
 
 // Filter out --json, --out <dir>
