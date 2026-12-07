@@ -114,9 +114,9 @@ project, see [the review package](scripts/review/README.md).
   OpenCV. Timmy can compute and verify dimensions of generated CAD.
   Converting that CAD cannot establish the dimensions or density of a
   physical object.
-- **MCP**: `timmy mcp serve` serves 44 tools over stdio (receipt verify, env
-  lock, judge loop, dispatch, lanes, the geo voxel bench, fleet, Clef, vision,
-  and the OpenHands, Roboflow, 3minapi and oapi lanes). `/mcp tools` and
+- **MCP**: `timmy mcp serve` serves 69 tools over stdio (receipt verify, env
+  lock, judge loop, dispatch, lanes, the geo voxel bench, fleet, sessions, Clef,
+  vision, and the OpenHands, Roboflow, 3minapi and oapi lanes). `/mcp tools` and
   `/mcp call` reach other MCP servers through two MCP-to-CLI routes, the MCP
   SDK and MCPorter (a server started from its command line through either; one
   MCPorter's config names, or an HTTP address, through MCPorter), each call
@@ -127,6 +127,12 @@ project, see [the review package](scripts/review/README.md).
   simulation) or one self-hosted Cloudroom Core (not verified live); `timmy
   decide` records Clef-Omni's recommendations, off by default and never
   applied.
+- **Sessions**: `timmy session` opens one long-lived program (a harness, a
+  shell, any CLI) on a tmux server of its own, then types into it, reads it,
+  waits on it and closes it, from the CLI or as MCP tools; an agent opens one
+  only with a person's approval of the exact plan. Only the tmux engine is
+  built. It was exercised with `/bin/sh` programs on Linux; no harness and no
+  model has been started through it ([docs/sessions.md](docs/sessions.md)).
 
 ## Use TIMMY from your agent
 

@@ -26,6 +26,7 @@ import { ANIMATE_TOOLS, callAnimateTool } from '../agent/animate-tools.js';
 import { GEO_TOOLS, callGeoTool } from '../geo/mcp.js';
 import { FLEET_TOOLS, callFleetTool } from '../fleet/mcp.js';
 import { DECISION_TOOLS, callDecisionTool } from '../decision/mcp.js';
+import { SESSION_TOOLS, callSessionTool } from '../session/mcp.js';
 import { forgeRun, forgeStatus, forgeApprove } from '../forge/mcp-tools.js';
 import { VERSION } from '../version.js';
 
@@ -38,6 +39,8 @@ const TOOLS = [
   ...GEO_TOOLS,
   ...FLEET_TOOLS,
   ...DECISION_TOOLS,
+  // R22: sessions, one long-lived program each (src/session); an agent opens one only with a person's approval of its plan
+  ...SESSION_TOOLS,
   { name: 'timmy_env_lock', description: 'Environment lock: OS build, arch, tool BUILD HASHES (sha256 of binaries, not version strings).', inputSchema: { type: 'object', properties: {} } },
   { name: 'timmy_events_tail', description: 'Last N events from the timmy event bus (NDJSON spine).', inputSchema: { type: 'object', properties: { n: { type: 'number' } } } },
   { name: 'timmy_receipt_verify', description: 'Walk the hash chain of a receipt stream; returns ok/brokenAt.', inputSchema: { type: 'object', properties: { stream: { type: 'string' } }, required: ['stream'] } },
@@ -635,6 +638,7 @@ const call = (name: string, args: any): unknown => {
   if (name.startsWith('timmy_geo_')) return callGeoTool(name, args ?? {});
   if (name.startsWith('timmy_fleet_')) return callFleetTool(name, args ?? {});
   if (name === 'timmy_decide_route') return callDecisionTool(name, args ?? {});
+  if (name.startsWith('timmy_session_')) return callSessionTool(name, args ?? {});
   switch (name) {
     case 'timmy_env_lock': return captureEnvLock();
     case 'timmy_events_tail': return readEvents(Number(args?.n ?? 10));
