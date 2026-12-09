@@ -16,6 +16,11 @@ export interface Endpoint {
   baseUrl: string;
   /** the variable that holds this endpoint's key; null when it needs none */
   keyEnv: string | null;
+  /**
+   * a variable whose value is part of the address, written in `baseUrl` as {NAME} (an account's id). The table and every
+   * listing keep the address with its placeholder; the value is put in only for the program a route starts.
+   */
+  inUrl?: string;
   local: boolean;
   /** how to see which models it has */
   models: string;
@@ -37,6 +42,16 @@ export const ENDPOINTS: readonly Endpoint[] = [
   {
     id: 'huggingface', label: 'Hugging Face Inference Providers', baseUrl: 'https://router.huggingface.co/v1', keyEnv: 'HF_TOKEN', local: false,
     models: 'GET /models on the endpoint; a model id may name its provider, as <org>/<model>:<provider>',
+  },
+  // Round R23 (the master-screen order). Neither was contacted by this round: no key was entered and no request was sent.
+  {
+    id: 'orcarouter', label: 'OrcaRouter', baseUrl: 'https://api.orcarouter.ai/v1', keyEnv: 'ORCAROUTER_API_KEY', local: false,
+    models: 'GET /models on the endpoint. `orcarouter/auto` lets the gateway choose the model for each request, so the model that answered is the endpoint\'s to report, not the route\'s',
+  },
+  {
+    id: 'cloudflare', label: 'Cloudflare Workers AI', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1',
+    keyEnv: 'CLOUDFLARE_API_TOKEN', inUrl: 'CLOUDFLARE_ACCOUNT_ID', local: false,
+    models: 'Workers AI model ids, written @cf/<maker>/<model>',
   },
 ];
 
@@ -70,13 +85,23 @@ export interface RouteEnv {
   missingKey?: string;
 }
 
+/** An account id or the like that goes into an address: letters, digits, dashes and underscores only. */
+const URL_PART = /^[A-Za-z0-9_-]{1,64}$/;
+
 /** The variables that point an OpenAI-compatible program at a route. */
 export function routeEnv(route: ModelRoute, env: NodeJS.ProcessEnv = process.env): RouteEnv {
   const e = endpointFor(route.endpoint, env);
   if (!e) return { env: {}, names: [] };
+  let baseUrl = e.baseUrl;
+  if (e.inUrl && baseUrl.includes(`{${e.inUrl}}`)) {
+    const part = env[e.inUrl];
+    // nothing starts on an address with a hole in it, or with anything but an id put into it
+    if (!part || !URL_PART.test(part)) return { env: {}, names: [], missingKey: e.inUrl };
+    baseUrl = baseUrl.replace(`{${e.inUrl}}`, part);
+  }
   const out: Record<string, string> = {
-    OPENAI_BASE_URL: e.baseUrl,
-    OPENAI_API_BASE: e.baseUrl,
+    OPENAI_BASE_URL: baseUrl,
+    OPENAI_API_BASE: baseUrl,
     OPENAI_MODEL: route.model,
     TIMMY_SESSION_ENDPOINT: e.id,
     TIMMY_SESSION_MODEL: route.model,

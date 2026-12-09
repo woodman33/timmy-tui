@@ -100,10 +100,12 @@ describe.skipIf(!browserPath)('the Timmy app: Timmy\'s shell, the Chat, Models &
     await page.waitForSelector('.ta-page[data-page="chat"] .ta-title', { timeout: 60_000 });
     expect(page.url()).toBe(`${origin}/app`);
     // the 07:37 pass on the operator's 07:57 word: APPS (image, video, 3D, 2D animation), AGENTS, TOOLS on the rail, the Workspace canvas among TOOLS,
-    // five pages behind the WORKSPACES disclosure (closed while none of them is shown), Runs/Settings/Help at the foot: 20 pages
+    // five pages behind the WORKSPACES disclosure (closed while none of them is shown), Runs/Settings/Help at the foot: 20 pages,
+    // and round R23's Master page beside the Chat at the top: 21
     expect(await page.locator('.ta-rail-label').allInnerTexts()).toEqual(['APPS', 'AGENTS', 'TOOLS', 'WORKSPACES']);
-    expect(await page.locator('.ta-rail-item').count()).toBe(20);
-    expect(await page.locator('.ta-rail-item:visible').count()).toBe(15);
+    expect(await page.locator('.ta-rail-item').count()).toBe(21);
+    expect(await page.locator('.ta-rail-item:visible').count()).toBe(16);
+    expect(await page.locator('.ta-rail-item[data-nav="master"]:visible').count()).toBe(1);
     expect(await page.locator('.ta-rail-apps .ta-rail-title').allInnerTexts()).toEqual(['Image Analysis', 'Video Breakdown', '3D Model Studio', 'Stream Studio']);
     expect(await page.locator('.ta-rail-item[aria-current="page"]').innerText()).toContain('Chat');
     expect(await page.locator('.ta-page[data-page="chat"] .ta-band .ta-cell-k').allInnerTexts()).toEqual(['WORKSPACE', 'MODEL', 'AGENT', 'RECORDS']);

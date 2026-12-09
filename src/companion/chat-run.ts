@@ -51,7 +51,7 @@ import { pageModel, pageRoute, type PageRoute } from './chat-route.js';
 type Env = Record<string, string | undefined>;
 
 /** The user a verified session names (contract C1: verifySession's user; `withUser` puts it on the request). */
-export interface ChatUser { id: string; username?: string; email?: string }
+export interface ChatUser { id: string; username?: string; email?: string; /** the launch token's holder (src/companion/identity operatorUser), never a signed-in account */ operator?: boolean }
 
 export interface ChatRunDeps {
   /** the launch token's check (src/companion/server.ts withToken), first on every route */
@@ -140,7 +140,7 @@ export function mountChatRun(app: express.Express, deps: ChatRunDeps): void {
     const sse = sseWriter(res);
     let session: Awaited<ReturnType<typeof openChatSession>>;
     try {
-      session = await open({ project: { name: basename(root), root }, surface: 'companion' }, { env, settings: () => userSettings(env, root) });
+      session = await open({ project: { name: basename(root), root }, surface: 'companion' }, { env, settings: () => userSettings(env, root), sessionTools: user.operator === true });
     } catch (err) {
       sse.send('error', { words: `The chat could not be opened: ${(err as Error)?.message ?? String(err)}.`, lines: ['Nothing was sent to any model.'] });
       sse.end();
@@ -239,7 +239,7 @@ export function mountChatRun(app: express.Express, deps: ChatRunDeps): void {
     if (!deps.isOwnedRoot(user, root, env)) { res.status(400).json({ ok: false, error: 'Not started: that project is not one of this account\'s projects, so no conversation of it is yours to start.' }); return; }
     let session: Awaited<ReturnType<typeof openChatSession>>;
     try {
-      session = await open({ project: { name: basename(root), root }, surface: 'companion' }, { env, settings: () => userSettings(env, root) });
+      session = await open({ project: { name: basename(root), root }, surface: 'companion' }, { env, settings: () => userSettings(env, root), sessionTools: user.operator === true });
     } catch (err) {
       res.status(500).json({ ok: false, error: `Not started: the chat could not be opened: ${(err as Error)?.message ?? String(err)}.` }); return;
     }

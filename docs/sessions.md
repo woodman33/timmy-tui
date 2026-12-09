@@ -9,6 +9,10 @@ of them kept a program open and addressable by an id; sessions are that piece. N
 lane monitor (`timmy watch --lanes`), `timmy fleet`, the swarm lane and the harness adapters are as they were, and the
 harness table below is read from the lane table they already use.
 
+Round R23 added to that table the programs Timmy's code-agent table (`src/code-agents`: qwen, claude, codex) and runtime
+profiles (`src/runtime/profiles.ts`: kimi, kilo, cursor, crush) already name, each with where it comes from
+(`timmy session harnesses`), and a page that opens and shows sessions (`docs/master-screen.md`).
+
 The contract is `src/session/session.cue`. `src/session/contract.ts` mirrors it and a test fails when they differ.
 
 ## What is built and what is only named
@@ -95,6 +99,12 @@ an approval is always minted in the folder the server runs in.
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
 | `venice` | `https://api.venice.ai/api/v1` | `VENICE_API_KEY` |
 | `huggingface` | `https://router.huggingface.co/v1` | `HF_TOKEN` |
+| `orcarouter` (round R23) | `https://api.orcarouter.ai/v1` | `ORCAROUTER_API_KEY` |
+| `cloudflare` (round R23; Workers AI) | `https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1` | `CLOUDFLARE_API_TOKEN` |
+
+`cloudflare` also needs `CLOUDFLARE_ACCOUNT_ID` (letters, digits, `-` and `_`): it is put into that program's base URL only,
+and no listing or receipt holds it. Without it, or without the token, the open is refused and names the variable. The two
+round R23 endpoints were written from each service's published OpenAI-compatible address and were never contacted.
 
 A route sets `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_MODEL` and `OPENAI_API_KEY` in the program's environment
 (the key copied from the endpoint's own variable), plus `TIMMY_SESSION_ENDPOINT` and `TIMMY_SESSION_MODEL`. Whether a
