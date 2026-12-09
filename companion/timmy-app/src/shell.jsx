@@ -69,7 +69,8 @@ export const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => match
 export function useRailSlim() {
   const page = useApp((s) => s.page);
   const fold = useApp((s) => s.railFold);
-  return fold === null || fold === undefined ? page === 'canvas' : Boolean(fold[page] ?? fold.all);
+  // (round R23: the Master page's two panes are that page's work too, so the rail starts folded there as on the Canvas)
+  return fold === null || fold === undefined ? page === 'canvas' || page === 'master' : Boolean(fold[page] ?? fold.all);
 }
 
 export function Rail() {

@@ -17,6 +17,8 @@ import {
 import { tmuxSocketOf, tmuxWord } from '../src/session/engines/tmux.js';
 import { harnessProfile, harnessProfiles } from '../src/session/harnesses.js';
 import { ENDPOINTS, endpointFor, parseRoute, routeEnv } from '../src/session/routes.js';
+import { AGENTS } from '../src/code-agents/index.js';
+import { createDefaultRuntimeRegistry } from '../src/runtime/profiles.js';
 import { makePlan, planLines, shown } from '../src/session/service.js';
 
 const REPO = path.resolve(__dirname, '..');
@@ -211,13 +213,29 @@ describe('model routes', () => {
     expect(parseRoute(`ollama:${'m'.repeat(201)}`)).toHaveProperty('error');
   });
 
-  it('the four endpoints, each with the name of its key variable and never a key', () => {
+  it('the six endpoints, each with the name of its key variable and never a key', () => {
     expect(ENDPOINTS.map((e) => [e.id, e.baseUrl, e.keyEnv])).toEqual([
       ['ollama', 'http://127.0.0.1:11434/v1', null],
       ['openrouter', 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY'],
       ['venice', 'https://api.venice.ai/api/v1', 'VENICE_API_KEY'],
       ['huggingface', 'https://router.huggingface.co/v1', 'HF_TOKEN'],
+      // round R23 (named and not contacted: no key was entered)
+      ['orcarouter', 'https://api.orcarouter.ai/v1', 'ORCAROUTER_API_KEY'],
+      ['cloudflare', 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1', 'CLOUDFLARE_API_TOKEN'],
     ]);
+  });
+
+  it('an address with an account id in it: the id is put in only for the program, never without one, never anything but an id', () => {
+    const SECRET = 'FAKE-token-value-for-this-test';
+    const route = { endpoint: 'cloudflare', model: '@cf/meta/llama-3.1-8b-instruct' };
+    expect(endpointFor('cloudflare', { CLOUDFLARE_ACCOUNT_ID: 'acctfake123' })!.baseUrl).toContain('{CLOUDFLARE_ACCOUNT_ID}');
+    const r = routeEnv(route, { CLOUDFLARE_API_TOKEN: SECRET, CLOUDFLARE_ACCOUNT_ID: 'acctfake123' });
+    expect(r.env).toMatchObject({ OPENAI_BASE_URL: 'https://api.cloudflare.com/client/v4/accounts/acctfake123/ai/v1', OPENAI_MODEL: '@cf/meta/llama-3.1-8b-instruct', OPENAI_API_KEY: SECRET, TIMMY_SESSION_ENDPOINT: 'cloudflare' });
+    expect(JSON.stringify(r.names)).not.toContain('acctfake123');
+    expect(routeEnv(route, { CLOUDFLARE_API_TOKEN: SECRET })).toEqual({ env: {}, names: [], missingKey: 'CLOUDFLARE_ACCOUNT_ID' });
+    for (const bad of ['', 'a/b', '../x', 'a b', 'x'.repeat(65), 'id?token=1']) expect(routeEnv(route, { CLOUDFLARE_API_TOKEN: SECRET, CLOUDFLARE_ACCOUNT_ID: bad }), bad).toMatchObject({ missingKey: 'CLOUDFLARE_ACCOUNT_ID' });
+    expect(routeEnv(route, { CLOUDFLARE_ACCOUNT_ID: 'acctfake123' })).toMatchObject({ missingKey: 'CLOUDFLARE_API_TOKEN' });
+    expect(routeEnv({ endpoint: 'orcarouter', model: 'orcarouter/auto' }, { ORCAROUTER_API_KEY: SECRET }).env).toMatchObject({ OPENAI_BASE_URL: 'https://api.orcarouter.ai/v1', OPENAI_MODEL: 'orcarouter/auto' });
   });
 
   it('a route sets the OpenAI-compatible variables; a key travels only as a value, its name is what is recorded', () => {
@@ -257,6 +275,20 @@ describe('harnesses: read from Timmy\'s lane table, plus rig', () => {
     // engines and API lanes of the lane table are not programs to type into
     for (const id of ['blender', 'godot', 'retool', 'langsmith']) expect(rows.find((r) => r.id === id)).toBeUndefined();
     expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+  });
+
+  it('round R23: the code agents and the runtime profiles are startable by name, each with the program its own table records', () => {
+    const rows = harnessProfiles();
+    for (const id of ['qwen', 'claude', 'codex'] as const) expect(rows.find((r) => r.id === id), id).toMatchObject({ program: [AGENTS[id].bin], label: AGENTS[id].title, evidence: 'code-agents' });
+    const profiles = createDefaultRuntimeRegistry().list() as Array<{ id: string; command?: string }>;
+    for (const [profile, id] of [['kimi-code', 'kimi'], ['kilo-code', 'kilo'], ['cursor-local', 'cursor'], ['crush', 'crush']] as const) {
+      expect(rows.find((r) => r.id === id), id).toMatchObject({ program: [profiles.find((p) => p.id === profile)!.command], evidence: 'runtime-profile' });
+    }
+    // a profile that is not started as a program (an SDK or a remote one) is not a session to type into
+    for (const id of ['cline', 'cursor-cloud', 'devin', 'openrouter-agents']) expect(rows.find((r) => r.id === id), id).toBeUndefined();
+    // the lane table's entry wins where two tables name one program, and no entry claims to have been run
+    expect(rows.find((r) => r.id === 'opencode')!.evidence).toBe('lane-table');
+    for (const r of rows) expect(r.about, r.id).not.toMatch(/exercised|verified|works\b/i);
   });
 
   it('rig is named with where its entry came from, and says nothing of being exercised', () => {

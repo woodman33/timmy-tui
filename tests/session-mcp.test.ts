@@ -66,7 +66,7 @@ describe('the tools Timmy\'s MCP server declares', () => {
     expect(engines).toMatchObject({ ok: true, schema: SESSION_SCHEMA, exit_code: 0 });
     expect(engines.engines.filter((e) => e.implemented).map((e) => e.id)).toEqual(['tmux']);
     const endpoints = await dispatchMcpTool('timmy_session_endpoints', {}) as { endpoints: Array<{ id: string }> };
-    expect(endpoints.endpoints.map((e) => e.id)).toEqual(['ollama', 'openrouter', 'venice', 'huggingface']);
+    expect(endpoints.endpoints.map((e) => e.id)).toEqual(['ollama', 'openrouter', 'venice', 'huggingface', 'orcarouter', 'cloudflare']);
     expect(await dispatchMcpTool('timmy_session_nope', {})).toMatchObject({ ok: false, error: 'no tool timmy_session_nope' });
   });
 });

@@ -26,7 +26,7 @@ import {
 import type { SessionEngine } from './engine.js';
 import { TmuxEngine } from './engines/tmux.js';
 import { harnessProfile } from './harnesses.js';
-import { endpointFor, parseRoute, routeEnv } from './routes.js';
+import { ENDPOINTS, endpointFor, parseRoute, routeEnv } from './routes.js';
 
 export { shown };
 
@@ -531,8 +531,12 @@ export function showSession(id: string, root: string, opts: SessionOpts = {}): S
 
 /** What `timmy session endpoints` says: each endpoint, whether its key variable is set (never its value). */
 export function endpointRows(env: NodeJS.ProcessEnv = process.env): Array<Record<string, unknown>> {
-  return ['ollama', 'openrouter', 'venice', 'huggingface'].map((id) => {
+  return ENDPOINTS.map(({ id }) => {
     const e = endpointFor(id, env)!;
-    return { id: e.id, label: e.label, base_url: e.baseUrl, key_env: e.keyEnv, key_set: e.keyEnv ? Boolean(env[e.keyEnv]) : null, local: e.local, models: e.models };
+    return {
+      id: e.id, label: e.label, base_url: e.baseUrl, key_env: e.keyEnv, key_set: e.keyEnv ? Boolean(env[e.keyEnv]) : null, local: e.local, models: e.models,
+      // (an id that goes into the address is named and said to be set or not; its value is never listed)
+      ...(e.inUrl ? { url_env: e.inUrl, url_env_set: Boolean(env[e.inUrl]) } : {}),
+    };
   });
 }

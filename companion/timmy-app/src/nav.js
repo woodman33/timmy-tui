@@ -26,6 +26,10 @@ export const PAGES = Object.freeze([
   { id: 'chat', group: 'start', glyph: '◆', title: 'Chat', kicker: 'START / A CONVERSATION',
     lead: 'Work with Timmy in this project. Every turn runs the real agent: its tools ask you first, and each answer is sealed with a receipt.',
     context: 'Model & context' },
+  // round R23 (the operator's order of 2026-12-09): the dual master screen, the agent's chat and the run's nodes side by side
+  { id: 'master', group: 'start', glyph: '◧', title: 'Master', kicker: 'START / CHAT + EVERY HARNESS',
+    lead: 'The agent’s chat on the left and the run on the right: a terminal node per harness session, the tool calls and the receipts. / skills, @ integrations, + a harness.',
+    context: 'The run' },
   // the four launch mini-apps, each its owner's app, hosted through Timmy's frame gateway (or waiting, in words)
   { id: 'card-lab', group: 'apps', glyph: '▧', title: 'Image Analysis', kicker: 'APP / IMAGE',
     lead: 'Scan, inspect and analyze images with the native Rive scanner and capture workflow, then research and decide on what it found.',

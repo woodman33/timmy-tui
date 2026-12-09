@@ -53,6 +53,7 @@ import { inferenceAt, routePolicyNow } from './route-policy.js';
 import { ollamaAt } from '../setup/ollama-models.js';
 import { createAgent, type Agent } from './core.js';
 import { createProjectTools, ProjectTurnFiles } from './project-tools.js';
+import { createSessionTools } from './session-tools.js';
 import { defaultTools, neverSent, optedInTools } from './tools.js';
 
 type Env = Record<string, string | undefined>;
@@ -88,6 +89,13 @@ export interface ChatSessionDeps {
    * settings store's is); a key kept since is taken too.
    */
   settings?: () => { apiKey?: string; model?: string };
+  /**
+   * Round R23: whether the agent is offered the session tools (src/agent/session-tools.ts). A session is a program on the
+   * computer Timmy runs on, and a NEEDS YOU is answered by whoever the chat belongs to, so they are the operator's chat's:
+   * true by default (the REPL and the Workbench are the operator's own terminal); the companion says so per user, false for
+   * a signed-in account of a hosted Timmy.
+   */
+  sessionTools?: boolean;
 }
 
 /**
@@ -167,8 +175,10 @@ function contextFor(agent: SessionAgent): AgentContext {
  * before each of its turns, so a turn never runs on tools something else set on the agent since (another session's
  * project, or a surface's own tools set on a shared agent).
  */
-function gateAgent(agent: SessionAgent, ctx: AgentContext, root: string, given: readonly unknown[] | undefined): void {
-  const offered = given ?? [...defaultTools, ...optedInTools(), ...createProjectTools({ root: () => root, touched: ctx.touched })];
+function gateAgent(agent: SessionAgent, ctx: AgentContext, root: string, given: readonly unknown[] | undefined, sessionTools = true): void {
+  // round R23: the session tools beside the project's, in the operator's chat only (the service's own rules besides: only
+  // sessions a person opened to agents)
+  const offered = given ?? [...defaultTools, ...optedInTools(), ...createProjectTools({ root: () => root, touched: ctx.touched }), ...(sessionTools ? createSessionTools({ root: () => root }) : [])];
   const ask = (req: ApprovalRequest): Promise<Decision> => (ctx.current ? ctx.current.askPerson(req) : Promise.resolve<Decision>('deny'));
   agent.setTools(gateTools(offered, ask) as Parameters<Agent['setTools']>[0]);
 }
@@ -195,7 +205,7 @@ export async function openChatSession(o: { project: { name: string; root: string
   // NEEDS YOU: each call that needs a person is asked through the running turn's own hooks; with no turn running, denied.
   // The gate is the agent's (shared by its sessions), set again before each turn at the project of the session that sends.
   const ctx = contextFor(agent);
-  gateAgent(agent, ctx, o.project.root, deps.tools);
+  gateAgent(agent, ctx, o.project.root, deps.tools, deps.sessionTools !== false);
   agent.setInstructions(chatInstructions(o.surface));
 
   const keyFound = (): boolean => agent.hasModelKey() || modelKeySource(env) !== null;
@@ -232,7 +242,7 @@ export async function openChatSession(o: { project: { name: string; root: string
     if (agent.isRunning() || ctx.current) return refused([`Not sent: another chat turn of this project is running here${ctx.current && ctx.surface ? `, sent from ${surfaceWords(ctx.surface)}` : ''}.`, 'Try: send it again when that turn ends (Stop ends it). Nothing was sent to any model.']);
     // this session's gated tools, rules and route for this turn (another session, or the surface itself, may have set the
     // agent's since: its tools gated again here, never the ones it found)
-    gateAgent(agent, ctx, o.project.root, deps.tools);
+    gateAgent(agent, ctx, o.project.root, deps.tools, deps.sessionTools !== false);
     agent.setInstructions(chatInstructions(o.surface));
     agent.useLocalChat(now.local ?? null);
     // (R24: the model chosen since the last message is this turn's: given to the agent now, as no turn runs on it)

@@ -49,6 +49,8 @@ const READ_ONLY = new Set([
   // Round R2: MCP routes and configured servers by name (never a command line); a fixed local OpenCV script
   // that reads one project file and writes only its own observation file.
   'list_mcp_tools', 'observe_image',
+  // Round R23: the sessions agents may use, by their facts (never a screen), and a wait that answers which thing happened
+  'session_list', 'session_wait',
 ]);
 
 const ALWAYS: Record<string, { reason: string; keys: string[]; session?: false }> = {
@@ -79,6 +81,9 @@ const ALWAYS: Record<string, { reason: string; keys: string[]; session?: false }
   // Round R4 (H33): the same for an OpenSCAD model's parameter file or a FreeCAD script (the file named); asked each time.
   iterate_native: { reason: 'starts a local code agent that may change one file in your project (an OpenSCAD model\'s <model>.params.json, or a FreeCAD script), then runs OpenSCAD or FreeCAD on this machine and reads the result back', keys: ['file', 'instruction'], session: false },
   describe_image: { reason: 'sends an image from your project to a model, and costs money', keys: ['path'], session: false },
+  // Round R23 (src/agent/session-tools.ts): a session you opened to agents; the service still holds its minutes and sends
+  session_read: { reason: 'sends the screen of a session you opened to agents to the model', keys: ['id'] },
+  session_send: { reason: 'types into a program running on this machine, in a session you opened to agents', keys: ['text'] },
 };
 
 const SHELL: Record<string, string[]> = { run_in_daytona_workspace: ['command'] };
@@ -164,6 +169,12 @@ const DESCRIBE: Record<string, (args: Record<string, unknown>) => { summary: str
     const script = cleaned(a.script);
     const args = Array.isArray(a.args) ? a.args.map(cleaned).filter(Boolean).join(' ') : '';
     return described([['app', 'blender'], ['script', script], ['args', args]], `blender${script ? ` ${shortened(script, 60)}` : ''}${args ? ` -- ${shortened(args, 80)}` : ''}`);
+  },
+  // Round R23: which session, and the whole text that would be typed into it (its first key alone would hide one of the two)
+  session_send: (a) => {
+    const id = cleaned(a.id);
+    const typed = cleaned(a.text);
+    return described([['session', id], ['text', typed], ['enter', a.enter === false ? 'no' : 'yes']], `${shortened(id, 28)}: ${shortened(typed, 100)}${a.enter === false ? ' (no Enter)' : ''}`);
   },
 };
 

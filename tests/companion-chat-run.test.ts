@@ -20,6 +20,7 @@ import { TURN_ID } from '../src/agent/chat-turn.js';
 import { mountChatRun, NEEDS_YOU_TIMEOUT_MS, userSettings, whereOf, type ChatUser } from '../src/companion/chat-run.js';
 import { savedConversation } from '../src/companion/chat-view.js';
 import { readChain, verifyChain, verifyReceiptIn } from '../src/utils/receipts.js';
+import { SESSION_TOOL_NAMES } from '../src/agent/session-tools.js';
 import { startFakeOllama, textChunks, toolCallChunks, type FakeOllama } from './fixtures/fake-ollama-chat.js';
 import { onlyPorts, recordFetch } from './fixtures/recording-fetch.js';
 
@@ -104,7 +105,8 @@ beforeEach(async () => {
   const withUser: express.RequestHandler = (req, res, next) => {
     const id = req.headers['x-fake-user'];
     if (typeof id !== 'string' || !id) { res.status(401).json({ ok: false, error: 'Refused: no signed-in session (FAKE check).' }); return; }
-    (req as express.Request & { user?: ChatUser }).user = { id };
+    // (the real withUser gives the launch token's holder { id: 'operator', operator: true } when no identity provider is set)
+    (req as express.Request & { user?: ChatUser }).user = id === 'operator' ? { id, operator: true } : { id };
     next();
   };
   mountChatRun(app, { withToken, withUser, json: express.json({ limit: '128kb' }), userEnv, isOwnedRoot: (u, root) => isOwnedRoot(u, root), needsYouTimeoutMs: 400 });
@@ -291,6 +293,21 @@ describe('the real turn behind POST /api/chat/turn (R11 round 4, contract C3)', 
     expect(answer(silent.events)).toBe('I could not write it.');
     // an answer to an ask that waits no more: 404
     expect((await post('/api/chat/answer', { id: silent.events[3].data.id, choice: 'once' })).status).toBe(404);
+  });
+
+  it('round R23: the session tools are the operator\'s chat\'s only: a signed-in account\'s model is never offered them (a NEEDS YOU is answered by whoever the chat belongs to)', async () => {
+    ollama = await startFakeOllama({ models: [{ name: MODEL, capabilities: ['completion', 'tools'] }], chat: [
+      () => ({ chunks: textChunks(MODEL, ['An account\'s answer.']) }),
+      () => ({ chunks: textChunks(MODEL, ['The operator\'s answer.']) }),
+    ] });
+    const offered = (i: number): string[] => (ollama.chats()[i].tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    setUp('alice', { model: MODEL });
+    expect((await turn({ message: 'hello', project: { root: project('alice') } })).events.at(-1)!.data.status).toBe('answered');
+    expect(offered(0)).toEqual(expect.arrayContaining(['list_project_files', 'write_project_file']));
+    for (const name of SESSION_TOOL_NAMES) expect(offered(0), name).not.toContain(name);
+    setUp('operator', { model: MODEL });
+    expect((await turn({ message: 'hello', project: { root: project('operator') } }, { user: 'operator' })).events.at(-1)!.data.status).toBe('answered');
+    expect(offered(1)).toEqual(expect.arrayContaining([...SESSION_TOOL_NAMES, 'list_project_files']));
   });
 
   it('a keyed message is sent once: the same key again is refused with what became of the first; a new key goes', async () => {

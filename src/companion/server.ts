@@ -153,6 +153,7 @@ import { mountWorkflowOps } from './workflow-ops.js';
 import { SpatialExecutor } from '../spatial/jobs.js';
 import { ControlRuns, mountControlRuns, type ControlDeps } from './control-runs.js';
 import { mountCatalog } from './catalog-route.js';
+import { mountMaster, type MasterContext } from './master.js';
 import { mountCanvasAgent } from './canvas-agent.js';
 import { ConnectorOps, mountConnectorOps, tregState, type ConnectorDeps } from './connector-ops.js';
 import { verifyHello } from './identity/middleware.js';
@@ -244,6 +245,8 @@ export interface CompanionOptions {
   controlRuns?: ControlDeps;
   /** test seams for the Treg connector's operations (the timmy command, a FAKE MCP server for the bridge) */
   connectorOps?: ConnectorDeps;
+  /** Round R23: the Master page's session engine and its 'from this computer' check (a test's; tmux and the socket's own facts otherwise) */
+  master?: Pick<MasterContext, 'sessionOpts' | 'here'>;
   /** the spatial tools' executor (a test's FAKE tools); a SpatialExecutor on the workspace's environment otherwise */
   spatial?: SpatialExecutor;
   /**
@@ -1002,6 +1005,21 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
     apps: (req) => (miniApps.listing ? miniApps.listing(req) : null),
     treg: (scope) => tregState(scope, connectorOps.list(scope), connectorOps.bridge()),
     ...(options.inventory ? { inventory: async (req: express.Request) => { const p = scopedProjectFor(req); return p ? (await options.inventory!(p)).inventory : null; } } : {}),
+  });
+  // Round R23 (the 2026-12-09 master-screen order): the Master page's own routes (src/companion/master.ts): the harnesses,
+  // engines and model routes a session can use, the project's sessions and their screens, and the operator's own open /
+  // send / interrupt / close through src/session/service.ts (taken only from a page on this computer), plus the project's skills
+  mountMaster(app, {
+    withToken, withUser: withUserOrOperator, json: express.json({ limit: '64kb' }),
+    scopeOf: (req) => {
+      const u = (req as express.Request & { user?: Principal }).user;
+      const own = Boolean(u && !u.operator);
+      const p = own ? userProjectOf(req) : projectFor(req);
+      if (!p || !u) return null;
+      const env = own ? identity.envOf(req) : { ...chatEnv() };
+      return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env: { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) } };
+    },
+    ...(options.master ? options.master : {}),
   });
   app.get('/', (_req, res) => { sendPage(res); });
   // R4 (H104, second part): the address another surface links a run detail with (the terminal Workbench's Activity, a Timmy

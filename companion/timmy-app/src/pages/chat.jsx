@@ -13,7 +13,8 @@ import { Button, Facts, StateWord, clock } from '../ui.jsx';
 const SURFACES = { repl: 'the REPL', workbench: 'the Workbench', monitor: 'the monitor', companion: 'another page', studio: 'the Studio' };
 export const surfaceWord = (s) => SURFACES[s] || String(s || 'another surface');
 
-function Turn({ t }) {
+// (exported for the Master page's REPL, round R23: the same turns, drawn by the same code)
+export function Turn({ t }) {
   if (t.kind === 'you') return <li className="ta-turn ta-you"><p className="ta-who">You <span className="ta-when">{clock(t.at)}</span></p><p className="ta-text">{t.text}</p></li>;
   if (t.kind === 'tool') return <li className="ta-turn ta-tool"><p className="ta-who">Tool · {t.tool || 'a tool'}</p><p className="ta-text ta-mono">{String(t.text || '').slice(0, 600)}</p></li>;
   const r = t.receipt;
@@ -27,7 +28,7 @@ function Turn({ t }) {
   );
 }
 
-function LiveTurn({ turn, theme, saved }) {
+export function LiveTurn({ turn, theme, saved }) {
   if (!turn) return null;
   return (
     <>
