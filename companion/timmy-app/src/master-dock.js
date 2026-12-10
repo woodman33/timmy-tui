@@ -23,9 +23,9 @@ export const DOCK = Object.freeze([
   { id: 'node', label: 'Node', key: '', tool: 'timmy-place', group: 'place', about: 'Place a node where you click: a harness or a shell in a terminal of its own, or a workflow node.' },
   { id: 'note', label: 'Note', key: 'N', tool: 'timmy-place', group: 'place', about: 'Write a note on the board, where you click. A note can be branched to a hand or added to the workflow.' },
   { id: 'wire', label: 'Wire', key: 'W', tool: 'timmy-wire', group: 'place', about: 'Connect two nodes: drag from one to the other.' },
-  { id: 'branch', label: 'Branch', key: 'B', tool: '', group: 'grow', about: 'Fork the picked notes to a hand outside the main workflow: each hand is a real terminal with the note as its task.' },
+  { id: 'branch', label: 'Branch', key: 'B', tool: '', group: 'grow', about: 'Fork the picked notes to a hand outside the main workflow: a real terminal with the note as its task, or a test on a copy of the project.' },
   { id: 'add', label: 'Add', key: 'G', tool: '', group: 'grow', about: 'Add the picked notes to the main workflow as orders: each is sent to the agent in turn.' },
-  { id: 'harvest', label: 'Harvest', key: 'R', tool: '', group: 'grow', about: 'Bring the picked terminals’ last screens back to the board as notes you can add.' },
+  { id: 'harvest', label: 'Harvest', key: 'R', tool: '', group: 'grow', about: 'Bring the picked terminals’ last screens, and the picked tests’ results, back to the board as notes you can add.' },
   { id: 'ask', label: 'Ask', key: 'A', tool: '', group: 'ask', about: 'Put the picked nodes and notes into your next message to the agent.' },
   { id: 'trace', label: 'Trace', key: 'T', tool: '', group: 'ask', about: 'Light only the lineage of what is picked: what it grew from and what grew from it.' },
 ]);
@@ -46,7 +46,7 @@ export const DROPPED_ACTIONS = Object.freeze(['insert-embed', 'insert-media', 's
 
 // ── words ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const KIND_WORD = Object.freeze({ agent: 'AGENT', session: 'TERMINAL', plan: 'ASKED', tool: 'TOOL', skill: 'SKILL', integration: 'INTEGRATION', log: 'LOG', note: 'NOTE', op: 'WORKFLOW', display: 'FILE', wire: 'WIRE', drawing: 'DRAWING' });
+const KIND_WORD = Object.freeze({ agent: 'AGENT', session: 'TERMINAL', plan: 'ASKED', test: 'TEST', tool: 'TOOL', skill: 'SKILL', integration: 'INTEGRATION', log: 'LOG', note: 'NOTE', op: 'WORKFLOW', display: 'FILE', wire: 'WIRE', drawing: 'DRAWING' });
 /** What a wire says, by its kind (the page's own arrows; `wired` is the one a person makes with Wire). */
 const WIRE_WORD = Object.freeze({ 'may-use': 'may use', called: 'called', asked: 'asked for', attached: 'is attached to', wired: 'is wired to', input: 'feeds', output: 'made' });
 
@@ -88,6 +88,7 @@ export function nameOfItem(it) {
     case 'note': return 'a note';
     case 'session': return `session ${oneLine(it.session, 40) || oneLine(it.title, 40)}`;
     case 'plan': return `the asked session (${oneLine(it.title, 40)})`;
+    case 'test': return `the test of ${oneLine(it.title, 40) || 'a harness'}`;
     case 'op': return `workflow node ${oneLine(it.title, 50)}`;
     case 'display': return `file ${oneLine(it.title || it.path, 50)}`;
     case 'skill': return `skill ${oneLine(it.ref || it.title, 50)}`;
@@ -109,6 +110,8 @@ function askLine(it) {
     case 'note': { const t = oneLine(it.text, ASK_NOTE_MAX); return t ? `note: “${t}”` : ''; }
     case 'session': return `session ${oneLine(it.session, 40) || '(no id)'} (${oneLine(it.title, 60) || 'a program'})${it.state ? `, ${oneLine(it.state, 20)}` : ''}${it.agents === true ? ', open to the agent' : it.agents === false ? ', not open to the agent' : ''}`;
     case 'plan': return `a session the agent asked for (${oneLine(it.title, 60) || 'a program'}), not opened`;
+    // (a test's line is made where its run is known: pages/master-dock.jsx, master-tests.js testAskLine)
+    case 'test': return oneLine(it.line || `a test of ${it.title || 'a harness'} on a copy of the project`, 400);
     case 'tool': return `tool ${oneLine(it.title, 80)}`;
     case 'skill': return `skill ${oneLine(it.ref || it.title, 80)}`;
     case 'integration': return `integration ${oneLine(it.title || it.ref, 80)}`;

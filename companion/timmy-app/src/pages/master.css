@@ -270,6 +270,34 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 .tx-master-note.is-branched:not(.is-order) .ta-node-head, .tx-master-note.is-harvest:not(.is-order) .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-bark, #B97A45) 22%, transparent), transparent 70%); }
 .tx-master-note.is-branched:not(.is-order) .ta-node-kind, .tx-master-note.is-harvest:not(.is-order) .ta-node-kind { color: var(--tx-master-bark, #B97A45); }
 
+/* round R24, slice 5a: a test, a Control Room run on a copy of the project (master-tests.js). Bark, as every branch; amber
+   while its plan waits for you. No state of a test is green: a run that completed is not a change that was checked */
+.tx-master-test { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 80%, var(--tx-master-line-strong)); }
+.tx-master-test .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-bark, #B97A45) 22%, transparent), transparent 70%); }
+.tx-master-test .ta-node-kind { color: var(--tx-master-bark, #B97A45); }
+.tx-master-test[data-state="proposed"] { border-color: color-mix(in srgb, var(--tx-master-amber) 70%, var(--tx-master-line-strong)); }
+.tx-master-test[data-state="proposed"] .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-amber) 12%, transparent), transparent 62%); }
+.tx-master-test[data-state="proposed"] .ta-node-kind { color: var(--tx-master-amber); }
+.tx-master-test-facts { grid-template-columns: minmax(0, 1fr); }
+.tx-master-test-model { max-width: 190px; font: inherit; color: var(--tx-master-text); background: var(--tx-master-raised); border: 1px solid var(--tx-master-line-strong); border-radius: 6px; padding: 1px 4px; }
+.tx-master-test-model:focus-visible { outline: 1px solid var(--tx-master-amber); }
+.tx-master-test-task { flex: none; margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--tx-master-line); font-family: var(--tx-master-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-test-k { margin-right: 4px; color: var(--tx-master-muted); font-family: var(--tx-master-mono); font-size: 10.5px; }
+.tx-master-test-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; font-size: 12px; line-height: 1.45; }
+.tx-master-test-body:focus-visible { outline: 1px solid var(--tx-master-amber); outline-offset: -1px; }
+.tx-master-test-lead { margin: 0 0 6px; }
+.tx-master-test-may, .tx-master-test-files { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.tx-master-test-files { font-family: var(--tx-master-mono); font-size: 11.5px; }
+.tx-master-test-files li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-test-mark { display: inline-block; width: 1.2em; color: var(--tx-master-bark, #B97A45); }
+.tx-master-test-why, .tx-master-test-said { margin: 6px 0 0; overflow-wrap: anywhere; }
+/* (what a model said is silver with its word: DESIGN.md) */
+.tx-master-test-said { color: #E8E4D9; }
+.tx-master-test-log { font-size: 11.5px; }
+.tx-master-test-diffs { display: block; margin: 8px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--tx-master-muted); text-decoration: underline; cursor: pointer; text-align: left; }
+.tx-master-test-diffs:hover, .tx-master-test-diffs:focus-visible { color: var(--tx-master-text); }
+.tx-master-test-foot .ta-face-action { flex: 0 1 200px; min-width: 0; }
+
 /* a narrow window: the chat over the board, each its own height */
 @media (max-width: 900px) {
   .tx-master-split { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(320px, 46vh) 0 minmax(380px, 1fr); height: auto; gap: 12px; }

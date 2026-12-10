@@ -216,7 +216,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board: what a note grows (
     expect(await dock('add').isDisabled()).toBe(true);
     expect(await dock('add').getAttribute('title')).toMatch(/Pick one or more notes first/);
     expect(await dock('harvest').isDisabled()).toBe(true);
-    expect(await dock('harvest').getAttribute('title')).toMatch(/Pick one or more terminals first/);
+    expect(await dock('harvest').getAttribute('title')).toMatch(/Pick one or more terminals or tests first/);
     expect(await dock('trace').isDisabled()).toBe(true);
     // Node holds what Harness and Workflow held: the harnesses on this computer, a program, and the workflow nodes
     await dock('node').click();

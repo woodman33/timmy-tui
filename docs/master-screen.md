@@ -23,6 +23,7 @@ is a board kept per project (`master-run`, in the project's board storage), so i
 | Nodes the run adds, and each node's own log (round R24, slice 2) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-autonodes-browser.test.ts`) with real tmux, on Linux. **Scripted demonstration:** the model is a FAKE (a script), and the harness it asks for is a FAKE too: a shell script named `rig` on the test's PATH. No real harness and no real model ran |
 | The board's own toolbar, the dock: Timmy's buttons (nine in slice 3, ten tools since slice 4), cursors, drag box and selection frame (round R24, slice 3) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-dock-browser.test.ts`) with real tmux, on Linux: each button, the keys, a note, a wire, Tidy, Fit, and the drag box and frame read from the pixels of tldraw's overlay canvas. The harness opened from the dock is a **FAKE** (a shell script named `rig` on the test's PATH); no model was asked. **Not run** on macOS, on a touch screen, or with a valid tldraw licence key (the test's address is a development address) |
 | What a note grows: Branch, Add, Harvest, Trace, the order line and Tidy's tree (round R24, slice 4) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-limbs-browser.test.ts`, 10 cases) with real tmux and `/bin/sh`, on Linux. The shell hand ran real commands. **Scripted demonstration for the rest:** the model is a FAKE (a script), and the two harnesses a note is branched to are FAKE too (`rig` and `qwen`, shell scripts on the test's PATH). No real harness and no real model ran through this page |
+| A test on a copy of the project: the TEST node (round R24, slice 5a) | **Exercised** in a headless Chromium against the real companion and the Control Room's real engine (`tests/timmy-app-master-test-node-browser.test.ts`, 10 cases): the plan, the approval, the copy of the project, the run's record, its end, its receipt in the project's chain, Stop, and Recover of a run gone without its end. **Scripted demonstration:** `timmy act` (the whole agent run), `docker`, OpenHands' preflight and the model list are FAKE. **OpenHands itself was not run**, here or anywhere in this round: no Docker engine answers in the sandbox this was built in, and it has no Ollama |
 | A workflow node (`+ workflow`): the Workspace's own operation node on this board | **Added by hand** where this was built. Running an operation from this board was **not exercised** in this round's tests |
 | A cloud backup of boards and records | **Not built** |
 | macOS | **Not run** |
@@ -135,9 +136,9 @@ The Workspace's boards are not changed by this.
 | **Node** | | One list (slice 4 joined slice 3's Harness and Workflow buttons): this build's harnesses that are on this computer, a shell, "another program…" (which puts `+ -- ` in the message line), and the operations this Timmy offers as workflow nodes. Choose one, then click the board. A harness or a shell is opened there as your own act, by the companion and the session service, with the same request as `+ <harness>`. Nothing starts when you choose; it starts with the click. The harnesses that are not on this computer are one greyed line that names them. "The agent may use it" is off until you tick it (it adds `agents`) |
 | **Note** | N | A note where you click. Its text is yours and stays on the board (up to 2,000 characters). Text pasted onto the board becomes a note. A note goes nowhere until you Add it, Branch it or Ask with it |
 | **Wire** | W | Drag from one node to another, or click each. It makes a wire of your own: dotted and grey. A wire starts nothing and opens nothing to the agent |
-| **Branch** | B | Slice 4. Forks the picked notes to the hands ticked in its menu: each hand is a real terminal beside the note, started with the note as its task. See the next section |
+| **Branch** | B | Slice 4. Forks the picked notes to the hands ticked in its menu: each hand is a real terminal beside the note, started with the note as its task. Since slice 5a its menu also lists **test hands** (OpenHands or Qwen Code, on a copy of the project): for one of those Branch makes a TEST node with a plan, and nothing starts. See the next two sections |
 | **Add** | G | Slice 4. Sends the picked notes into the main workflow as orders: each is one turn of the conversation, in the order added |
-| **Harvest** | R | Slice 4. Copies the picked terminals' last screens to the board as notes |
+| **Harvest** | R | Slice 4. Copies the picked terminals' last screens to the board as notes; since slice 5a also the picked tests' results |
 | **Ask** | A | Puts the picked nodes, notes and wires in the message line, one line each, then a line to write your question on. Nothing is sent until you press Enter. A note has an Ask of its own |
 | **Trace** | T | Slice 4. Lights only the lineage of what is picked and dims the rest. T or Esc ends it |
 | **Tidy** | | A view control. Arranges the nodes around the agent: the tools it called above it, the receipts under it, terminals to its right with workflow nodes and files under them, skills, integrations and notes to its left, and what a note grew in the columns beyond it (slice 4, below). One undo takes it back |
@@ -277,6 +278,105 @@ page is opened again); Trace, read from the pixels of tldraw's overlay canvas. T
 script) and so are the two harnesses (`rig` and `qwen`, shell scripts). **Not run:** a real harness or a real model
 through this page; `rig` at all (not installed here); macOS. One real harness was run through a session from the CLI,
 once, on a test model (`docs/sessions.md`, Limits).
+
+## A test on a copy of the project: the TEST node (round R24, slice 5a)
+
+The operator's order of 2026-12-09, 23:01: "Make sure openhands sdk is in there too as a test node, then we can run
+our signature .intent file from user prompt to test and predict and log and analyze and either test iterations or onto
+production run". This is the first of three increments: the test node. The INTENT and PREDICTION cards and the
+ANALYSIS are not built yet (see "What is not built" at the end of this section).
+
+A **test** is a run of the Control Room's own engine (`src/companion/control-runs.ts`, rounds R15 and R16):
+`timmy act "/agent …"` on a **copy** of the project, with OpenHands in its container (OpenHands SDK 1.21.0, the image
+`timmy-openhands:1.21.0`) or Qwen Code, on a model of this computer's Ollama. The Master page adds no runner of its
+own: every fact on a TEST node is an answer of `/api/control/*`, and nothing on this page starts anything the Control
+Room page could not.
+
+**The project is not changed by a test.** The run works on a copy made when you start it (without `.git`, `.timmy`
+and `node_modules`), under your Timmy home. What it changed is listed on the node; each file's diff against the
+project is on the Control Room page (`/api/control/runs/<id>/diff`). Nothing is written back.
+
+### From a note to a test
+
+1. The dock's **Branch** menu has a group, "Test on a copy of the project". It lists the Control Room's harnesses,
+   each as found here or with what it needs (`docker is not on PATH here`, `qwen is not on PATH here`). A test hand is
+   never ticked by itself: before any choice a Branch still goes to the first harness that takes a task, or the shell.
+   Listing them asks this computer's Ollama for its models, so the page asks the Control Room only after you answered
+   that Timmy may look for models on this computer (the app's own question, on the Models page). Without that answer
+   the group says so, offers no test, and nothing is requested.
+2. Tick a test hand and Branch a note. A **TEST** node stands beside the note, joined by a brown limb, holding the
+   **plan** the Control Room made: its copy, what it may do, what was checked (for OpenHands: its worker, Docker's
+   daemon, its image, the model in this computer's Ollama). **Nothing has started.** A plan that cannot be made is
+   said on the node in the companion's own words, with **Plan again**.
+3. The model is one this computer's Ollama lists (the node's menu; the last one used is remembered in this browser).
+   Choosing another makes a new plan. A test never runs on a paid model: the Control Room refuses a route that is not
+   on this computer.
+4. **Start** is your approval of the plan that is shown. The run's record keeps that plan's hash
+   (`approved.plan_sha256`). A plan is kept for ten minutes; an older one says so and is planned again.
+5. The node follows the run: its last log lines while it runs, then **what it changed on its copy** (changed, added,
+   deleted), the agent's own last words marked "not checked", the run's id and its receipt in the project's chain.
+   **Stop** goes through the run's own stop path; **Recover** settles a run whose process is gone.
+6. **Harvest** (on the node, or the dock's R with tests picked) brings the result back as a note: how it ended, the
+   files, the agent's words. It is your note then: Add sends it into the workflow. The shell hand does not run it.
+
+Another test of the same note is another Branch: each test keeps its own node, plan and run.
+
+### What a TEST node says, and what it never says
+
+| On the node | Meaning |
+|---|---|
+| `waits for you` (amber) | a plan is shown; nothing has started |
+| `not planned` · `the plan is too old` | no plan can be started; the node says why; Plan again asks for a new one |
+| `running on its copy` · `stopping` | the run is live |
+| `ended: it says it completed` | the agent run ended and said it completed |
+| `ended: failed` · `stopped` · `refused: nothing ran` · `interrupted` | how else it ended |
+| `run not found` | the Control Room has no such run for this project |
+
+No state of a test is green. "It says it completed" is the agent's claim about its own run; whether the change is the
+wanted one is a separate fact that nothing on this node checks. That check is what the later increments are for.
+
+### What reaches the run, and what is kept
+
+- The note's text is the run's task (at most 2,000 characters, the size of a note). Unlike a one-task session, a
+  Control Room run **keeps its task**: in the run's record under your Timmy home (`control-runs/<project>/<run>/run.json`)
+  and in the TEST node on the board. The project's receipt for the run holds the task's SHA-256, not its words.
+- The run is given no key of Timmy's (the Control Room removes every `*_API_KEY`, `*_TOKEN`, `*_SECRET` from its
+  environment); the test of this page checks that none reached it.
+- A test is planned and started only from a page on the computer Timmy runs on: the page's own buttons are off
+  elsewhere. This is the page's rule; the Control Room's routes have their own (the companion's token, then the user).
+
+### What was and was not run
+
+Run in a headless Chromium against the real companion, on Linux (`tests/timmy-app-master-test-node-browser.test.ts`):
+the test hands in the Branch menu; a plan with nothing started (no run, no copy); a second plan for another model;
+Start, the run to its end, the copy changed and the project untouched, the approved plan's hash equal to the one the
+node showed, the receipt; Harvest; Stop; a run gone without its end read as interrupted (nothing sealed, what it
+changed not known) and Recover pressed on the node (the Control Room's own Recover, its words and its receipt on the
+node); the page opened again; a page without the answer about this computer's models (no request to the Control
+Room's harnesses, no test offered); Tidy. Eight of these also passed at 2× pixel density (run once from a temporary
+copy, before the Recover case and the page-without-the-answer case were written).
+
+**FAKE in that test, each labelled where it appears:** `timmy act` itself (a script that writes what an agent run
+leaves where the Control Room reads it: no harness, no container and no model runs), `docker` (a script that fails if
+it is ever run: the Control Room only looks for it on the PATH), OpenHands' preflight (the Control Room's own test
+seam), and the model list (a scripted stand-in for Ollama).
+
+**Not run:** OpenHands (its SDK, its image, a container), Qwen Code, any model, macOS. Where this was built the Docker
+client is installed and no engine answers, and there is no Ollama. A real test needs, on your computer: a Docker
+engine, the image built once (`docker build -t timmy-openhands:1.21.0 -f workers/openhands/Dockerfile workers/openhands`),
+and a local model in Ollama.
+
+### What is not built
+
+- **INTENT and PREDICTION cards** (`name.intent`, a prediction frozen from a finished test and sealed before a
+  production run), and the **ANALYSIS** of a prediction against what a production run did, with a `.receipt` file.
+  The repository has no `.intent` file format in code yet; DESIGN.md names `.intent` and `.predict` cards (amber).
+- Checks: a test here has no command that tells success. The other OpenHands path in Timmy, the MCP tool
+  `timmy_openhands_run` (the attempts runner), runs checks in the copy and in a pristine clone; it is not on this page.
+- Write-back: a test's changes stay on its copy.
+- A test from a harvested note is allowed (a harness may be given one), and is planned like any other.
+- Removing a TEST node does not stop its run or remove its record: the node is a view. The Control Room page lists the
+  run, with Stop and its diffs.
 
 ## Who may do what
 

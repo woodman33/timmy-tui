@@ -142,7 +142,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect(await dock('ask').isDisabled()).toBe(true);
     expect(await dock('ask').getAttribute('title')).toMatch(/Pick one or more nodes first/);
     // so do Add, Harvest and Trace; each says what it waits for
-    for (const [id, why] of [['add', /Pick one or more notes first/], ['harvest', /Pick one or more terminals first/], ['trace', /Pick a node first/]] as const) {
+    for (const [id, why] of [['add', /Pick one or more notes first/], ['harvest', /Pick one or more terminals or tests first/], ['trace', /Pick a node first/]] as const) {
       expect(await dock(id).isDisabled(), id).toBe(true);
       expect(await dock(id).getAttribute('title'), id).toMatch(why);
     }

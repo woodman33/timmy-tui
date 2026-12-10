@@ -451,8 +451,11 @@ describe('the board’s sheet (master.css)', () => {
     expect(css).toMatch(/--tx-master-bark: #B97A45; --tx-master-leaf: #28C840;/);
     const rules = css.split('\n').filter((l) => /--tx-master-(leaf|bark)\b/.test(l) && !/--tx-master-bark: #B97A45/.test(l));
     expect(rules.length).toBeGreaterThan(8);
-    // green: Add (the dock's button, a note's button) and a note that is an order; brown: Branch, Harvest and what they made
+    // green: Add (the dock's button, a note's button) and a note that is an order; brown: Branch, Harvest and what they made,
+    // a test among them (round R24, slice 5a: a test is a branch that works on a copy of the project)
     for (const l of rules.filter((x) => /--tx-master-leaf/.test(x))) expect(l, l).toMatch(/\.is-add|\.is-order/);
-    for (const l of rules.filter((x) => /--tx-master-bark/.test(x))) expect(l, l).toMatch(/\.is-branch|\.is-branched|\.is-harvest/);
+    for (const l of rules.filter((x) => /--tx-master-bark/.test(x))) expect(l, l).toMatch(/\.is-branch|\.is-branched|\.is-harvest|\.tx-master-test\b/);
+    // no state of a test is green: neither limb colour's green nor the page's "verified" green is on a test node
+    for (const l of css.split('\n').filter((x) => /\.tx-master-test\b/.test(x))) expect(l, l).not.toMatch(/--tx-master-leaf|--tx-master-green/);
   });
 });

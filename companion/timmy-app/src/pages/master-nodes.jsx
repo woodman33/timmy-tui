@@ -50,10 +50,14 @@ import { BaseBoxShapeUtil, HTMLContainer, T, atom, createShapeId, resizeBox, use
 import { keepOut } from '../menu.jsx';
 import { activityOf, getState, goTo, send as sendTurn, useApp } from '../store.js';
 import { NOTE_MAX, NOTE_SHAPE, NOTE_SIZE, askText } from '../master-dock.js';
+import {
+  TEST_LIMIT_MIN, TEST_SHAPE, TEST_SIZE, fileRows, filesOf, filesWords, harnessOfHand, isTestHand, permissionWords, testBranchWord, testDot, testEnded, testHandsOf, testHarvestText, testLive, testModel, testRequest,
+  testStateOf, testWords,
+} from '../master-tests.js';
 import { LIMB, branchRequest, briefOf, chosenHands, handsOf, harvestText, nextOrder, orderPlace, orderWords, limbSides, isOrder, lineGoesOn, lineStopWords, orderEndOf } from '../master-limbs.js';
 import {
-  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, getMaster, interruptSession, note, openPlan, openSession, pressKeys, readScreen, receiptWords, sendTo,
-  sessionLines, sessionName, sessionOf, sessionState, sessionWord, toolCalls, toolKind, useMaster,
+  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, getMaster, interruptSession, note, openPlan, openSession, pressKeys, proposeTest, readControl, readScreen,
+  readTest, receiptWords, recoverTest, sendTo, sessionLines, sessionName, sessionOf, sessionState, sessionWord, startTest, stopTest, testOf, toolCalls, toolKind, useMaster,
 } from '../master-store.js';
 import { ActionFace, ConsoleFace } from '../rive.jsx';
 import { StateWord, clock } from '../ui.jsx';
@@ -65,7 +69,7 @@ export const LOG_SHAPE = 'timmy-log';
 export const TAG_SHAPE = 'timmy-tag';
 export const TOOL_SHAPE = 'timmy-tool';
 export const PLAN_SHAPE = 'timmy-plan';
-export { NOTE_SHAPE };
+export { NOTE_SHAPE, TEST_SHAPE, TEST_SIZE };
 /** The meta every arrow this page makes carries, so it is told apart from an arrow a person drew. */
 export const MASTER_EDGE = 'timmy-master';
 
@@ -349,6 +353,174 @@ function PlanNode({ shape }) {
   );
 }
 
+// ── a test: a Control Room run on a copy of the project (round R24, slice 5a; master-tests.js) ────────────────────────────
+
+const TEST_EVERY_MS = 1500;
+const TEST_MODEL_KEY = 'timmy-app:master-test-model';
+/** The model the last test was planned with, kept by this browser (a choice, like the hands of a Branch). */
+export const rememberedTestModel = () => { try { return localStorage.getItem(TEST_MODEL_KEY) || ''; } catch { return ''; } };
+const rememberTestModel = (m) => { try { if (m) localStorage.setItem(TEST_MODEL_KEY, m); } catch { /* the choice lasts while the page does */ } };
+/** What the node keeps of a plan: what the person is shown and approves, never more. */
+const planKept = (p) => ({
+  id: p.id, plan_sha256: p.plan_sha256, expires_at: p.expires_at, where: p.where, charge: p.charge, wall_time: p.wall_time, workspace: p.workspace,
+  may: Array.isArray(p.may) ? p.may.slice(0, 6) : [], preflight: p.preflight || '',
+});
+/** Writes the node's own record (its plan, or why none was made); not a step of the board's undo: it is the companion's answer. */
+const keepTestNode = (editor, id, props, test) => {
+  const now = editor.getShape(id);
+  if (!now) return;
+  editor.run(() => { editor.updateShape({ id, type: TEST_SHAPE, ...(props ? { props } : {}), meta: { test: { ...((now.meta && now.meta.test) || {}), ...test } } }); }, { history: 'ignore' });
+};
+
+/**
+ * Asks the Control Room for this node's plan again (another model, or the plan grew too old): nothing is started by a plan.
+ * The node then holds the plan, or the companion's own words for why none was made.
+ */
+export async function planTestNode(editor, id, model) {
+  const node = editor.getShape(id);
+  if (!node || node.type !== TEST_SHAPE || node.props.run) return false;
+  const t = (node.meta && node.meta.test) || {};
+  // (a plan makes the companion ask this computer's Ollama about the model: only with the person's answer that it may)
+  const may = getState().localPermission;
+  if (may !== 'granted') { const why = permissionWords(may); keepTestNode(editor, id, null, { proposal: null, refusal: why }); note('failed', why); return false; }
+  const plan = testRequest({ harness: node.props.harness, label: node.props.title }, node.props.task, model || node.props.model, t.limit || TEST_LIMIT_MIN);
+  if (plan.error) { keepTestNode(editor, id, null, { proposal: null, refusal: plan.error }); note('failed', plan.error); return false; }
+  const r = await proposeTest(plan.req);
+  if (r.ok && r.proposal) {
+    rememberTestModel(plan.req.model);
+    keepTestNode(editor, id, { model: plan.req.model }, { proposal: planKept(r.proposal), refusal: '' });
+    return true;
+  }
+  const why = r.error || `The companion answered ${r.status ?? 'nothing'} to the plan.`;
+  keepTestNode(editor, id, { model: plan.req.model }, { proposal: null, refusal: why });
+  note('failed', why);
+  return false;
+}
+
+function TestNode({ shape }) {
+  const editor = useEditor();
+  const { harness, run, task, model } = shape.props;
+  const t = (shape.meta && shape.meta.test) || {};
+  const theme = useApp((s) => s.theme);
+  const view = useMaster((s) => (run ? s.tests[run] || null : null));
+  const control = useMaster((s) => s.control);
+  const here = useMaster((s) => !!(s.state && s.state.here));
+  const [busy, setBusy] = useState('');
+  const [, tick] = useState(0);
+  const log = useRef(null);
+  const state = testStateOf({ run, view, proposal: t.proposal, refusal: t.refusal });
+  const name = shape.props.title || harness || 'a harness';
+  const until = t.proposal ? t.proposal.expires_at : '';
+  // a plan that waits grows too old by itself (the Control Room keeps one for ten minutes): the node says so when it has
+  useEffect(() => {
+    if (state !== 'proposed') return undefined;
+    const timer = setTimeout(() => tick((n) => n + 1), Math.max(500, Date.parse(until) - Date.now() + 250));
+    return () => clearTimeout(timer);
+  }, [state, until]);
+  // the run is read while it runs and this page is shown, and once when it is over; a run the companion does not have is
+  // not asked for again
+  useEffect(() => {
+    if (!run) return undefined;
+    let stopped = false;
+    let timer = 0;
+    const loop = async () => {
+      if (stopped) return;
+      if (document.visibilityState === 'visible') await readTest(run);
+      const now = testOf(run);
+      if (stopped || (now && (now.gone || !testLive(now.state)))) return;
+      timer = setTimeout(loop, now ? TEST_EVERY_MS : TEST_EVERY_MS * 3);
+    };
+    loop();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [run]);
+  const lines = view && Array.isArray(view.log) ? view.log : [];
+  const tail = lines.join('\n');
+  useEffect(() => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; }, [tail]);
+  const doing = (what, fn) => async () => { if (busy) return; setBusy(what); try { await fn(); } finally { setBusy(''); } };
+  const start = doing('start', async () => {
+    if (!t.proposal) return;
+    const r = await startTest(t.proposal.id);
+    if (r.ok && r.run) keepTestNode(editor, shape.id, { run: r.run.id }, { proposal: null, refusal: '' });
+    else keepTestNode(editor, shape.id, null, { proposal: null, refusal: r.error || 'The companion did not start the test.' });
+  });
+  const plan = (m) => doing('plan', () => planTestNode(editor, shape.id, m))();
+  const models = control && control.ok && Array.isArray(control.models) ? control.models : [];
+  const files = filesOf(view);
+  const rows = fileRows(files, 10);
+  const live = testLive(state);
+  const ended = testEnded(state);
+  const dot = testDot(state);
+  const p = state === 'proposed' ? t.proposal : null;
+  const fact = (v) => v || <span className="ta-muted">—</span>;
+  const said = view && view.result && typeof view.result.final_message === 'string' ? view.result.final_message.trim() : '';
+  const why = view && ((view.result && view.result.why) || view.why);
+  return (
+    <div className="ta-node tx-master-node tx-master-test" data-test={shape.id} data-run={run} data-state={state} data-harness={harness} data-files={files.known ? files.n : ''}>
+      <div className="ta-node-head">
+        <span className="ta-node-kind">TEST</span>
+        <span className="ta-node-title" title={run ? `run ${run}` : 'not started'}>{name}</span>
+        <span className={`tx-master-dot${dot ? ` is-${dot}` : ''}`} aria-hidden="true" />
+        <span className="ta-node-status" role="status">{testWords(state)}</span>
+      </div>
+      <div className="tx-master-facts tx-master-test-facts">
+        <dl>
+          <div><dt>works on</dt><dd>a copy of the project <span className="ta-muted">· the project is not changed</span></dd></div>
+          <div><dt>model</dt><dd>{run || !models.length
+            ? fact(view && view.model ? view.model : model)
+            : (
+              <select className="tx-master-test-model" {...stopAll} value={models.includes(model) ? model : ''} disabled={!here || !!busy} aria-label={`The local model ${name} runs on`}
+                onChange={(e) => { if (e.target.value) plan(e.target.value); }}>
+                {models.includes(model) ? null : <option value="">{model ? `${model} (not listed now)` : 'choose a local model'}</option>}
+                {models.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            )} <span className="ta-muted">· this computer’s Ollama</span></dd></div>
+          <div><dt>where</dt><dd>{fact((view && view.where) || (t.proposal && t.proposal.where))}</dd></div>
+          <div><dt>charge</dt><dd>{fact((view && view.charge) || (t.proposal && t.proposal.charge))}</dd></div>
+          <div><dt>time limit</dt><dd>{fact((view && view.wall_time) || (t.proposal && t.proposal.wall_time))}</dd></div>
+        </dl>
+      </div>
+      <p className="tx-master-test-task" title={task}><span className="tx-master-test-k">task</span> {task.split('\n')[0].slice(0, 160)}{task.length > 160 || task.includes('\n') ? ' …' : ''}</p>
+      {p ? (
+        <div className="tx-master-test-body" {...stopAll} tabIndex={0} aria-label={`The plan of the test with ${name}`}>
+          <p className="tx-master-test-lead">Nothing has started. This is the plan the Control Room made for it: Start is your approval of this plan.</p>
+          <ul className="tx-master-test-may">
+            <li><span className="tx-master-test-k">its copy</span> {p.workspace}</li>
+            {p.may.map((m) => <li key={m}><span className="tx-master-test-k">it may</span> {m}</li>)}
+            {p.preflight ? <li><span className="tx-master-test-k">checked</span> {p.preflight}</li> : null}
+          </ul>
+        </div>
+      ) : !run ? (
+        <div className="tx-master-test-body" {...stopAll} tabIndex={0}>
+          <p className="tx-master-test-lead" data-test-refusal="">{state === 'expired' ? 'This plan is more than ten minutes old, so the Control Room no longer keeps it. Plan again makes a new one; nothing has started.'
+            : t.refusal || 'No plan was made yet. Plan asks the Control Room for one; nothing starts until you start it.'}</p>
+        </div>
+      ) : ended ? (
+        <div className="tx-master-test-body" {...stopAll} tabIndex={0} aria-label={`The result of the test with ${name}`}>
+          <p className="tx-master-test-lead" data-test-files="">{filesWords(files)}</p>
+          {rows.rows.length ? <ul className="tx-master-test-files">{rows.rows.map((r) => <li key={`${r.mark}${r.path}`} data-file={r.word}><span className="tx-master-test-mark" aria-label={r.word}>{r.mark}</span> {r.path}</li>)}{rows.more ? <li className="ta-muted">… and {rows.more} more</li> : null}</ul> : null}
+          {why && state !== 'succeeded' ? <p className="tx-master-test-why"><span className="tx-master-test-k">why</span> {String(why).slice(0, 300)}</p> : null}
+          {said ? <p className="tx-master-test-said"><span className="tx-master-test-k">the agent’s own last words, not checked</span> {said.slice(0, 400)}{said.length > 400 ? '…' : ''}</p> : null}
+          {files.n ? <button type="button" className="tx-master-test-diffs" data-test-act="diffs" onClick={() => goTo('control')} title="The Control Room lists this run with each changed file’s diff against the project">each file’s diff against the project, in the Control Room ↗</button> : null}
+        </div>
+      ) : (
+        <pre ref={log} className="tx-master-term tx-master-test-log" {...stopAll} tabIndex={0} aria-label={`The log of the test with ${name}`}>
+          {state === 'gone' ? <span className="tx-master-term-note">The Control Room has no run {run} for this project (its record was removed, or it is another project’s). The node can be removed.</span>
+            : tail || <span className="tx-master-term-note">{state === 'reading' ? 'Reading the run…' : 'It has written no line yet.'}</span>}
+        </pre>
+      )}
+      <div className="tx-master-foot tx-master-test-foot" {...stopAll}>
+        {p ? <ActionFace theme={theme} name={`test-start:${shape.id}`} label={`Start ${name}`} disabled={!here || !!busy} onPress={start} /> : null}
+        {!run && !p ? <button type="button" className="tx-master-btn is-branch" data-test-act="plan" disabled={!here || !!busy || !model} onClick={() => plan(model)}
+          title={!here ? 'A test starts a program: planned only from a page on the computer Timmy runs on' : !model ? 'No local model: a test runs on a model of this computer’s Ollama' : 'Ask the Control Room for the plan again; nothing starts'}>{busy === 'plan' ? 'Planning…' : 'Plan again'}</button> : null}
+        {live ? <button type="button" className="tx-master-btn is-close" data-test-act="stop" disabled={!here || !!busy || state === 'stopping'} onClick={doing('stop', () => stopTest(run))} title="Stop the run (its own stop path); what it changed on its copy stays there">■ Stop</button> : null}
+        {state === 'interrupted' ? <button type="button" className="tx-master-btn" data-test-act="recover" disabled={!here || !!busy} onClick={doing('recover', () => recoverTest(run))} title="Its process is gone without its end: settle what it left">Recover</button> : null}
+        {ended ? <button type="button" className="tx-master-btn is-branch" data-test-act="harvest" disabled={!!busy} onClick={doing('harvest', () => harvestTest(editor, shape.id))} title="Bring this test’s result back to the board as a note you can add to the workflow">Harvest ›</button> : null}
+        <span className="tx-master-foot-note">{run ? <>run <code>{run}</code>{view && view.receipt ? <> · receipt <code>{String(view.receipt).slice(0, 12)}</code></> : ended ? ' · no receipt yet' : null}</> : p ? <>plan <code>{String(p.plan_sha256).slice(0, 12)}</code> · kept until {clock(p.expires_at)}</> : 'not started'}</span>
+      </div>
+    </div>
+  );
+}
+
 // ── the log: the session receipts ─────────────────────────────────────────────────────────────────────────────────────────
 
 function LogNode() {
@@ -427,18 +599,29 @@ function NoteNode({ shape }) {
   const harnesses = useMaster((x) => (x.state && x.state.harnesses) || null);
   const rows = useMaster((x) => (x.state && x.state.sessions) || null);
   const chosen = useValue(hands);
-  const to = useMemo(() => chosenHands(handsOf(harnesses), chosen), [harnesses, chosen]);
+  const control = useMaster((x) => x.control);
+  const testViews = useMaster((x) => x.tests);
+  const everyHand = useMemo(() => allHandsOf(harnesses, control), [harnesses, control]);
+  const to = useMemo(() => chosenHands(everyHand, chosen), [everyHand, chosen]);
+  /** A hand as the note's button names it: a harness by its id, a test by its harness's name. */
+  const handWord = (id) => { const h = everyHand.find((x) => x.id === id); return h && h.way === 'copy' ? `test ${h.label}` : isTestHand(id) ? `test ${harnessOfHand(id)}` : id; };
   // what this note grew: the terminals its brown limbs reach, and its place among the orders that wait
   // (read as one string, so the note is drawn again only when what it grew changes, not on every move of the board)
   const grownKey = useValue('timmy note: its branches and its place in line', () => {
-    const sessions = limbsFrom(editor, shape.id, 'branch').map((id) => { const n = editor.getShape(id); return n ? n.props.session : ''; }).filter(Boolean);
+    const grew = limbsFrom(editor, shape.id, 'branch').map((id) => editor.getShape(id)).filter(Boolean);
+    const sessions = grew.filter((n) => n.type === SESSION_SHAPE).map((n) => n.props.session).filter(Boolean);
+    // (a test it was branched to: its harness, its run, and whether a plan waits, is too old or was not made)
+    const tests = grew.filter((n) => n.type === TEST_SHAPE).map((n) => { const t = (n.meta && n.meta.test) || {}; return { title: n.props.title || n.props.harness, run: n.props.run, before: n.props.run ? '' : testStateOf({ proposal: t.proposal, refusal: t.refusal }) }; });
     const now = editor.getShape(shape.id);
     const mine = now && now.meta && now.meta.order;
     const place = mine && mine.state === 'queued' ? orderPlace(editor.getCurrentPageShapes().filter((x) => x.type === NOTE_SHAPE && x.meta && x.meta.order).map((x) => ({ id: x.id, order: x.meta.order })), shape.id) : 0;
-    return `${sessions.join(',')}|${place}`;
+    return JSON.stringify({ sessions, tests, place });
   }, [editor, shape.id]);
-  const grown = useMemo(() => { const [a, b] = grownKey.split('|'); return { sessions: a ? a.split(',') : [], place: Number(b) || 0 }; }, [grownKey]);
-  const branches = grown.sessions.map((id) => { const r = (rows || []).find((x) => x.id === id); return `${r ? sessionName(r) : 'a terminal'} ${r ? BRANCH_WORD[r.state] || r.state : 'gone'}`; });
+  const grown = useMemo(() => JSON.parse(grownKey), [grownKey]);
+  const branches = [
+    ...grown.sessions.map((id) => { const r = (rows || []).find((x) => x.id === id); return `${r ? sessionName(r) : 'a terminal'} ${r ? BRANCH_WORD[r.state] || r.state : 'gone'}`; }),
+    ...grown.tests.map((x) => testBranchWord(x.title, x.run ? testStateOf({ run: x.run, view: testViews[x.run] || null }) : x.before)),
+  ];
   const [busy, setBusy] = useState('');
   const waiting = !!order && order.state === 'queued';
   const inTurn = !!order && order.state === 'sent';
@@ -449,10 +632,10 @@ function NoteNode({ shape }) {
       : harvest ? `from ${harvest.name || 'a terminal'}: yours now, sent only when you Add or Ask`
         : 'yours: sent only when you Add, Branch or Ask';
   const branch = async () => { if (busy) return; keep(draft); setBusy('branch'); try { await branchNote(editor, shape.id); } finally { setBusy(''); } };
-  const toWords = to.length > 1 ? `${to.length} hands` : to[0] || 'no hand';
+  const toWords = to.length > 1 ? `${to.length} hands` : to[0] ? handWord(to[0]) : 'no hand';
   return (
     <div className={`ta-node tx-master-node tx-master-note${anOrder ? ' is-order' : ''}${branches.length ? ' is-branched' : ''}${harvest ? ' is-harvest' : ''}`} data-note={shape.id} data-characters={draft.length}
-      data-order={order ? order.state : ''} data-branches={branches.length} data-harvest={harvest ? harvest.session : ''}>
+      data-order={order ? order.state : ''} data-branches={branches.length} data-harvest={harvest ? harvest.session || harvest.test || '' : ''}>
       <div className="ta-node-head">
         <span className="ta-node-kind">{kind}</span>
         <span className="ta-node-title">{said ? said.split('\n')[0].slice(0, 60) : 'yours'}</span>
@@ -467,7 +650,7 @@ function NoteNode({ shape }) {
           : <button type="button" className="tx-master-btn is-add" data-note-act="add" disabled={!said || inTurn} title={!said ? 'Write the order first' : inTurn ? 'Its turn is running' : 'Add this note to the main workflow as an order: it is sent to the agent as a turn, after the turn that runs'}
             onClick={() => { keep(draft); addOrder(editor, shape.id); }}>{order && !inTurn ? 'Add again' : 'Add'}</button>}
         <button type="button" className="tx-master-btn is-branch" data-note-act="branch" disabled={!said || !here || !to.length || !!busy} onClick={branch}
-          title={!said ? 'Write the note first' : !here ? 'A branch starts a program: only from a page on the computer Timmy runs on' : !to.length ? 'No hand is on this computer: the dock’s Branch menu lists them' : `Fork this note to ${to.join(', ')}, outside the main workflow (the dock’s Branch menu chooses the hands)`}>
+          title={!said ? 'Write the note first' : !here ? 'A branch starts a program: only from a page on the computer Timmy runs on' : !to.length ? 'No hand is on this computer: the dock’s Branch menu lists them' : `Fork this note to ${to.map(handWord).join(', ')}, outside the main workflow (the dock’s Branch menu chooses the hands)`}>
           {busy === 'branch' ? 'Branching…' : `Branch · ${toWords}`}</button>
         <button type="button" className="tx-master-btn" data-note-act="ask" disabled={!said} title={said ? 'Put this note in your next message to the agent' : 'Write the note first'}
           onClick={() => { keep(draft); fillComposer(askText([{ role: 'note', text: draft }])); }}>Ask ›</button>
@@ -507,7 +690,9 @@ export const TagUtil = boxUtil(TAG_SHAPE, { kind: T.string, ref: T.string, title
 export const ToolUtil = boxUtil(TOOL_SHAPE, { tool: T.string, title: T.string }, { ...TOOL_SIZE, tool: '', title: '' }, { w: 220, h: 130 }, ToolNode, 12);
 export const PlanUtil = boxUtil(PLAN_SHAPE, { plan: T.string, title: T.string }, { ...PLAN_SIZE, plan: '', title: '' }, { w: 340, h: 260 }, PlanNode);
 export const NoteUtil = boxUtil(NOTE_SHAPE, { text: T.string, title: T.string }, { ...NOTE_SIZE, text: '', title: '' }, { w: 200, h: 130 }, NoteNode, 12);
-export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil, NoteUtil];
+/** A test: the Control Room's harness, the run's id ('' before Start), the task it was given, the local model. */
+export const TestUtil = boxUtil(TEST_SHAPE, { harness: T.string, run: T.string, task: T.string, model: T.string, title: T.string }, { ...TEST_SIZE, harness: '', run: '', task: '', model: '', title: '' }, { w: 380, h: 300 }, TestNode);
+export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil, NoteUtil, TestUtil];
 
 // ── the graph: what the page itself puts on the board (a person's presses and the composer's commands go through these) ─────
 
@@ -751,8 +936,13 @@ export function setHands(ids) {
   hands.set(v);
   try { localStorage.setItem(HANDS_KEY, JSON.stringify(v)); } catch { /* the choice lasts while the page does */ }
 }
+/**
+ * Every hand of this Timmy: the session hands (a terminal in the project folder) and the test hands (the Control Room's
+ * harnesses, each on a copy of the project: master-tests.js).
+ */
+export const allHandsOf = (harnesses, control) => [...handsOf(harnesses), ...testHandsOf(control)];
 /** The hands a Branch would go to now: the chosen ones still on this computer, else the first that can take a task. */
-export const handsNow = () => { const st = getMaster().state; return chosenHands(handsOf(st && st.harnesses), hands.get()); };
+export const handsNow = () => { const m = getMaster(); return chosenHands(allHandsOf(m.state && m.state.harnesses, m.control), hands.get()); };
 
 /**
  * A node the person just made is never left off the screen: when one of these is not wholly in view (or sits under the
@@ -806,13 +996,22 @@ export async function branchNote(editor, noteId, ids = null, agents = false) {
   const shape = editor.getShape(noteId);
   if (!shape || shape.type !== NOTE_SHAPE) return 0;
   const st = getMaster().state;
-  const all = handsOf(st && st.harnesses);
-  const wanted = ids && ids.length ? ids : chosenHands(all, hands.get());
+  const picked = ids && ids.length ? ids : null;
+  // (a test hand is one of the Control Room's harnesses: what it finds here is read again when a Branch may go to one)
+  if (!getMaster().control || (picked || hands.get() || []).some(isTestHand)) await readControl();
+  const all = allHandsOf(st && st.harnesses, getMaster().control);
+  const wanted = picked || chosenHands(all, hands.get());
   const chosen = wanted.map((id) => all.find((h) => h.id === id)).filter(Boolean);
   if (!chosen.length) { note('failed', 'Not branched: no hand is chosen. The dock’s Branch menu lists the harnesses on this computer and the shell.'); return 0; }
   let started = 0;
   const made = [];
   for (const hand of chosen) {
+    if (hand.way === 'copy') {
+      // a test: its plan waits on a TEST node; nothing starts until the person starts it there
+      const node = await branchToTest(editor, noteId, hand);
+      if (node) { made.push(node); started += 1; }
+      continue;
+    }
     if (!hand.found) { note('failed', `Not branched to ${hand.id}: its program is not on this computer.`); continue; }
     const plan = branchRequest(hand, shape.props.text, agents, !!(shape.meta && shape.meta.harvest));
     if (plan.error) { note('failed', plan.error); if (plan.skip) continue; break; }
@@ -843,6 +1042,61 @@ export async function branchNote(editor, noteId, ids = null, agents = false) {
   }
   if (made.length) intoView(editor, made);
   return started;
+}
+
+/**
+ * Branch to a test hand (master-tests.js): the Control Room is asked for the plan of the note as a task for that harness, on
+ * a copy of the project, on a local model. The TEST node stands beside the note with the plan, or with the companion's words
+ * for why none was made; nothing is started. Answers the node's id, or null when there was nothing to ask (an empty note,
+ * no local model, a harness that is not here).
+ */
+async function branchToTest(editor, noteId, hand) {
+  const shape = editor.getShape(noteId);
+  if (!shape) return null;
+  if (!hand.found) { note('failed', `Not tested with ${hand.label}: ${hand.needs}.`); return null; }
+  const control = getMaster().control;
+  const model = testModel(control && control.models, rememberedTestModel());
+  const limit = control && control.limit && Number.isInteger(control.limit.default) ? control.limit.default : TEST_LIMIT_MIN;
+  const plan = testRequest(hand, shape.props.text, model, limit);
+  if (plan.error) { note('failed', plan.error); return null; }
+  const b = editor.getShapePageBounds(noteId);
+  const at = b ? roomOutward(editor, b, TEST_SIZE.w, TEST_SIZE.h) : placeNear(editor, TEST_SIZE.w, TEST_SIZE.h);
+  const id = createShapeId();
+  editor.run(() => {
+    editor.createShape({ id, type: TEST_SHAPE, x: at.x, y: at.y, props: { ...TEST_SIZE, harness: hand.harness, run: '', task: plan.req.task, model: plan.req.model, title: hand.label }, meta: { test: { limit, from: noteId, proposal: null, refusal: '' } } });
+    limb(editor, noteId, id, 'branch');
+  }, { history: 'ignore' });
+  const ok = await planTestNode(editor, id, plan.req.model);
+  if (ok) note('ok', `Planned a test of the note with ${hand.label}, on a copy of the project. Nothing has started: Start on its node is your approval.`);
+  return id;
+}
+
+/**
+ * Harvest a test: its result as a note beside it (master-tests.js: testHarvestText), joined to the test: how it ended, what
+ * it changed on its copy, the agent's own last words. Like any harvest it is the person's note then, and the shell hand does
+ * not run it. Answers the note's id.
+ */
+export async function harvestTest(editor, nodeId) {
+  const node = editor.getShape(nodeId);
+  if (!node || node.type !== TEST_SHAPE) return null;
+  const name = `the test of ${node.props.title || node.props.harness || 'a harness'}`;
+  const run = node.props.run;
+  if (!run) { note('failed', `Nothing to harvest: ${name} has not run.`); return null; }
+  await readTest(run);
+  const view = testOf(run);
+  const text = view && !view.gone ? testHarvestText(view) : '';
+  if (!text) { note('failed', view && !view.gone && testLive(view.state) ? `Nothing to harvest yet: ${name} is still running.` : `Nothing to harvest: ${name} left no result here.`); return null; }
+  const b = editor.getShapePageBounds(nodeId);
+  const size = { w: NOTE_SIZE.w + 60, h: NOTE_SIZE.h + 70 };
+  const at = b ? roomOutward(editor, b, size.w, size.h) : { x: 0, y: 0 };
+  const made = addNote(editor, at, text);
+  editor.run(() => {
+    editor.updateShape({ id: made, type: NOTE_SHAPE, props: { ...size }, meta: { harvest: { test: run, name, at: new Date().toISOString() } } });
+    limb(editor, nodeId, made, 'harvest');
+  }, { history: 'ignore' });
+  intoView(editor, [made]);
+  note('ok', `Harvested ${name} into a note (${text.length.toLocaleString('en-US')} characters): what it changed on its copy. Add sends it into the workflow.`);
+  return made;
 }
 
 const ordersOf = (editor) => shapesOf(editor, NOTE_SHAPE).filter((s) => s.meta && s.meta.order).map((s) => ({ id: s.id, order: s.meta.order }));

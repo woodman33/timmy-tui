@@ -76,7 +76,7 @@ export function handsOf(harnesses) {
 /**
  * The hands a Branch goes to: the ones the person chose that are still on this computer. A choice of none is a choice (the
  * Branch menu then asks for one). Before any choice was made, or when none of the chosen ones is on this computer, it is
- * the first hand that can take a task.
+ * the first hand that can take a task. A test hand (`way: 'copy'`, master-tests.js) is never chosen by itself: a person ticks it.
  */
 export function chosenHands(hands, remembered) {
   const here = (hands || []).filter((h) => h.found);
@@ -84,7 +84,7 @@ export function chosenHands(hands, remembered) {
     const kept = remembered.filter((id) => here.some((h) => h.id === id));
     if (kept.length || remembered.length === 0) return kept;
   }
-  const first = here.find((h) => h.way === 'task' && h.id !== 'shell') || here.find((h) => h.id !== 'shell') || here.find((h) => h.id === 'shell');
+  const first = here.find((h) => h.way === 'task' && h.id !== 'shell') || here.find((h) => h.id !== 'shell' && h.way !== 'copy') || here.find((h) => h.id === 'shell');
   return first ? [first.id] : [];
 }
 

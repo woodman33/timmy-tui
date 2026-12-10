@@ -5,7 +5,8 @@
 // OBSERVED of its screen ("screen changing", "quiet 12 s"), never a status the program did not report.
 import { useSyncExternalStore } from 'react';
 import { getJson, postJson } from './api.js';
-import { projectQuery } from './store.js';
+import { getState as getApp, projectQuery } from './store.js';
+import { permissionWords } from './master-tests.js';
 
 const initial = {
   state: null, // GET /api/master/state
@@ -17,6 +18,8 @@ const initial = {
   runlog: null, // round R24 (slice 2): GET /api/master/log's rows (the Logs page's own reading), for the nodes' log panes
   runlogError: '',
   inject: { text: '', n: 0 }, // round R24 (slice 3): a line put in the message line from the board (never sent by itself)
+  control: null, // round R24 (slice 5a): GET /api/control/harnesses (the Control Room's harnesses and this machine's local models)
+  tests: {}, // round R24 (slice 5a): a Control Room run's id → its last GET /api/control/runs/<id> answer ({ …run, at } or { gone: true, at })
 };
 
 let state = initial;
@@ -124,6 +127,63 @@ export async function closeSession(id) {
   await refreshMaster();
   return r;
 }
+
+// ── tests: the Control Room's runs, for the board's TEST nodes (round R24, slice 5a) ──────────────────────────────────────
+//
+// A test is a run of the Control Room's own engine (src/companion/control-runs.ts) on a copy of the project. The Master page
+// uses that engine's routes as they are: nothing here starts anything the Control Room page could not start, and a refusal is
+// said in the companion's own words.
+
+const said = (r, what) => r.error || r.words || `${what}: the companion answered ${r.status ?? 'nothing'}.`;
+/**
+ * The Control Room's harnesses here (found or what each needs) and this machine's local models, read again. That answer
+ * asks this computer's Ollama for its models, so it is asked for only when the person has said Timmy may look for models on
+ * this computer (the app's own question, answered on the Models page: store.js localPermission). Without that answer nothing
+ * is requested, and the answer kept says why no test can be planned.
+ */
+export async function readControl() {
+  const permission = getApp().localPermission;
+  if (permission !== 'granted') {
+    const r = { ok: false, permission, error: permissionWords(permission) };
+    set({ control: r });
+    return r;
+  }
+  const r = await getJson(`/api/control/harnesses${projectQuery()}`);
+  set({ control: r });
+  return r;
+}
+const keepTest = (run) => { if (run && run.id) set((s) => ({ tests: { ...s.tests, [run.id]: { ...run, at: Date.now() } } })); };
+/** A test's plan (POST /api/control/propose): the adapter's own plan, checked; nothing is written or started. */
+export async function proposeTest(req) { return postJson(`/api/control/propose${projectQuery()}`, req); }
+/** Approve and start (POST /api/control/runs): the person's press on the node. The proposal is used once. */
+export async function startTest(proposal) {
+  const r = await postJson(`/api/control/runs${projectQuery()}`, { proposal });
+  if (r.ok && r.run) keepTest(r.run);
+  note(r.ok ? 'ok' : 'failed', r.ok && r.run ? `Started the test: ${r.run.title || r.run.harness} on a copy of the project (run ${r.run.id}). The project itself is not changed.` : said(r, 'Start'));
+  return r;
+}
+/** One run, read again (its log's last lines while it runs; its end, result and receipt after). */
+export async function readTest(id) {
+  const r = await getJson(`/api/control/runs/${encodeURIComponent(id)}${projectQuery()}`);
+  if (r.ok && r.run) keepTest(r.run);
+  else if (r.status === 404) set((s) => ({ tests: { ...s.tests, [id]: { gone: true, at: Date.now() } } }));
+  return r;
+}
+/** Stop (act's own stop path), or Recover an interrupted run; the run is read again. */
+export async function stopTest(id) {
+  const r = await postJson(`/api/control/runs/${encodeURIComponent(id)}/stop${projectQuery()}`, {});
+  note(r.ok ? 'ok' : 'failed', r.ok ? `Asked the test to stop (run ${id}).` : said(r, 'Stop'));
+  await readTest(id);
+  return r;
+}
+export async function recoverTest(id) {
+  const r = await postJson(`/api/control/runs/${encodeURIComponent(id)}/recover${projectQuery()}`, {});
+  note(r.ok ? 'ok' : 'failed', r.ok ? `Recovered the test’s run (${id}): what it left was settled.` : said(r, 'Recover'));
+  await readTest(id);
+  return r;
+}
+/** A run's last answer here, or null. */
+export const testOf = (id) => (id && state.tests[id]) || null;
 
 /** One skill's text (GET /api/master/skills/<id>), for the next message. */
 export async function loadSkill(id) { return getJson(`/api/master/skills/${encodeURIComponent(id)}${projectQuery()}`); }
