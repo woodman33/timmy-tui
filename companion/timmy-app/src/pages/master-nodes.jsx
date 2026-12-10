@@ -22,15 +22,22 @@
 //                  Nothing starts until a person presses Open: the agent has no way to open one.
 //
 // A dashed arrow says "may": agents may use that session, the agent asked for that plan. A solid arrow says a call was
-// OBSERVED: the log lists the agent's call of that tool, or the chain holds an agent's send into that session. A person's
-// own arrows, notes and drawings stay drawings. The board is saved in the project's own storage (the companion's
-// /api/app/desk, at a revision), like the Workspace's boards.
+// OBSERVED: the log lists the agent's call of that tool, or the chain holds an agent's send into that session. A dotted grey
+// arrow is a person's own wire (the dock's Wire, slice 3): it says the person relates the two nodes, and it starts nothing
+// and opens nothing to anyone. A drawing an older board holds stays a drawing. The board is saved in the project's own
+// storage (the companion's /api/app/desk, at a revision), like the Workspace's boards.
+//
+// Round R24, slice 3 (the board's own toolbar, pages/master-dock.jsx):
+//
+//   timmy-note     a person's note on the board: its text is the person's own and stays on the board; the agent is sent it
+//                  only when the person puts it in a message (Ask, on the note or in the dock)
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BaseBoxShapeUtil, HTMLContainer, T, createShapeId, resizeBox } from 'tldraw';
+import { BaseBoxShapeUtil, HTMLContainer, T, createShapeId, resizeBox, useEditor } from 'tldraw';
 import { keepOut } from '../menu.jsx';
 import { activityOf, goTo, useApp } from '../store.js';
+import { NOTE_MAX, NOTE_SHAPE, NOTE_SIZE, askText } from '../master-dock.js';
 import {
-  agentLines, agentRoom, callWord, closeSession, dismissPlan, interruptSession, openPlan, pressKeys, readScreen, receiptWords, sendTo, sessionLines,
+  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, interruptSession, openPlan, pressKeys, readScreen, receiptWords, sendTo, sessionLines,
   sessionName, sessionOf, sessionState, sessionWord, toolCalls, toolKind, useMaster,
 } from '../master-store.js';
 import { ActionFace, ConsoleFace } from '../rive.jsx';
@@ -43,6 +50,7 @@ export const LOG_SHAPE = 'timmy-log';
 export const TAG_SHAPE = 'timmy-tag';
 export const TOOL_SHAPE = 'timmy-tool';
 export const PLAN_SHAPE = 'timmy-plan';
+export { NOTE_SHAPE };
 /** The meta every arrow this page makes carries, so it is told apart from an arrow a person drew. */
 export const MASTER_EDGE = 'timmy-master';
 
@@ -368,6 +376,50 @@ function TagNode({ shape }) {
   );
 }
 
+// ── a person's note (round R24, slice 3) ──────────────────────────────────────────────────────────────────────────────────
+
+const NOTE_KEEP_MS = 400;
+
+function NoteNode({ shape }) {
+  const editor = useEditor();
+  const kept = shape.props.text;
+  const [draft, setDraft] = useState(kept);
+  const focused = useRef(false);
+  const timer = useRef(0);
+  // the board's own text wins while nobody types here (an undo, another window of the same board)
+  useEffect(() => { if (!focused.current) setDraft(kept); }, [kept]);
+  const keep = (text) => {
+    clearTimeout(timer.current);
+    const now = editor.getShape(shape.id);
+    if (now && now.props.text !== text) editor.updateShape({ id: shape.id, type: NOTE_SHAPE, props: { text } });
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const type = (e) => {
+    const text = e.target.value.slice(0, NOTE_MAX);
+    setDraft(text);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => keep(text), NOTE_KEEP_MS);
+  };
+  const said = draft.trim();
+  return (
+    <div className="ta-node tx-master-node tx-master-note" data-note={shape.id} data-characters={draft.length}>
+      <div className="ta-node-head">
+        <span className="ta-node-kind">NOTE</span>
+        <span className="ta-node-title">{said ? said.split('\n')[0].slice(0, 60) : 'yours'}</span>
+        <span className="ta-node-status" role="status">{draft.length ? `${draft.length} of ${NOTE_MAX}` : 'empty'}</span>
+      </div>
+      <textarea className="tx-master-note-text" {...stopAll} value={draft} maxLength={NOTE_MAX} spellCheck={false} aria-label="Note"
+        placeholder="Write a note. It stays on the board: the agent is sent it only when you Ask."
+        onChange={type} onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; keep(draft); }} />
+      <div className="tx-master-foot" {...stopAll}>
+        <button type="button" className="tx-master-btn" disabled={!said} title={said ? 'Put this note in your next message to the agent' : 'Write the note first'}
+          onClick={() => { keep(draft); fillComposer(askText([{ role: 'note', text: draft }])); }}>Ask ›</button>
+        <span className="tx-master-foot-note">yours · not sent until you Ask</span>
+      </div>
+    </div>
+  );
+}
+
 // ── the shape utils ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const boxUtil = (type, props, defaults, min, Component, radius = 14) => class extends BaseBoxShapeUtil {
@@ -378,7 +430,7 @@ const boxUtil = (type, props, defaults, min, Component, radius = 14) => class ex
   canEdit() { return false; }
   canBind() { return true; }
   onResize(shape, info) { const n = resizeBox(shape, info); return { ...n, props: { ...n.props, w: Math.max(min.w, n.props.w), h: Math.max(min.h, n.props.h) } }; }
-  getText(shape) { return shape.props.title || type; }
+  getText(shape) { return shape.props.text || shape.props.title || type; }
   component(shape) { return <HTMLContainer className="ta-node-shape" style={{ width: shape.props.w, height: shape.props.h, pointerEvents: 'all' }}><Component shape={shape} /></HTMLContainer>; }
   getIndicatorPath(shape) { const path = new Path2D(); path.roundRect(0, 0, shape.props.w, shape.props.h, radius); return path; }
 };
@@ -397,7 +449,8 @@ export const LogUtil = boxUtil(LOG_SHAPE, { title: T.string }, { ...LOG_SIZE, ti
 export const TagUtil = boxUtil(TAG_SHAPE, { kind: T.string, ref: T.string, title: T.string, note: T.string }, { ...TAG_SIZE, kind: 'skill', ref: '', title: '', note: '' }, { w: 200, h: 72 }, TagNode, 12);
 export const ToolUtil = boxUtil(TOOL_SHAPE, { tool: T.string, title: T.string }, { ...TOOL_SIZE, tool: '', title: '' }, { w: 220, h: 130 }, ToolNode, 12);
 export const PlanUtil = boxUtil(PLAN_SHAPE, { plan: T.string, title: T.string }, { ...PLAN_SIZE, plan: '', title: '' }, { w: 340, h: 260 }, PlanNode);
-export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil];
+export const NoteUtil = boxUtil(NOTE_SHAPE, { text: T.string, title: T.string }, { ...NOTE_SIZE, text: '', title: '' }, { w: 200, h: 130 }, NoteNode, 12);
+export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil, NoteUtil];
 
 // ── the graph: what the page itself puts on the board (a person's presses and the composer's commands go through these) ─────
 
@@ -414,6 +467,38 @@ export function placeNear(editor, w, h, from = { x: 0, y: 0 }, rows = 8) {
     }
   }
   return { x: from.x, y: from.y };
+}
+
+/**
+ * The room the board keeps free around its nodes when it fits them (screen pixels): above, for the selection frame's label;
+ * below, for the dock (round R24, slice 3: no node is left under the board's own toolbar).
+ */
+export const FIT_ROOM = Object.freeze({ top: 36, right: 28, bottom: 86, left: 28 });
+
+/** Every node in view, clear of the dock, never closer than 100 %. */
+export function fitBoard(editor, animate = true) {
+  try {
+    const b = editor.getCurrentPageBounds();
+    if (!b) return;
+    const v = editor.getViewportScreenBounds();
+    const w = Math.max(120, v.w - FIT_ROOM.left - FIT_ROOM.right);
+    const h = Math.max(120, v.h - FIT_ROOM.top - FIT_ROOM.bottom);
+    const z = Math.max(0.05, Math.min(1, w / Math.max(1, b.w), h / Math.max(1, b.h)));
+    // (tldraw's camera: a point of the board is on the screen at (point + camera) × zoom)
+    const camera = { x: (FIT_ROOM.left + (w - b.w * z) / 2) / z - b.x, y: (FIT_ROOM.top + (h - b.h * z) / 2) / z - b.y, z };
+    editor.setCamera(camera, animate ? { animation: { duration: 180 } } : undefined);
+  } catch { /* the camera stays */ }
+}
+
+/** A node just added, shown: the whole board when it still reads at that size, else the node itself. */
+export function showNode(editor, id) {
+  fitBoard(editor);
+  try {
+    if (editor.getZoomLevel() >= 0.5) return;
+    editor.select(id);
+    editor.zoomToSelection({ animation: { duration: 180 } });
+    if (editor.getZoomLevel() > 1) editor.setCamera({ ...editor.getCamera(), z: 1 });
+  } catch { /* the camera stays */ }
 }
 
 const shapesOf = (editor, type) => editor.getCurrentPageShapes().filter((s) => s.type === type);
@@ -532,6 +617,31 @@ export function removePlanNode(editor, node) {
     if (agent) unlink(editor, agent.id, node.id, 'asked');
     editor.deleteShape(node.id);
   }, { history: 'ignore' });
+}
+
+/**
+ * A person's note, made at `at` (the board's own coordinates) and picked; an undo takes it off again. Answers its id. The
+ * line to write on takes the keyboard once the node is drawn.
+ */
+export function addNote(editor, at, text = '') {
+  const id = createShapeId();
+  editor.markHistoryStoppingPoint('timmy note');
+  editor.createShape({ id, type: NOTE_SHAPE, x: at.x, y: at.y, props: { ...NOTE_SIZE, text: String(text || '').slice(0, NOTE_MAX), title: '' } });
+  editor.select(id);
+  const focus = (left) => {
+    const el = editor.getContainer().querySelector(`[data-note="${id}"] textarea`);
+    if (el) el.focus({ preventScroll: true });
+    else if (left > 0) requestAnimationFrame(() => focus(left - 1));
+  };
+  requestAnimationFrame(() => focus(20));
+  return id;
+}
+
+/** A person's own wire between two nodes (the dock's Wire): dotted and grey, one per pair; an undo takes it off again. */
+export function wireNodes(editor, from, to) {
+  if (!from || !to || from === to) return null;
+  editor.markHistoryStoppingPoint('timmy wire');
+  return link(editor, from, to, 'wired', 'grey', 'dotted');
 }
 
 /** A skill or an integration attached from the composer: its tag node (one per kind and id), linked to the agent. */

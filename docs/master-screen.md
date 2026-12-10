@@ -21,6 +21,7 @@ is a board kept per project (`master-run`, in the project's board storage), so i
 | The Rive faces on the nodes | **Drawn.** The agent node's face is the `AgentConsole` artboard of `timmy-ui.riv` (in this repository under `src/companion/assets/rive/timmy-ui/`), and the NEEDS YOU buttons are its `ActionButton`. Checked in a real page: the node holds a canvas the bindings mark `drawn`, and the file is served. An earlier version of this table said the file was not in the repository; that was wrong. New artboard shapes are compiled with the Rive CLI on the operator's machine, so new nodes reuse the three there are (AgentConsole, ProviderCard, ActionButton) |
 | The Logs page and the short menu (round R24) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-logs-browser.test.ts`), with a scripted FAKE model |
 | Nodes the run adds, and each node's own log (round R24, slice 2) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-autonodes-browser.test.ts`) with real tmux, on Linux. **Scripted demonstration:** the model is a FAKE (a script), and the harness it asks for is a FAKE too: a shell script named `rig` on the test's PATH. No real harness and no real model ran |
+| The board's own toolbar, the dock: nine buttons, Timmy's cursors, drag box and selection frame (round R24, slice 3) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-dock-browser.test.ts`) with real tmux, on Linux: each button, the keys, a note, a wire, Tidy, Fit, and the drag box and frame read from the pixels of tldraw's overlay canvas. The harness opened from the dock is a **FAKE** (a shell script named `rig` on the test's PATH); no model was asked. **Not run** on macOS, on a touch screen, or with a valid tldraw licence key (the test's address is a development address) |
 | A workflow node (`+ workflow`): the Workspace's own operation node on this board | **Added by hand** where this was built. Running an operation from this board was **not exercised** in this round's tests |
 | A cloud backup of boards and records | **Not built** |
 | macOS | **Not run** |
@@ -118,6 +119,56 @@ Each node lists **its own lines** of the project's log (the same reading as the 
 `all ↗` on a pane opens the whole log (the Logs page). A pane lists what the log's reading lists (the newest 300
 lines of the project): a node whose lines are older says so instead of showing nothing.
 
+## The board's own toolbar: the dock (round R24, slice 3)
+
+The operator's order of 2026-12-09, 17:38: only Timmy's own buttons under the board, and where a generic tool repeats
+(select), its own cursor, selector and drag box. The dock replaces tldraw's generic toolbar and its zoom menu on this
+board. It is made with the tldraw SDK's own customization API (its `components`, `tools`, `overrides`, `overlayUtils`
+and `options` props): no CSS hides any part of tldraw, and the SDK's licence notice is left alone and never covered.
+The Workspace's boards are not changed by this.
+
+| Button | Key | What it does |
+|---|---|---|
+| **Pick** | V | tldraw's select tool with Timmy's cursor, drag box and selection frame: pick nodes, move them, resize them. A drag on the empty board picks several, with a count beside the pointer |
+| **Move** | H | Drag the board (tldraw's hand tool with Timmy's cursor) |
+| **Harness** | | A list: this build's harnesses that are on this computer, a shell, and "another program…" (which puts `+ -- ` in the message line). Choose one, then click the board: the session is opened there as your own act, by the companion and the session service, with the same request as `+ <harness>`. Nothing starts when you choose; it starts with the click. "The agent may use it" is off until you tick it (it adds `agents`) |
+| **Workflow** | | A list of the operations this Timmy offers. The one chosen becomes a workflow node where you click |
+| **Wire** | W | Drag from one node to another, or click each. It makes a wire of your own: dotted and grey. A wire starts nothing and opens nothing to the agent |
+| **Note** | N | A note where you click. Its text is yours and stays on the board (up to 2,000 characters). Text pasted onto the board becomes a note |
+| **Ask** | A | Puts the picked nodes, notes and wires in the message line, one line each, then a line to write your question on. Nothing is sent until you press Enter. A note has an Ask of its own |
+| **Tidy** | | Arranges the nodes around the agent: the tools it called above it, the receipts under it, terminals to its right with workflow nodes and files under them, skills, integrations and notes to its left. One undo takes it back |
+| **Fit** | ⇧1 | Every node in view, clear of the dock, never closer than 100 % |
+| the zoom | ⇧0 | Says the zoom; a press shows the board at 100 % |
+
+Harness, Workflow and Note wait for the next click: an outline shows where the node will land, Enter puts it in the
+middle of the view, and Esc cancels.
+
+**Drawn by Timmy.** The cursors (tldraw's own cursor variables, set for this board: a dart for Pick, an amber dart over
+a button of the dock, a finder while a node is placed or wired, four arrows for Move, amber arrows on a grip), the drag
+box (dashed, with solid corners and the count), the selection frame (corner brackets, grips and a label such as
+`TERMINAL · rig` or `3 NODES`), the landing outline, and a wire while it is made. All of it is amber: amber is where
+to look and act, never a verification (DESIGN.md §10 B10).
+
+**Still tldraw's own.** What can be dragged and where (the grips' hit areas are inherited unchanged), the cursor of a
+grip on a turned selection, the outline round a hovered or picked shape, the right-click menu, and undo, redo, delete,
+copy, paste, align and the zoom keys.
+
+**Taken off this board.** tldraw's draw, eraser, arrow, text, note, media, shapes, line, frame, highlight and laser
+tools with their keys, the actions that start one (insert embed, insert media, the zoom tool, the shapes tool, the
+tool lock), and the text shape a double click on the empty board made. A drawing an older board holds stays on it: it
+can be picked, moved and deleted, and tldraw's style panel shows while it is picked. A file or a web address pasted
+onto the board is still tldraw's own image or bookmark.
+
+**The licence.** The board hands tldraw the key through its `licenseKey` prop when Timmy was started with
+`TLDRAW_LICENSE_KEY` set in its environment; nothing else reads the key. The page's status line says tldraw's own
+verdict, and while that verdict is not "licensed" it also says whether a key reached Timmy at all, so a missing key
+is told apart from one the SDK does not accept. The key itself is never shown. The dock does not depend on the
+licence: the SDK's customization API works the same with or without one.
+
+A node taken off the board takes the page's arrows and your wires that ended at it with it (an undo brings them back
+together). The page's top row no longer repeats Harness, Shell, Workflow node and Fit; Receipts stays there. The `+`
+command of the message line is unchanged.
+
 ## Who may do what
 
 - The routes behind the page (`/api/master/*`) answer the **operator** only (the launch token's holder). A signed-in
@@ -189,5 +240,7 @@ keys in Logs under THE KEYS, and where the log and the sessions are kept under W
   this is repeated work that has not been measured.
 - The local-computer check cannot see a proxy that removes every header it adds. Do not put a header-stripping proxy in
   front of the companion.
-- Five older browser test files of the app fail where this round was tested, on the untouched base branch too (the same
-  tests). They were not investigated in this round.
+- Four older browser test files of the app fail where this page was last tested (round R24, slice 3), and fail the same
+  way on that slice's untouched base: `timmy-app-control-targets-browser`, `timmy-app-workflow-browser`,
+  `timmy-app-agent-browser` and `timmy-app-display-nodes-browser` (the Workspace's tests, not this page's). They were not
+  investigated. Round R23 recorded five such files without naming them.
