@@ -195,7 +195,8 @@ const HELP = [
   'Under the board, its own tools: Pick (V) · Move (H) · Node · Note (N) · Wire (W) · Branch (B) · Add (G) · Harvest (R) · Ask (A) · Trace (T), then Tidy and Fit (⇧1). A node or a note goes where you click next.',
   'Branch forks a note to a hand outside the workflow: a terminal of its own with the note as its task (rig -p, pydantic-deep run, pi -p …; the shell runs it as a command). The Branch menu chooses the hands.',
   'Add sends a note into the workflow as an order: one turn each, in the order added. An order added while a turn runs waits on the board, and the line goes on by itself only after a turn that was answered: after a stop or a failure, Add (G) on the waiting order sends it.',
-  'Harvest brings a terminal’s last screen back as a note (the shell does not run a harvested note). Trace lights one lineage: what a node grew from and what grew from it.',
+  'A test: the Branch menu also lists OpenHands and Qwen Code “on a copy of the project”. Branch then makes a TEST node with the Control Room’s plan and starts nothing; Start on the node is your approval. The run works on a copy, on a local model: the project is not changed.',
+  'Harvest brings a terminal’s last screen, or a test’s result, back as a note (the shell does not run a harvested note). Trace lights one lineage: what a node grew from and what grew from it.',
   'Ask puts the picked nodes and notes in this line, one line each; nothing is sent until you press Enter.',
   'Every node has its own LOG: its lines of the project’s log. /logs opens all of it.',
 ].join('\n');

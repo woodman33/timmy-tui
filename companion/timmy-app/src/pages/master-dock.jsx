@@ -25,20 +25,22 @@ import { MenuButton, MenuGroup, MenuItem, keepOut } from '../menu.jsx';
 import {
   DOCK, DOCK_VIEW, DROPPED_ACTIONS, KEPT_TOOLS, NOTE_SHAPE, NOTE_SIZE, askText, brushLabel, drawBrush, drawFrame, drawGhost, drawWire, hintOf, nameOfItem, selectionLabel, tidyPlan,
 } from '../master-dock.js';
-import { BARK, LEAF, LIMB, chosenHands, drawLens, handsOf, lineageOf, traceWords } from '../master-limbs.js';
-import { fillComposer, getMaster, note, openRequestOf, openSession, openable, parsePlus, useMaster } from '../master-store.js';
+import { BARK, LEAF, LIMB, chosenHands, drawLens, lineageOf, traceWords } from '../master-limbs.js';
+import { filesOf, filesWords, modelsWords, testAskLine, testStateOf } from '../master-tests.js';
+import { fillComposer, getMaster, note, openRequestOf, openSession, openable, parsePlus, readControl, useMaster } from '../master-store.js';
+import { useApp } from '../store.js';
 import { DISPLAY_SHAPE } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, operations } from './op-node.jsx';
 import {
-  AGENT_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TOOL_SHAPE, addNote, addOrder, agentNodeOf, branchNote, ensureSessionNode, fitBoard,
-  hands, harvestSession, setHands, wireNodes, faceLimbs,
+  AGENT_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TEST_SHAPE, TOOL_SHAPE, addNote, addOrder, agentNodeOf, allHandsOf, branchNote, ensureSessionNode,
+  fitBoard, hands, harvestSession, harvestTest, setHands, wireNodes, faceLimbs,
 } from './master-nodes.jsx';
 
 // ── what a shape of the board is, in the dock's words ──────────────────────────────────────────────────────────────────────
 
 /** A node's role, by its shape type (master-dock.js arranges and names nodes by role). */
 export const ROLE = Object.freeze({
-  [AGENT_SHAPE]: 'agent', [SESSION_SHAPE]: 'session', [PLAN_SHAPE]: 'plan', [TOOL_SHAPE]: 'tool', [TAG_SHAPE]: 'tag', [LOG_SHAPE]: 'log', [NOTE_SHAPE]: 'note', [OP_SHAPE]: 'op', [DISPLAY_SHAPE]: 'display',
+  [AGENT_SHAPE]: 'agent', [SESSION_SHAPE]: 'session', [PLAN_SHAPE]: 'plan', [TEST_SHAPE]: 'test', [TOOL_SHAPE]: 'tool', [TAG_SHAPE]: 'tag', [LOG_SHAPE]: 'log', [NOTE_SHAPE]: 'note', [OP_SHAPE]: 'op', [DISPLAY_SHAPE]: 'display',
 });
 /** An arrow the page made or a person wired (never an arrow a person drew on an older board). */
 const isWire = (s) => s.type === 'arrow' && !!s.meta && (s.meta.edge === MASTER_EDGE || s.meta.edge === 'timmy');
@@ -52,6 +54,15 @@ function nodeItem(s) {
     const st = getMaster().state;
     const row = st && Array.isArray(st.sessions) ? st.sessions.find((x) => x.id === p.session) : null;
     return { role, session: p.session, title: p.title || (row && (row.harness || row.program)) || '', state: row ? row.state : '', agents: row ? !!row.agents : undefined };
+  }
+  if (role === 'test') {
+    // (a test's run as this page last read it: master-store.js tests; before Start, its plan's state)
+    const t = (s.meta && s.meta.test) || {};
+    const view = p.run ? getMaster().tests[p.run] || null : null;
+    const state = testStateOf({ run: p.run, view, proposal: t.proposal, refusal: t.refusal });
+    const files = filesOf(view);
+    const title = p.title || p.harness;
+    return { role, title, run: p.run, state, line: testAskLine({ title, run: p.run, state, files: files.known ? filesWords(files) : '' }) };
   }
   if (role === 'tag') return { role, kind: p.kind, ref: p.ref, title: p.title };
   if (role === 'note') return { role, text: p.text };
@@ -319,7 +330,8 @@ export function tidyBoard(editor) {
   for (const s of editor.getCurrentPageShapes()) {
     if (!ROLE[s.type] || s.parentId !== page || editor.isShapeOrAncestorLocked(s)) continue;
     const b = editor.getShapePageBounds(s.id);
-    if (b) nodes.push({ id: s.id, type: s.type, role: ROLE[s.type], x: b.x, y: b.y, w: b.w, h: b.h });
+    // (a test stands where a terminal stands: beyond the note it was branched from)
+    if (b) nodes.push({ id: s.id, type: s.type, role: ROLE[s.type] === 'test' ? 'session' : ROLE[s.type], x: b.x, y: b.y, w: b.w, h: b.h });
   }
   // (what a note grew stands beyond it: the board's branch and harvest limbs, master-dock.js tidyPlan)
   const moves = tidyPlan(nodes, undefined, edgesOf(editor).filter((e) => e.kind === 'branch' || e.kind === 'harvest'));
@@ -352,12 +364,14 @@ export function addPicked(editor) {
   return notes.filter((x) => addOrder(editor, x.id)).length;
 }
 
-/** Harvest: every picked terminal's last screen, each as a note beside it. */
+/** Harvest: every picked terminal's last screen, and every picked test's result, each as a note beside it. */
 export async function harvestPicked(editor) {
   const terms = pickedOf(editor, SESSION_SHAPE);
-  if (!terms.length) { note('note', 'Harvest reads a terminal: pick one or more terminals first.'); return 0; }
+  const tests = pickedOf(editor, TEST_SHAPE);
+  if (!terms.length && !tests.length) { note('note', 'Harvest reads a terminal or a test: pick one or more first.'); return 0; }
   let n = 0;
   for (const x of terms) if (await harvestSession(editor, x.id)) n += 1;
+  for (const x of tests) if (await harvestTest(editor, x.id)) n += 1;
   return n;
 }
 
@@ -487,7 +501,7 @@ export function MasterDock() {
   const master = useMaster((s) => s.state);
   const [agents, setAgents] = useState(false);
   const [busy, setBusy] = useState('');
-  const picked = useValue('timmy dock: what is picked, by kind', () => { const sel = editor.getSelectedShapes(); return `${sel.filter((x) => x.type === NOTE_SHAPE).length}:${sel.filter((x) => x.type === SESSION_SHAPE).length}:${sel.filter((x) => !!ROLE[x.type]).length}`; }, [editor]);
+  const picked = useValue('timmy dock: what is picked, by kind', () => { const sel = editor.getSelectedShapes(); return `${sel.filter((x) => x.type === NOTE_SHAPE).length}:${sel.filter((x) => x.type === SESSION_SHAPE || x.type === TEST_SHAPE).length}:${sel.filter((x) => !!ROLE[x.type]).length}`; }, [editor]);
   const [notes, terms, nodes] = picked.split(':').map(Number);
   const traced = useValue('timmy dock: the lineage that is lit', () => { const line = lens.get() ? lineageNow(editor) : null; return lens.get() ? (line ? line.nodes.size : 0) : -1; }, [editor]);
   const chosen = useValue(hands);
@@ -497,7 +511,13 @@ export function MasterDock() {
   const harnesses = master && Array.isArray(master.harnesses) ? master.harnesses : [];
   const here = harnesses.filter((h) => h.found);
   const away = harnesses.filter((h) => !h.found);
-  const allHands = useMemo(() => handsOf(harnesses), [harnesses]);
+  // (the test hands: the Control Room's harnesses, each on a copy of the project; read when the dock is shown and when the
+  // Branch menu is opened)
+  const control = useMaster((s) => s.control);
+  const mayLook = useApp((s) => s.localPermission);
+  useEffect(() => { readControl(); }, [mayLook]);
+  const allHands = useMemo(() => allHandsOf(harnesses, control), [harnesses, control]);
+  const testHands = allHands.filter((h) => h.way === 'copy');
   const to = useMemo(() => chosenHands(allHands, chosen), [allHands, chosen]);
   const hint = hintOf({ tool, placing: want, wiring: wire, trace: traced >= 0 ? traceWords(traced) : '' });
   const toggleHand = (id) => setHands(to.includes(id) ? to.filter((x) => x !== id) : [...to, id]);
@@ -552,21 +572,31 @@ export function MasterDock() {
         <DockButton id="note" toggle on={waits('note')} onPress={() => (waits('note') ? editor.setCurrentTool('select') : armNote(editor))} />
         <DockButton id="wire" toggle on={tool === 'timmy-wire'} onPress={() => editor.setCurrentTool(tool === 'timmy-wire' ? 'select' : 'timmy-wire')} />
         <span className="tx-dock-sep" aria-hidden="true" />
-        <MenuButton label="Branch" glyph={GLYPH.branch} title={titleOf('branch', can.ok ? '' : can.why)} disabled={!can.ok} menuLabel="Fork the picked notes to these hands" className="tx-dock-menu is-branch" buttonClass="tx-dock-btn" data={{ 'data-dock': 'branch' }}>
+        <MenuButton label="Branch" glyph={GLYPH.branch} title={titleOf('branch', can.ok ? '' : can.why)} disabled={!can.ok} menuLabel="Fork the picked notes to these hands" className="tx-dock-menu is-branch" buttonClass="tx-dock-btn" data={{ 'data-dock': 'branch' }} onOpen={() => { readControl(); }}>
           {(close) => (
             <>
               <MenuGroup label="Hands on this computer">
-                {allHands.filter((h) => h.found).map((h) => (
+                {allHands.filter((h) => h.found && h.way !== 'copy').map((h) => (
                   <button key={h.id} type="button" role="menuitemcheckbox" aria-checked={to.includes(h.id)} className="ta-menu-item" data-hand={h.id} data-way={h.way} onClick={(e) => { e.stopPropagation(); toggleHand(h.id); }}>
                     <span className="ta-menu-check" aria-hidden="true">{to.includes(h.id) ? '✓' : ''}</span>
                     <span className="ta-menu-words">{h.id}<small className="ta-menu-hint">{h.way === 'task' ? `one task, then it ends: ${h.form}` : `stays open: ${h.form}`}</small></span>
                   </button>
                 ))}
               </MenuGroup>
+              <MenuGroup label="Test on a copy of the project">
+                {testHands.map((h) => (
+                  <button key={h.id} type="button" role="menuitemcheckbox" aria-checked={to.includes(h.id)} aria-disabled={!h.found} className="ta-menu-item" data-hand={h.id} data-way={h.way} data-found={h.found ? 'yes' : 'no'}
+                    onClick={(e) => { e.stopPropagation(); if (h.found) toggleHand(h.id); }}>
+                    <span className="ta-menu-check" aria-hidden="true">{to.includes(h.id) ? '✓' : ''}</span>
+                    <span className="ta-menu-words">{h.label}<small className="ta-menu-hint">{h.found ? 'its plan waits on a TEST node; you start it there. The project is not changed' : `needs setup: ${h.needs}`}</small></span>
+                  </button>
+                ))}
+                <MenuItem disabled hint={modelsWords(control)} data={{ 'data-test-models': String(control && control.ok && Array.isArray(control.models) ? control.models.length : 0), 'data-test-permission': control && control.permission ? control.permission : '' }}>{testHands.length ? 'A test runs on a local model, never a paid one' : control && !control.ok ? 'No test can be planned from here now' : control ? 'The Control Room lists no test harness here' : 'Reading the Control Room’s harnesses…'}</MenuItem>
+              </MenuGroup>
               <MenuGroup label={notes ? `Fork ${notes === 1 ? 'the picked note' : `the ${notes} picked notes`}` : 'Pick a note first'}>
                 <MenuItem disabled={!notes || !to.length || !!busy} onSelect={() => { close(false); doing('branch', () => branchPicked(editor, to, agents))(); }} data={{ 'data-branch-go': String(to.length) }}
-                  hint={to.length ? `${to.join(', ')}: each in a terminal of its own beside the note, outside the main workflow` : 'Tick at least one hand above'}>
-                  {to.length > 1 ? `Branch to ${to.length} hands` : `Branch to ${to[0] || 'a hand'}`}</MenuItem>
+                  hint={to.length ? `${to.map((id) => { const h = allHands.find((x) => x.id === id); return h && h.way === 'copy' ? `a test with ${h.label}` : id; }).join(', ')}: each in a node of its own beside the note, outside the main workflow` : 'Tick at least one hand above'}>
+                  {to.length > 1 ? `Branch to ${to.length} hands` : (() => { const h = allHands.find((x) => x.id === to[0]); return h && h.way === 'copy' ? `Plan a test with ${h.label}` : `Branch to ${to[0] || 'a hand'}`; })()}</MenuItem>
               </MenuGroup>
               {away.length ? (
                 <MenuGroup label="Not on this computer">
@@ -577,7 +607,7 @@ export function MasterDock() {
           )}
         </MenuButton>
         <DockButton id="add" tone="add" disabled={!notes} why="Pick one or more notes first: Add sends each into the main workflow as an order." onPress={() => addPicked(editor)} />
-        <DockButton id="harvest" tone="branch" disabled={!terms || !!busy} why="Pick one or more terminals first: Harvest brings their last screens back as notes." onPress={doing('harvest', () => harvestPicked(editor))} />
+        <DockButton id="harvest" tone="branch" disabled={!terms || !!busy} why="Pick one or more terminals or tests first: Harvest brings a terminal’s last screen, or a test’s result, back as a note." onPress={doing('harvest', () => harvestPicked(editor))} />
         <span className="tx-dock-sep" aria-hidden="true" />
         <DockButton id="ask" primary disabled={!askable} why="Pick one or more nodes first: Ask puts them in your next message." onPress={() => askPicked(editor)} />
         <DockButton id="trace" toggle on={traced >= 0} disabled={traced < 0 && !nodes} why="Pick a node first: Trace lights its lineage." onPress={() => traceBoard(editor)} />
