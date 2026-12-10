@@ -75,7 +75,7 @@ export function needsSource(d: Decision): OverviewSource {
 
 export function needsSection(s: Sources, fleet: readonly NeedsItem[] = []): NeedsSection {
   const out: NeedsSection = { ...base('needs', s), total: 0, items: [], more: 0, tools: {} };
-  // R4 (H93): the new kinds, from this computer's Timmy home (Timmy Connect) and Timmy Cloud's backend (as last read)
+  // R4 (H93): the new kinds, from this computer's Timmy home (Timmy Connect)
   const remote = remoteNeeds(s);
   // R4 (lead): and what waits on a person in the project's real fleets (src/overview/fleet.ts fleetNeeds)
   const extra = { items: [...remote.items, ...fleet], notes: remote.notes };
@@ -98,7 +98,7 @@ export function needsSection(s: Sources, fleet: readonly NeedsItem[] = []): Need
   const first = items[0];
   const partial = [...(unknownWhy ? [unknownWhy] : []), ...(unknownWhy || !v ? [] : v.notes.filter((n) => /could not be read/.test(n)))];
   const fromConnect = extra.items.filter((i) => i.from === 'connect').length;
-  const fromCloud = extra.items.filter((i) => i.from === 'cloud').length;
+  const fromCloud = extra.items.filter((i) => i.from === 'cloud').length; // @private-line
   return {
     ...out, state: partial.length ? 'partial' : 'read', ...(partial.length ? { why: partial.join('; ') } : {}),
     total, items, more: Math.max(0, total - items.length),
@@ -107,7 +107,7 @@ export function needsSection(s: Sources, fleet: readonly NeedsItem[] = []): Need
       count(total, total === 1 ? 'thing waits on you' : 'things wait on you'),
       ...(blocking ? [count(blocking, `of the first ${items.length} ${blocking === 1 ? 'blocks' : 'block'} a running or requested request`)] : []),
       ...(fromConnect ? [count(fromConnect, 'of them from Timmy Connect (this computer\'s Timmy home)')] : []),
-      ...(fromCloud ? [count(fromCloud, 'of them from Timmy Cloud\'s backend, as last read')] : []),
+      ...(fromCloud ? [count(fromCloud, 'of them from Timmy Cloud\'s backend, as last read')] : []), // @private-line
       ...(fleet.length ? [count(fleet.length, 'of them from this project\'s fleets (timmy fleet)')] : []),
     ],
     ...(first ? { urgent: { text: first.title, tone: first.blocks || first.kind === 'failed' || first.kind === 'differs' || first.kind === 'host-key-changed' ? 'failed' : 'attention', source: first.source, ...(first.ago ? { ago: first.ago } : {}) } } : {}),
@@ -551,7 +551,7 @@ export function projectSection(s: Sources): ProjectSection {
   else {
     const port = studioPort(s.env);
     let token: string | null = null;
-    // R4 (H97): in this overview's Timmy home (s.home: resolved as its Connect and Cloud records are, src/overview/sources.ts),
+    // R4 (H97): in this overview's Timmy home (s.home: resolved as its Connect records are, src/overview/sources.ts),
     // never ~/timmy for an env that names none while this process's TIMMY_HOME names another (a test read the account's own)
     try { token = s.home === null ? null : readProjectToken(canvasDir({ TIMMY_HOME: s.home }), port); } catch { token = null; }
     canvas = token

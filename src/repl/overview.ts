@@ -3,13 +3,15 @@
  *
  *   /overview             the first screen: one line per section with its counts and its most urgent item, what needs you
  *                         first; it fits 80 columns and about 25 lines
- *   /overview <section>   one section in full: needs, devices, hosting, agents, workflows, apps, spatial, history, costs,
- *                         project, or map
+ *   /overview <section>   one section in full: a section's name (OVERVIEW_USAGE lists them), or map
  *   /overview --all       every section in full
  *   /overview --json      the model itself, as JSON (`timmy act '/overview --json' --json` carries it in its "lines")
  *
- * R4 (H93): Devices (Timmy Connect, this computer's Timmy home), Hosting (Timmy Cloud's backend as last read) and Costs
- * (provider spend beside model spend), one line each on the first screen; "how long ago" comes from the model's `ago` fields.
+ * R4 (H93): Devices (Timmy Connect, this computer's Timmy home) and Costs, one line each on the first screen; "how long
+ * ago" comes from the model's `ago` fields.
+ * @private-begin the hosting console
+ * And Hosting (Timmy Cloud's backend as last read), with provider spend beside the model spend in Costs.
+ * @private-end
  *
  * R4 (lead): Fleets (`timmy fleet`), one line after Costs only in a project that has a fleet plan; `/overview fleet` in full.
  * Its commands and what waits on a person are in the attention colour (the next action), never green: a fleet's outcome
@@ -24,10 +26,11 @@ import type { GlyphSet } from '../term/glyphs.js';
 import type { Role, Segment } from '../term/theme.js';
 import {
   FLEET_TITLE, MAP_LABEL, OVERVIEW_SECTIONS, SECTION_TITLE,
-  type AgentsSection, type AppsSection, type CostsSection, type Count, type DevicesSection, type FleetSection, type HistorySection, type HostingSection,
-  type Life, type NeedsSection, type Overview, type OverviewPartId, type OverviewSource, type ProjectSection, type SectionBase,
+  type AgentsSection, type AppsSection, type CostsSection, type Count, type DevicesSection, type FleetSection, type HistorySection,
+  type Life, type NeedsItem, type NeedsSection, type Overview, type OverviewPartId, type OverviewSource, type ProjectSection, type SectionBase,
   type SpatialSection, type Tone, type WorkflowsSection,
 } from '../overview/model.js';
+import type { HostingSection } from '../overview/model.js'; // @private-line
 
 type Line = Segment[];
 
@@ -89,7 +92,13 @@ export function fitHeadAndItem(head: string, item: string, sep: string, n: numbe
   return { head: headCut, item: itemCut && itemCut !== '…' ? `${sep}${itemCut}` : '' };
 }
 
-export const OVERVIEW_USAGE = '/overview [needs|devices|hosting|agents|workflows|apps|spatial|history|costs|fleet|project|map] [--all] [--json]';
+export const OVERVIEW_USAGE = `/overview [${[...OVERVIEW_SECTIONS.flatMap((id): string[] => (id === 'project' ? ['fleet', id] : [id])), 'map'].join('|')}] [--all] [--json]`;
+
+/** Where a thing that waits on a person comes from, when not from the project's own records. */
+const NEED_FROM: Readonly<Record<NonNullable<NeedsItem['from']>, string>> = {
+  connect: 'Timmy Connect, this computer\'s Timmy home',
+  cloud: 'Timmy Cloud\'s backend, as last read', // @private-line
+};
 
 /** The words each section answers to: its id and a few plain names. */
 const ALIASES: Readonly<Record<string, OverviewPartId | 'map'>> = {
@@ -98,7 +107,7 @@ const ALIASES: Readonly<Record<string, OverviewPartId | 'map'>> = {
   needs: 'needs', 'needs-you': 'needs', you: 'needs', decisions: 'needs', waiting: 'needs',
   // R4 (H93)
   devices: 'devices', device: 'devices', computers: 'devices', connect: 'devices', remote: 'devices',
-  hosting: 'hosting', cloud: 'hosting', sites: 'hosting', domains: 'hosting', vps: 'hosting', orders: 'hosting',
+  hosting: 'hosting', cloud: 'hosting', sites: 'hosting', domains: 'hosting', vps: 'hosting', orders: 'hosting', // @private-line
   costs: 'costs', cost: 'costs', spend: 'costs',
   agents: 'agents', agent: 'agents', runs: 'agents', crew: 'agents',
   workflows: 'workflows', workflow: 'workflows', jobs: 'workflows',
@@ -219,7 +228,7 @@ function needsLines(sec: NeedsSection, c: Ctx): Line[] {
     if (i.commands.length) lines.push([{ text: '      type    ', role: 'secondary' }, { text: i.commands.join(c.sep), role: 'accent' }]);
     if (i.source.record) lines.push([{ text: '      record  ', role: 'secondary' }, { text: c.link(i.source.record) }, { text: i.source.receipt ? `${c.sep}receipt ${i.source.receipt}` : '', role: 'secondary' }]);
     // R4 (H93): what comes from this computer's Timmy home, not the project: where, and since when
-    if (i.from) lines.push([{ text: '      from    ', role: 'secondary' }, { text: i.from === 'connect' ? 'Timmy Connect, this computer\'s Timmy home' : 'Timmy Cloud\'s backend, as last read' }, { text: i.source.home ? ` (${i.source.home} there)` : '', role: 'secondary' }]);
+    if (i.from) lines.push([{ text: '      from    ', role: 'secondary' }, { text: NEED_FROM[i.from] }, { text: i.source.home ? ` (${i.source.home} there)` : '', role: 'secondary' }]);
     if (i.since) lines.push([{ text: '      since   ', role: 'secondary' }, { text: `${stamp(i.since)}${i.ago ? ` (${i.ago})` : ''}` }]);
   }
   if (sec.tools.note) lines.push([{ text: `    Setup: ${sec.tools.note}`, role: 'secondary' }]);
@@ -333,7 +342,7 @@ function historyLines(sec: HistorySection, c: Ctx): Line[] {
   return [...lines, ...tailLines(sec, c, [[sec.receipts.recent_more, 'receipts of this project: /receipts']])];
 }
 
-// ── R4 (H93): devices, hosting and costs ─────────────────────────────────────
+// ── R4 (H93): devices and costs ──────────────────────────────────────────────
 
 const JOB_ROLE: Readonly<Record<string, Role | undefined>> = { unknown: 'estimate', 'stop asked': 'estimate', submitted: 'estimate' };
 
@@ -366,6 +375,7 @@ function devicesLines(sec: DevicesSection, c: Ctx): Line[] {
   return [...lines, ...tailLines({ ...sec, notes: sec.notes.filter((n) => n !== sec.scope) }, c, [[sec.more, 'computers: /connect devices lists them'], [sec.jobs_more, 'remote jobs: /connect jobs lists them']])];
 }
 
+// @private-begin the hosting console
 function hostingLines(sec: HostingSection, c: Ctx): Line[] {
   const lines = headLines(sec, c);
   lines.push([{ text: '    backend   ', role: 'secondary' }, { text: sec.backend.words }, ...(sec.backend.set_up ? [] : [{ text: `  ${sec.backend.command}`, role: 'accent' as Role }])]);
@@ -389,12 +399,16 @@ function hostingLines(sec: HostingSection, c: Ctx): Line[] {
   }
   return [...lines, ...tailLines(sec, c, [[sec.more, 'orders: timmy cloud status --json lists them']])];
 }
+// @private-end
 
 function costsLines(sec: CostsSection, c: Ctx): Line[] {
   const lines = headLines(sec, c);
   lines.push([{ text: `    Model spend  (${sec.model.scope})`, role: 'strong' }]);
   lines.push([{ text: `      ${sec.model.words || 'not known'}` }, { text: '  /room', role: 'accent' }]);
+  const more: Array<[number, string]> = [];
+  // @private-begin the hosting console: the provider's spend
   const p = sec.provider;
+  more.push([p.more, 'customers: timmy cloud status lists them']);
   lines.push([{ text: '    Provider spend  (Timmy Cloud\'s backend, as last read)', role: 'strong' }]);
   if (!p.known) lines.push([{ text: `      ${p.words}`, role: 'estimate' }]);
   else {
@@ -404,7 +418,8 @@ function costsLines(sec: CostsSection, c: Ctx): Line[] {
       lines.push([{ text: '        limits  ', role: 'secondary' }, { text: x.limits_words, role: 'secondary' }]);
     }
   }
-  return [...lines, ...tailLines(sec, c, [[p.more, 'customers: timmy cloud status lists them']])];
+  // @private-end
+  return [...lines, ...tailLines(sec, c, more)];
 }
 
 /**
@@ -470,7 +485,7 @@ export function overviewSectionLines(o: Overview, id: OverviewPartId | 'map', t:
     case 'fleet': return o.fleet ? fleetLines(o.fleet, c) : noFleetLines(); // R4 (lead)
     case 'needs': return needsLines(o.needs, c);
     case 'devices': return devicesLines(o.devices, c);
-    case 'hosting': return hostingLines(o.hosting, c);
+    case 'hosting': return hostingLines(o.hosting, c); // @private-line
     case 'costs': return costsLines(o.costs, c);
     case 'agents': return agentsLines(o.agents, c);
     case 'workflows': return workflowsLines(o.workflows, c);

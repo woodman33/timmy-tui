@@ -29,8 +29,8 @@
  */
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
-import { readTokenFile } from '../cloud/token.js';
 import { tildePath } from '../utils/home-scrub.js';
+import { readTokenFile } from '../utils/owner-token-file.js';
 import { checkAnswer, CLEF_OMNI_MODEL, CLEF_OMNI_MODEL_ID, unwrapBody, type ClefRequest } from './clef-contract.js';
 import { checkSystemOneUrl, isLoopbackUrl, redactSecrets, type ClefConfig, type ClefConfigRead } from './config.js';
 import { FIXTURE_PRICING, isClefOmni, isCloudModel, limitsOf, pricingOf, type ModelLimits } from './pricing.js';

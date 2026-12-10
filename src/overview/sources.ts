@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { cloudPaths, readCache, readConfig, type CacheRead, type ConfigRead } from '../cloud/store.js';
+import { cloudPaths, readCache, readConfig, type CacheRead, type ConfigRead } from '../cloud/store.js'; // @private-line
 import { readConnect, type ConnectView } from '../connect/read.js';
 import { connectPaths, readDevices } from '../connect/store.js';
 import type { HostKeyScan, ProbeFacts, UnreachableWhy } from '../connect/types.js';
@@ -77,9 +77,8 @@ export interface OverviewOptions {
   scrub?: (t: string) => string;
   given?: OverviewGiven;
   /**
-   * R4 (H93): this computer's Timmy home, where Timmy Connect's and Timmy Cloud's client's records are. Absent: `env`'s
-   * TIMMY_HOME, else as the REPL and /connect resolve it (this process's TIMMY_HOME, or ~/timmy); null: none, and those
-   * sections say so.
+   * R4 (H93): this computer's Timmy home, where Timmy Connect's records are. Absent: `env`'s TIMMY_HOME, else as the REPL
+   * and /connect resolve it (this process's TIMMY_HOME, or ~/timmy); null: none, and the sections that read it say so.
    */
   home?: string | null;
 }
@@ -88,8 +87,10 @@ export interface OverviewOptions {
 export interface DeviceExtra { facts?: ProbeFacts; probe_why?: UnreachableWhy; scan: HostKeyScan | null; refused_words?: string }
 /** R4 (H93): Timmy Connect, read through readConnect (src/connect/read.ts), with each device's extra facts. */
 export interface ConnectRead { view: ConnectView; extra: ReadonlyMap<string, DeviceExtra> }
+// @private-begin the hosting console
 /** R4 (H93): Timmy Cloud's client's two files (src/cloud/store.ts): the backend set up, and its last answer. */
 export interface CloudRead { config: ConfigRead; cache: CacheRead }
+// @private-end
 
 /**
  * R4 (H93): Timmy Connect's records of this Timmy home: readConnect's view (the words every surface says), and from the same
@@ -145,10 +146,10 @@ export interface Sources {
   canvas?: BoardCanvas;
   activeFlows: readonly string[];
   notes: string[];
-  /** R4 (H93): this computer's Timmy home (null: none named), Timmy Connect's records there and Timmy Cloud's client's files */
+  /** R4 (H93): this computer's Timmy home (null: none named) and Timmy Connect's records there */
   home: string | null;
   connect: Part<ConnectRead>;
-  cloud: Part<CloudRead>;
+  cloud: Part<CloudRead>; // @private-line (Timmy Cloud's client's files there)
 }
 
 const FLOW_RECORD = /^results\/flows\/f[0-9a-f]{8}\.json$/;
@@ -228,16 +229,17 @@ export function readSources(projectRoot: string, o: OverviewOptions): Sources {
   const agentRuns = guard(() => new Map(listAgentRuns(root).map((r) => [r.run, r] as const)));
   if (standalone) notes.push('Read outside a REPL: a NEEDS YOU box, a save the board refused and the flows a REPL runs are held by that REPL, so they are not part of this overview.');
   if (!jobs.named) notes.push('No jobs folder was named: whether a run still runs cannot be proven here, so no run is called running.');
-  // R4 (H93): this computer's Timmy home as the REPL resolves it; its Connect records and its Cloud client's files, read here.
+  // R4 (H93): this computer's Timmy home as the REPL resolves it; its Connect records, read here.
   // (`env` without a TIMMY_HOME: this process's, as timmyHome() in src/utils/init.ts and /connect resolve it)
   const env = o.env ?? process.env;
   const home = o.home === null ? null : path.resolve(o.home ?? (env.TIMMY_HOME || process.env.TIMMY_HOME || path.join(homedir(), 'timmy')));
   const connect: Part<ConnectRead> = home === null ? fail('no Timmy home was named') : guard(() => readConnectFor(home));
-  const cloud: Part<CloudRead> = home === null ? fail('no Timmy home was named') : guard(() => { const p = cloudPaths(home); return { config: readConfig(p), cache: readCache(p) }; });
+  const cloud: Part<CloudRead> = home === null ? fail('no Timmy home was named') : guard(() => { const p = cloudPaths(home); return { config: readConfig(p), cache: readCache(p) }; }); // @private-line
   return {
     root, name, pid, now, asOf: g.readAt ?? new Date(now).toISOString(), scrub, env, standalone,
     jobs, jobMap: new Map(jobList.map((j) => [j.id, j] as const)), chain, receipts, files, flows, ix, room, decisions, workflows, vox, memory, review, agentRuns,
-    ...(g.canvas ? { canvas: g.canvas } : {}), activeFlows, notes, home, connect, cloud,
+    ...(g.canvas ? { canvas: g.canvas } : {}), activeFlows, notes, home, connect,
+    cloud, // @private-line
   };
 }
 

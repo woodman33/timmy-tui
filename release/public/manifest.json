@@ -31,7 +31,8 @@
     "tests/privacy-scan-reads-the-tree.test.ts",
     "tests/privacy-fixture-made-up.test.ts",
     "tests/timmy-app-camera-guard.test.ts",
-    "tests/timmy-app-workspace-*-browser.test.ts"
+    "tests/timmy-app-workspace-*-browser.test.ts",
+    "tests/overview-every-section.test.ts"
   ],
   "exclude": [
     "**/dist/**",
@@ -44,6 +45,7 @@
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
+    "src/cloud/**",
     "src/venue/**",
     "src/agent/terminal-softwares.md",
     "src/companion/cloudflare-worker.ts"
@@ -111,6 +113,25 @@
       "id": "paid-tier",
       "re": "\\bTimmy Pro\\b|paid tier|\\bUltra Pro\\b|\\bEdge Pro\\b|feat/pro-cli|docs/PRO\\.md",
       "why": "the paid tier"
+    },
+    {
+      "id": "cloud-console",
+      "re": "\\btimmy cloud\\b|\\{ name: 'cloud'|/cloud (status|use|help)\\b|\\bsrc/cloud/|cloud/(answer|cli|commands|read|repl|store|token)\\.(js|ts)\\b|cloud/(overview|config)\\.json",
+      "why": "the hosting console (it stays in the private repository)",
+      "skip": [
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "hosting-section",
+      "re": "\\bHosting(Section|Item|Step)\\b|\\bhosting(Section|Lines|Html|Item)\\b|\\bov-(hosting|order)\\b|\\bProviderSpend\\b|provider spend|['\"]hosting['\"]|\\bhosting:",
+      "why": "the overview's hosting section or the provider's spend (they stay in the private repository)",
+      "only": [
+        "src/overview/**",
+        "src/repl/**",
+        "src/cli.ts",
+        "tests/**"
+      ]
     },
     {
       "id": "personal-email",

@@ -14,13 +14,16 @@
  *   an unknown cost is never summed as 0;
  * - counts say what they count, and every list is bounded, its rest counted (`more`).
  *
- * R4 (H93), God's Eye View slice 2, schema `timmy.overview/2` (the shape changed: three sections were added): `devices`
- * (Timmy Connect's records in this computer's Timmy home: each computer, how it is reached, its last probe and when, its
- * system, what was found on its PATH, its remote jobs), `hosting` (Timmy Cloud's backend as its client last read it: each
- * site, domain and VPS order with its eight steps, each its own state), `costs` (model spend as the first slice has it,
- * beside provider spend per customer against its limits); new kinds in `needs`; the map's dependency edges (a remote job on
- * its device, an order's step on a decision). A probe's time is when it was true, never "online now"; a remote job is
- * running only as its status file said, when it was read; a cached answer says its age, and old past an hour.
+ * R4 (H93), God's Eye View slice 2, schema `timmy.overview/2` (the shape changed: sections were added): `devices` (Timmy
+ * Connect's records in this computer's Timmy home: each computer, how it is reached, its last probe and when, its system,
+ * what was found on its PATH, its remote jobs) and `costs` (model spend as the first slice has it); new kinds in `needs`;
+ * the map's dependency edges (a remote job on its device). A probe's time is when it was true, never "online now"; a
+ * remote job is running only as its status file said, when it was read.
+ * @private-begin the hosting console
+ * Also `hosting` (Timmy Cloud's backend as its client last read it: each site, domain and VPS order with its eight steps,
+ * each its own state), provider spend per customer against its limits beside the model spend in `costs`, and an order's
+ * step on a decision among the map's edges. A cached answer says its age, and old past an hour.
+ * @private-end
  *
  * R4 (lead): `fleet`, the project's fleet plans (`timmy fleet`, src/fleet) from their own files. It is a part, not one of
  * OVERVIEW_SECTIONS: present only in a project that has a fleet plan, drawn after Costs, so a project without one sees the
@@ -31,12 +34,18 @@ import type { DecisionKind } from '../room/decisions.js';
 export const OVERVIEW_SCHEMA = 'timmy.overview/2';
 
 /** The sections, in the order the first screen shows them: what needs you first. */
-export const OVERVIEW_SECTIONS = ['needs', 'devices', 'hosting', 'agents', 'workflows', 'apps', 'spatial', 'history', 'costs', 'project'] as const;
+export const OVERVIEW_SECTIONS = [
+  'needs', 'devices',
+  'hosting', // @private-line
+  'agents', 'workflows', 'apps', 'spatial', 'history', 'costs', 'project',
+] as const;
 export type OverviewSectionId = typeof OVERVIEW_SECTIONS[number];
 /** R4 (lead): a section, or the Fleets part (present only in a project with a fleet plan). */
 export type OverviewPartId = OverviewSectionId | 'fleet';
 export const SECTION_TITLE: Readonly<Record<OverviewSectionId, string>> = {
-  needs: 'Needs you', devices: 'Devices', hosting: 'Hosting', agents: 'Agents', workflows: 'Workflows', apps: 'Apps', spatial: 'Spatial', history: 'History', costs: 'Costs', project: 'Project',
+  needs: 'Needs you', devices: 'Devices',
+  hosting: 'Hosting', // @private-line
+  agents: 'Agents', workflows: 'Workflows', apps: 'Apps', spatial: 'Spatial', history: 'History', costs: 'Costs', project: 'Project',
 };
 export const FLEET_TITLE = 'Fleets';
 
@@ -44,11 +53,12 @@ export const FLEET_TITLE = 'Fleets';
 export const ITEMS_MAX = 8;
 
 /**
- * The board sections that already show a thing (anchors of /board and /board live). R4 (H93): the Overview's own cards for
- * devices, hosting and costs (`ov-devices`, `ov-hosting`, `ov-costs`), where each item opens its detail in place.
+ * The board sections that already show a thing (anchors of /board and /board live). R4 (H93): the Overview's own cards
+ * (`ov-devices`, `ov-costs`, and the like), where each item opens its detail in place.
  */
 export type BoardAnchor = 'room' | 'room-decisions' | 'room-running' | 'room-tools' | 'workflows' | 'jobs' | 'flows' | 'voxvision' | 'review' | 'results' | 'memory' | 'canvas'
-  | 'ov-devices' | 'ov-hosting' | 'ov-costs' | 'ov-fleet';
+  | 'ov-hosting' // @private-line
+  | 'ov-devices' | 'ov-costs' | 'ov-fleet';
 
 /** Where an item comes from: its record (relative to the project; null when it has none there) and the command that opens it. */
 export interface OverviewSource {
@@ -58,10 +68,11 @@ export interface OverviewSource {
   board?: BoardAnchor;
   /** the short id of the receipt that sealed it, when its reader's own check names one */
   receipt?: string;
-  /** R4 (H93): its record in this computer's Timmy home, relative to it (connect/devices.json, jobs/r….json, cloud/overview.json) */
+  /** R4 (H93): its record in this computer's Timmy home, relative to it (connect/devices.json, jobs/r….json) */
+  // an order's: cloud/overview.json // @private-line
   home?: string;
   /**
-   * R4 (H93): the id of its own detail on the board (ov-dev-<id>, ov-job-<id>, ov-order-<id>), inside the Overview card that
+   * R4 (H93): the id of its own detail on the board (ov-dev-<id>, ov-job-<id>), inside the Overview card that
    * `board` names: selecting it there, or following a link to it, opens its record's words, its last read and its commands
    */
   detail?: string;
@@ -118,9 +129,13 @@ export type Tone = 'attention' | 'failed' | 'running' | 'ok' | 'neutral';
 /**
  * R4 (H93): what else waits on a person, from this computer's Timmy home: a host key fetched and not confirmed (or none
  * fetched), a host key that changed, a computer whose last probe did not connect, a remote job unknown or whose stop is not
- * confirmed (Timmy Connect); and each item the Timmy Cloud backend's needs_person names, as `cloud-<its kind>`.
+ * confirmed (Timmy Connect).
+ * @private-begin the hosting console
+ * And each item the Timmy Cloud backend's needs_person names, as `cloud-<its kind>`.
+ * @private-end
  */
-export type OverviewNeedKind = 'host-key' | 'host-key-changed' | 'device-unreachable' | 'remote-job' | `cloud-${string}`
+export type OverviewNeedKind = 'host-key' | 'host-key-changed' | 'device-unreachable' | 'remote-job'
+  | `cloud-${string}` // @private-line
   // R4 (lead): a fleet worker whose compute is unknown; a fleet whose process ended while it ran (never for a simulation)
   | 'fleet-unknown' | 'fleet-left';
 
@@ -135,8 +150,10 @@ export interface NeedsItem {
   keys?: string[];
   steps?: string[];
   operation?: string;
-  /** R4 (H93): where it comes from when not the project's own records: Timmy Connect, or Timmy Cloud's backend (as last read) */
-  from?: 'connect' | 'cloud';
+  /** R4 (H93): where it comes from when not the project's own records: Timmy Connect */
+  from?:
+    | 'cloud' // @private-line (Timmy Cloud's backend, as last read)
+    | 'connect';
   /** R4 (H93): since when, as its record says, and how long before the overview was built that was */
   since?: string;
   ago?: string;
@@ -406,6 +423,7 @@ export interface DevicesSection extends SectionBase {
   jobs_more: number;
 }
 
+// @private-begin the hosting console
 // ── hosting (R4, H93: Timmy Cloud's backend, as its client last read it) ─────
 
 export interface HostingStep { name: string; label: string; state: string; at: string; words: string; needs_person?: string; retry_at?: string; reference?: string; provider_words?: string }
@@ -446,9 +464,11 @@ export interface HostingSection extends SectionBase {
   items: HostingItem[];
   more: number;
 }
+// @private-end
 
-// ── costs (R4, H93: provider spend beside model spend) ───────────────────────
+// ── costs (R4, H93) ──────────────────────────────────────────────────────────
 
+// @private-begin the hosting console: provider spend beside model spend
 export interface ProviderSpend {
   customer: string;
   subscription: string;
@@ -464,10 +484,12 @@ export interface ProviderSpend {
   words: string;
   source: OverviewSource;
 }
+// @private-end
 export interface CostsSection extends SectionBase {
   id: 'costs';
   /** model spend, as the first slice has it (the same numbers as History's costs) */
   model: HistorySection['costs'] & { scope: string };
+  // @private-begin the hosting console
   /** provider spend, from Timmy Cloud's backend as last read */
   provider: {
     known: boolean;
@@ -484,6 +506,7 @@ export interface CostsSection extends SectionBase {
     unknown_cost_orders: number;
     words: string;
   };
+  // @private-end
 }
 
 // ── project ──────────────────────────────────────────────────────────────────
@@ -553,12 +576,12 @@ export interface FleetSection extends SectionBase {
 // ── the abstract map ─────────────────────────────────────────────────────────
 
 export const MAP_LABEL = 'layout, not geometry';
-/** R4 (H93): `state`, a remote job's or an order's own word (not a proven life) */
+/** R4 (H93): `state`, a remote job's own word (not a proven life) */
 export interface MapNode { id: string; label: string; kind: string; life?: Life; state?: string; source: OverviewSource }
 export interface OverviewMap {
   label: typeof MAP_LABEL;
   words: string;
-  /** R4 (H93): two more columns, drawn as a second band: remote jobs and orders, and what they depend on (devices, decisions) */
+  /** R4 (H93): two more columns, drawn as a second band: remote jobs, and what they depend on (devices) */
   columns: Array<{ id: 'agents' | 'workflows' | 'artifacts' | 'remote' | 'depends'; title: string; nodes: MapNode[]; more: number }>;
   edges: Array<{ from: string; to: string; why: string }>;
 }
@@ -570,7 +593,7 @@ export interface Overview {
   project: ProjectSection;
   needs: NeedsSection;
   devices: DevicesSection;
-  hosting: HostingSection;
+  hosting: HostingSection; // @private-line
   costs: CostsSection;
   agents: AgentsSection;
   workflows: WorkflowsSection;

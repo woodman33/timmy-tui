@@ -21,7 +21,7 @@
  * unknown never becomes zero (src/decision/pricing.ts says what each one allows).
  *
  * No file, or one that cannot be read or used, means the provider is unavailable (the deterministic path is used, the reason
- * recorded); nothing is guessed. The token is read only through src/cloud/token.ts readTokenFile (a regular file of the
+ * recorded); nothing is guessed. The token is read only through src/utils/owner-token-file.ts readTokenFile (a regular file of the
  * operator's own, 0600 or 0400, never through a link), at each call, and kept in memory for that call alone. The token and
  * the account id never enter a record, a receipt, a log line, an error message or anything a page or canvas could read:
  * every word that leaves a call goes through redactSecrets. A SystemOne address may be http:// only to this computer.
@@ -29,9 +29,9 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { redactToken } from '../cloud/token.js';
 import { timmyHome } from '../setup/home.js';
 import { scrubHomes, tildePath } from '../utils/home-scrub.js';
+import { redactToken } from '../utils/owner-token-file.js';
 import { redactString } from '../utils/redact.js';
 
 export type ClefTransportSetting = 'workers-ai' | 'systemone' | 'none';

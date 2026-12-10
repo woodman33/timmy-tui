@@ -14,12 +14,20 @@ import { fleetNeeds, fleetPart } from './fleet.js'; // R4 (lead)
 import { buildMap } from './map.js';
 import {
   FLEET_TITLE, ITEMS_MAX, MAP_LABEL, OVERVIEW_SCHEMA, SECTION_TITLE,
-  type AgentsSection, type AppsSection, type CostsSection, type DevicesSection, type FleetSection, type HistorySection, type HostingSection, type NeedsSection,
+  type AgentsSection, type AppsSection, type CostsSection, type DevicesSection, type FleetSection, type HistorySection, type NeedsSection,
   type Overview, type OverviewSectionId, type ProjectSection, type SpatialSection, type WorkflowsSection,
 } from './model.js';
-import { costsSection, devicesSection, hostingSection } from './remote.js'; // R4 (H93)
+import type { HostingSection } from './model.js'; // @private-line
+import { costsSection, devicesSection } from './remote.js'; // R4 (H93)
+import { hostingSection } from './remote.js'; // @private-line
 import { agentsSection, appsSection, historySection, needsSection, projectSection, spatialSection, workflowsSection } from './sections.js';
 import { message, readSources, type OverviewOptions, type Sources } from './sources.js';
+
+/** What is said of the sections that are this computer's Timmy home's, not the project's. */
+let HOME_SCOPE_NOTE = 'Devices are this computer\'s Timmy home\'s, not the project\'s: Timmy Connect\'s records. Probing and stopping stay typed commands in this slice.';
+// @private-begin the hosting console
+HOME_SCOPE_NOTE = 'Devices and Hosting are this computer\'s Timmy home\'s, not the project\'s: Timmy Connect\'s records, and Timmy Cloud\'s backend as its client last read it (timmy cloud status). Probing, stopping, reconciling and approving stay typed commands in this slice.';
+// @private-end
 
 /** A section that could not be built: unknown, with why, and nothing listed. */
 function unknownSection(id: OverviewSectionId, s: Pick<Sources, 'asOf' | 'name' | 'pid'>, why: string): Overview[OverviewSectionId] {
@@ -34,8 +42,11 @@ function unknownSection(id: OverviewSectionId, s: Pick<Sources, 'asOf' | 'name' 
     case 'project': return { ...b, id, name: s.name, project_id: s.pid, changed: { at: null, basis: 'not known' }, canvas: { state: 'unknown', words: 'not known' } } satisfies ProjectSection;
     // R4 (H93)
     case 'devices': return { ...b, id, scope: 'this computer\'s Timmy home, not the project', items: [], more: 0, jobs: [], jobs_more: 0 } satisfies DevicesSection;
-    case 'hosting': return { ...b, id, backend: { set_up: false, words: 'not known', command: 'timmy cloud status' }, read: { at: null, old: false, words: 'not known', command: 'timmy cloud status' }, provider: null, items: [], more: 0 } satisfies HostingSection;
-    case 'costs': return { ...b, id, model: { unknown: { runs: 0 }, free: { runs: 0 }, words: 'not known', scope: 'this project\'s runs' }, provider: { known: false, why: 'not read', customers: [], more: 0, unknown_cost_orders: 0, words: 'not known' } } satisfies CostsSection;
+    case 'hosting': return { ...b, id, backend: { set_up: false, words: 'not known', command: 'timmy cloud status' }, read: { at: null, old: false, words: 'not known', command: 'timmy cloud status' }, provider: null, items: [], more: 0 } satisfies HostingSection; // @private-line
+    case 'costs': return {
+      ...b, id, model: { unknown: { runs: 0 }, free: { runs: 0 }, words: 'not known', scope: 'this project\'s runs' },
+      provider: { known: false, why: 'not read', customers: [], more: 0, unknown_cost_orders: 0, words: 'not known' }, // @private-line
+    } satisfies CostsSection;
   }
 }
 
@@ -65,20 +76,27 @@ function buildOverviewNow(projectRoot: string, opts: OverviewOptions): Overview 
   const apps = guarded('apps', s, () => appsSection(s));
   const spatial = guarded('spatial', s, () => spatialSection(s));
   const history = guarded('history', s, () => historySection(s));
-  // R4 (H93): the operator's computers (this Timmy home), hosting (the Cloud backend as last read) and provider costs
+  // R4 (H93): the operator's computers (this Timmy home) and the costs
   const devices = guarded('devices', s, () => devicesSection(s));
-  const hosting = guarded('hosting', s, () => hostingSection(s));
+  const hosting = guarded('hosting', s, () => hostingSection(s)); // @private-line (the Cloud backend as last read)
   const costs = guarded('costs', s, () => costsSection(s, history));
   let map: Overview['map'];
-  try { map = buildMap(s, agents, workflows, apps, devices, hosting); } catch (e) {
+  try {
+    map = buildMap(
+      s, agents, workflows, apps, devices,
+      hosting, // @private-line
+    );
+  } catch (e) {
     map = { label: MAP_LABEL, words: `The map could not be drawn: ${s.scrub(message(e))}`, columns: [], edges: [] };
   }
   return {
-    schema: OVERVIEW_SCHEMA, as_of: s.asOf, project, needs, devices, hosting, costs, agents, workflows, apps, spatial, history, ...(fleet ? { fleet } : {}), map,
+    schema: OVERVIEW_SCHEMA, as_of: s.asOf, project, needs, devices,
+    hosting, // @private-line
+    costs, agents, workflows, apps, spatial, history, ...(fleet ? { fleet } : {}), map,
     notes: [
       'God\'s Eye View reads the records the Control Room, Workflows, VoxVision, Results and Memory read; it runs, stops, writes and seals nothing.',
       `Every list shows at most ${ITEMS_MAX} items (the rest are counted); the board sections and commands named beside each item show it in full.`,
-      'Devices and Hosting are this computer\'s Timmy home\'s, not the project\'s: Timmy Connect\'s records, and Timmy Cloud\'s backend as its client last read it (timmy cloud status). Probing, stopping, reconciling and approving stay typed commands in this slice.',
+      HOME_SCOPE_NOTE,
       ...s.notes,
     ],
   };

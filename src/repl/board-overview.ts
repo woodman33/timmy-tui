@@ -13,13 +13,17 @@
  * Every string is escaped; no style attribute is written (the live page's Content-Security-Policy allows none) and the SVG
  * carries classes only, its colours in this module's stylesheet from Timmy Homebrew's tokens. Nothing here acts.
  *
- * R4 (H93): three more cards, Devices, Hosting and Costs. Each computer, remote job and order is a <details> the person
- * selects to open its detail in place: its record's words, its last probe or status read (with its time), and its commands
- * to copy (keyed with data-keep, so the live page keeps it open across redraws). Probing, stopping, reconciling and approving
- * contact a computer or the backend: they stay typed commands in this slice, and the detail says so. A link to an item
- * (from Needs you, or the map) goes to its detail, which the browser opens. The map's second band: remote jobs and orders,
- * and the computers and decisions they depend on. Times are absolute here: "how long ago" changes as the clock moves, so it
- * is in the terminal's views and the JSON only (overviewShape leaves `ago` out, as it leaves `as_of`).
+ * R4 (H93): more cards, Devices and Costs. Each computer and remote job is a <details> the person selects to open its
+ * detail in place: its record's words, its last probe or status read (with its time), and its commands to copy (keyed with
+ * data-keep, so the live page keeps it open across redraws). Probing and stopping contact a computer: they stay typed
+ * commands in this slice, and the detail says so. A link to an item (from Needs you, or the map) goes to its detail, which
+ * the browser opens. The map's second band: the remote work, and what it depends on. Times are absolute here: "how long
+ * ago" changes as the clock moves, so it is in the terminal's views and the JSON only (overviewShape leaves `ago` out, as
+ * it leaves `as_of`).
+ * @private-begin the hosting console
+ * And a Hosting card: each order a <details> too; reconciling and approving contact the backend and stay typed commands.
+ * The map's second band then holds orders among the remote jobs, and the decisions they depend on.
+ * @private-end
  *
  * R4 (lead): a Fleets card after Costs, only in a project with a fleet plan (`timmy fleet`): each plan a <details> with its
  * backend (a simulation says so), workers and isolation in honest words, the counts kept apart, the workers to read first,
@@ -30,22 +34,33 @@ import { HOMEBREW, TYPE } from '../theme/tokens.js';
 import { esc, stamp, type Kit } from './board-kit.js';
 import {
   MAP_LABEL, OVERVIEW_SECTIONS,
-  type BoardAnchor, type CostsSection, type DevicesSection, type FleetSection, type HostingSection, type Life, type Overview, type OverviewPartId,
+  type BoardAnchor, type CostsSection, type DevicesSection, type FleetSection, type Life, type Overview, type OverviewPartId,
   type OverviewSectionId, type OverviewSource, type SectionBase, type Tone,
 } from '../overview/model.js';
+import type { HostingSection } from '../overview/model.js'; // @private-line
+
+/** The Overview's first sentence on the board. */
+let OV_LEAD = 'The project at a glance, from the same records as the Control Room, Workflows, VoxVision, Results and Memory below, and this computer\'s own computers (Timmy Connect). Each line links to the section that shows it, or names its command; a computer or a remote job opens its detail when selected; nothing here acts.';
+// @private-begin the hosting console
+OV_LEAD = 'The project at a glance, from the same records as the Control Room, Workflows, VoxVision, Results and Memory below, and this computer\'s own computers (Timmy Connect) and hosting (Timmy Cloud\'s backend, as last read). Each line links to the section that shows it, or names its command; a computer, a remote job or an order opens its detail when selected; nothing here acts.';
+// @private-end
 
 /** The board section an anchor names, in words. */
 const ANCHOR_WORDS: Readonly<Record<BoardAnchor, string>> = {
   room: 'Control Room', 'room-decisions': 'Waiting on you', 'room-running': 'Running now', 'room-tools': 'Tools and connections',
   workflows: 'Workflows', jobs: 'Jobs', flows: 'Flows', voxvision: 'VoxVision', review: 'Results and review', results: 'Results', memory: 'Memory', canvas: 'Canvas',
-  'ov-devices': 'Devices', 'ov-hosting': 'Hosting', 'ov-costs': 'Costs', 'ov-fleet': 'Fleets',
+  'ov-devices': 'Devices', 'ov-costs': 'Costs', 'ov-fleet': 'Fleets',
+  'ov-hosting': 'Hosting', // @private-line
 };
-/** Where each section's "see all" goes on the board (Devices, Hosting, Costs and Fleets hold their items themselves). */
+/** Where each section's "see all" goes on the board (the Overview's own cards hold their items themselves). */
 const SECTION_ANCHOR: Readonly<Partial<Record<OverviewPartId, BoardAnchor>>> = {
   needs: 'room-decisions', agents: 'room', workflows: 'workflows', apps: 'review', spatial: 'voxvision', history: 'room', project: 'canvas',
 };
 /** R4 (H93): the cards as wide as the grid (their items open in place). R4 (lead): and Fleets. */
-const WIDE: ReadonlySet<OverviewPartId> = new Set(['devices', 'hosting', 'fleet']);
+const WIDE: ReadonlySet<OverviewPartId> = new Set<OverviewPartId>([
+  'devices', 'fleet',
+  'hosting', // @private-line
+]);
 const LIFE_WORD: Readonly<Record<Life, string>> = { running: 'running', left: 'left running', stale: 'stale', ended: 'ended', unknown: 'not proven' };
 /** How many items a card lists on the board (the section commands list them all). */
 const SHOWN = 4;
@@ -83,7 +98,7 @@ function sectionCard(sec: SectionBase, items: string, k: Kit, live: boolean, can
     + `${all && (all !== 'canvas' || canvasLine) ? `<p class="ov-all">${go(all)}</p>` : ''}</article>`;
 }
 
-// ── R4 (H93): devices, hosting and costs, each item opening its detail in place ──
+// ── R4 (H93): devices and costs, each item opening its detail in place ──
 
 /** A selectable item: its line as the summary; its record's words, last read and commands inside, opened in place. */
 function selectable(id: string, key: string, summary: string, body: string, cls = ''): string {
@@ -91,7 +106,7 @@ function selectable(id: string, key: string, summary: string, body: string, cls 
 }
 const row = (label: string, value: string, cls = ''): string => `<dt>${esc(label)}</dt><dd${cls ? ` class="${cls}"` : ''}>${esc(value)}</dd>`;
 const CONTACT_NOTE = 'Probing, reading a job\'s status, stopping and fetching contact the computer: in this slice they stay typed commands in Timmy (copy one, type it there); the board has no button for them.';
-const BACKEND_NOTE = 'Approving, reconciling and resolving are the backend\'s operator routes, sent by a person in this slice (copy the route); Timmy\'s client only reads: timmy cloud status.';
+const BACKEND_NOTE = 'Approving, reconciling and resolving are the backend\'s operator routes, sent by a person in this slice (copy the route); Timmy\'s client only reads: timmy cloud status.'; // @private-line
 
 function devicesHtml(s: DevicesSection, k: Kit): string {
   const devices = s.items.map((d) => {
@@ -119,6 +134,7 @@ function devicesHtml(s: DevicesSection, k: Kit): string {
   return `<p class="ov-note">${esc(s.scope)}</p>${devices ? `<div class="ov-list">${devices}</div>` : ''}${jobs ? `<p class="ov-sub">${esc('Remote jobs, as each was last read')}</p><div class="ov-list">${jobs}</div>` : ''}${more}`;
 }
 
+// @private-begin the hosting console
 function hostingHtml(s: HostingSection, k: Kit): string {
   const head = `<p class="ov-line"><span class="ov-label">backend</span> ${esc(s.backend.words)}${s.backend.set_up ? '' : ` ${k.cmd(s.backend.command)}`}</p>`
     + (s.backend.set_up ? `<p class="ov-line${s.read.old || s.read.failed || !s.read.at ? ' ov-warn' : ''}"><span class="ov-label">read</span> ${esc(s.read.words)} ${k.cmd(s.read.command)}</p>` : '')
@@ -135,13 +151,18 @@ function hostingHtml(s: HostingSection, k: Kit): string {
   const more = s.more ? `<p class="more">${esc(`and ${s.more} more orders: timmy cloud status --json lists them`)}</p>` : '';
   return `${head}${orders ? `<div class="ov-list">${orders}</div>` : ''}${more}${s.backend.set_up ? `<p class="ov-note">${esc(BACKEND_NOTE)}</p>` : ''}`;
 }
+// @private-end
 
 function costsHtml(s: CostsSection, k: Kit): string {
   const model = `<p class="ov-line"><span class="ov-label">model</span> ${esc(s.model.words || 'not known')} <span class="ov-detail">${esc(`(${s.model.scope})`)}</span> ${to({ record: null, command: '/room', board: 'room' }, k)}</p>`;
+  let rest = '';
+  // @private-begin the hosting console: the provider's spend
   const p = s.provider;
   const provider = `<p class="ov-line${p.known ? '' : ' ov-warn'}"><span class="ov-label">provider</span> ${esc(p.words)}${p.known && p.read_at ? ` <span class="ov-detail">${esc(`read ${stamp(p.read_at)}${p.old ? ', old' : ''}`)}</span>` : ''}</p>`;
   const customers = p.customers.map((c) => `<li${c.unknown_cost_orders ? ' class="ov-warn"' : ''}><span class="ov-text">${esc(`${c.customer} (${c.subscription})`)}</span> <span class="ov-detail">${esc(`${c.words} · limits: ${c.limits_words}`)}</span></li>`).join('');
-  return `${model}${provider}${customers ? `<ul class="ov-items">${customers}${p.more ? `<li class="more">${esc(`and ${p.more} more customers: timmy cloud status lists them`)}</li>` : ''}</ul>` : ''}`;
+  rest = `${provider}${customers ? `<ul class="ov-items">${customers}${p.more ? `<li class="more">${esc(`and ${p.more} more customers: timmy cloud status lists them`)}</li>` : ''}</ul>` : ''}`;
+  // @private-end
+  return `${model}${rest}`;
 }
 
 const FLEET_NOTE = 'Running, stopping, reconciling and collecting are typed commands in Timmy (copy one, type it in a terminal in this project); the board has no button for them. Delivered is the runtime\'s word: nothing a fleet run delivers is verified by the run.';
@@ -170,7 +191,7 @@ function itemsOf(o: Overview, id: OverviewSectionId, k: Kit, canvasLine: boolean
   switch (id) {
     // R4 (H93)
     case 'devices': return devicesHtml(o.devices, k);
-    case 'hosting': return hostingHtml(o.hosting, k);
+    case 'hosting': return hostingHtml(o.hosting, k); // @private-line
     case 'costs': return costsHtml(o.costs, k);
     case 'needs': {
       const s = o.needs;
@@ -235,7 +256,7 @@ const cutLabel = (s: string, n = 27): string => (Array.from(s).length > n ? `${A
 
 /**
  * The abstract map as SVG: classes only (the stylesheet colours it), every text escaped, labelled "layout, not geometry".
- * R4 (H93): the columns after the first three (remote jobs and orders, what they depend on) are a second band below.
+ * R4 (H93): the columns after the first three (the remote work, what it depends on) are a second band below.
  */
 export function mapSvg(o: Overview): string {
   const cols = o.map.columns;
@@ -288,8 +309,12 @@ function thumbsHtml(o: Overview, k: Kit, base: string): string {
 export function overviewSection(o: Overview, k: Kit, base = '', opts: { canvasLine?: boolean } = {}): { toc: string; html: string } {
   const waiting = o.needs.total;
   const canvasLine = opts.canvasLine === true; // the board's line about Timmy Canvas (#canvas), drawn only when the REPL checked it
-  // R4 (H93): the details this board draws (each computer, remote job and order the cards list), for the links to them
-  drawnDetails = new Set([...o.devices.items, ...o.devices.jobs, ...o.hosting.items, ...(o.fleet?.items ?? [])].flatMap((i) => (i.source.detail ? [i.source.detail] : [])));
+  // R4 (H93): the details this board draws (each item the cards list that opens in place), for the links to them
+  drawnDetails = new Set([
+    ...o.devices.items, ...o.devices.jobs,
+    ...o.hosting.items, // @private-line
+    ...(o.fleet?.items ?? []),
+  ].flatMap((i) => (i.source.detail ? [i.source.detail] : [])));
   // R4 (H99, r24 gap 11): the Needs card's list starts with its most urgent item, so its "first" line would say it twice
   const needsOnce = (): SectionBase => { const { urgent: _first, ...rest } = o.needs; return rest; };
   const card = (id: OverviewSectionId): string => sectionCard(id === 'needs' && o.needs.items.length && o.needs.urgent?.text === o.needs.items[0].title ? needsOnce() : o[id], itemsOf(o, id, k, canvasLine), k, k.live, canvasLine);
@@ -303,7 +328,7 @@ export function overviewSection(o: Overview, k: Kit, base = '', opts: { canvasLi
     html: [
       `<h2 id="overview">God's Eye View <span class="count">${esc(waiting ? `${waiting} waiting on you` : 'nothing waits on you')}</span></h2>`,
       '<section class="overview">',
-      `<p class="ov-lead">${esc('The project at a glance, from the same records as the Control Room, Workflows, VoxVision, Results and Memory below, and this computer\'s own computers (Timmy Connect) and hosting (Timmy Cloud\'s backend, as last read). Each line links to the section that shows it, or names its command; a computer, a remote job or an order opens its detail when selected; nothing here acts.')}</p>`,
+      `<p class="ov-lead">${esc(OV_LEAD)}</p>`,
       `<p class="meta">${esc(when)}</p>`,
       `<div class="ov-grid">${cards}</div>`,
       map,

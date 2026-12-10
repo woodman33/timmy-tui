@@ -41,6 +41,12 @@ function getPackageMetadata() {
   return { name: 'timmy-tui', version: VERSION };
 }
 
+// A command a build may not hold names its own help line here: the line goes when the command does.
+let extraCommandHelp = '';
+// @private-begin the hosting console's command
+extraCommandHelp = "  cloud use|status      Timmy Cloud's backend, read by its operator (timmy cloud help)\n";
+// @private-end
+
 function printHelp() {
   console.log(`TIMMY AgentOps
 
@@ -96,8 +102,7 @@ Commands:
   do "<phrase>"         jbone resolver: fuzzy CUE template -> confirm -> lane (--yes)
   connect <tool>        Bind a tool binary into the chain (env.lock receipt)
   connect add|probe|run|status|stop|fetch …  Your own computers over SSH (timmy connect help)
-  cloud use|status      Timmy Cloud's backend, read by its operator (timmy cloud help)
-  fleet providers|connect|plan|run|status|events|stop|reconcile|collect  A fleet of workers on an execution backend: FAKE (a simulation) or one self-hosted Cloudroom Core, not verified live (timmy fleet help)
+${extraCommandHelp}  fleet providers|connect|plan|run|status|events|stop|reconcile|collect  A fleet of workers on an execution backend: FAKE (a simulation) or one self-hosted Cloudroom Core, not verified live (timmy fleet help)
   session engines|harnesses|endpoints|plan|open|pending|send|keys|read|wait|interrupt|ls|show|close  One long-lived program (a harness, a shell, any CLI) that stays open between commands, on a tmux server of its own (timmy session --help)
   workspace [check]     The frame every surface shares: project, tabs, actions, connections as observed (check: free requests only)
   decide route|queue|mode|vox-review --option <id> …  A recommendation among the options Timmy built (the decision model clef.json names, while decision-model routing is on; off by default), recorded, never applied (timmy decide --help)
@@ -186,7 +191,13 @@ if (cleanArgs.length === 0 && !args.includes('--help') && !args.includes('-h')) 
   const { isBlankSlate, runInit } = await import('./utils/init.js');
   if (isBlankSlate()) process.exit(await runInit(args));
 }
-if (cleanArgs.length === 0 || ((args.includes('--help') || args.includes('-h')) && !['app', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect', 'cloud', 'fleet', 'decide'].includes(cleanArgs[0])) || cleanArgs[0] === 'help') {
+// the commands that print their own help
+const OWN_HELP: readonly string[] = [
+  'app', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect',
+  'cloud', // @private-line
+  'fleet', 'decide',
+];
+if (cleanArgs.length === 0 || ((args.includes('--help') || args.includes('-h')) && !OWN_HELP.includes(cleanArgs[0])) || cleanArgs[0] === 'help') {
   printHelp();
   process.exit(0);
 }
@@ -1024,11 +1035,13 @@ if (command === 'design') {
   process.exit(2);
 }
 
+// @private-begin the hosting console's command
 if (command === 'cloud') {
   // Round R4 (H93): Timmy Cloud's client, the operator's reads of the backend (src/cloud/cli.ts): use, status, help.
   const { cloudMain } = await import('./cloud/cli.js');
   process.exit(await cloudMain(args.slice(args.indexOf('cloud') + 1)));
 }
+// @private-end
 
 if (command === 'connect') {
   // Round R4 (H90): Timmy Connect, the operator's own computers over SSH (src/connect/cli.ts), for its verbs and help; the

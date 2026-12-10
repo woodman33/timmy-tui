@@ -1,29 +1,32 @@
 /**
- * Round R4 (helper H93): God's Eye View, slice 2: the operator's computers (Timmy Connect), hosting (Timmy Cloud's backend,
- * as its client last read it), provider costs beside model spend, the new things that need a person, and the dependencies
- * they make (a remote job on its device; an order's step on a decision).
+ * Round R4 (helper H93): God's Eye View, slice 2: the operator's computers (Timmy Connect), the costs, the new things that
+ * need a person, and the dependencies they make (a remote job on its device).
  *
- * Every word comes from the records' own readers: Connect's words (src/connect/words.ts, through readConnect) and the
- * backend's (services/cloud/views.ts, as the client kept them). What this module adds is where each record is, the commands
- * that open or settle it, and what the times mean:
+ * Every word comes from the records' own readers: Connect's words (src/connect/words.ts, through readConnect). What this
+ * module adds is where each record is, the commands that open or settle it, and what the times mean:
  * - a probe's time is when it was true: a computer "answered its last probe" at a time, never "online now";
- * - a remote job is running only as its status file said when it was read (Connect's own state), with that time;
+ * - a remote job is running only as its status file said when it was read (Connect's own state), with that time.
+ * Times that change as the clock moves ("12 min ago") are only in `ago` fields, which the live board leaves out of its shape.
+ * Nothing here contacts a computer, runs, writes or seals anything.
+ * @private-begin the hosting console
+ * Also hosting (Timmy Cloud's backend, as its client last read it), provider costs beside model spend, and an order's step
+ * on a decision among the dependencies. Its words are the backend's (services/cloud/views.ts, as the client kept them):
  * - the backend's answer is a cached file with its age: older than an hour is said to be old, with the command that reads it
  *   again; the overview builds synchronously and never calls the network;
  * - each order shows its eight steps, each with its own state; "simulated" is said on every item of a simulated provider;
  * - a provider cost is a number the backend reported, an order of unknown cost is counted and never summed as 0.
- * Times that change as the clock moves ("12 min ago") are only in `ago` fields, which the live board leaves out of its shape.
- * Nothing here contacts a computer or the backend, runs, writes or seals anything.
+ * @private-end
  */
-import { limitsWords, money, orderName, parseOrders, parseOverview, routeIn, STEP_LABEL, type BackendNeed, type BackendOrder } from '../cloud/answer.js';
-import { SETUP_COMMAND } from '../cloud/commands.js';
+import { limitsWords, money, orderName, parseOrders, parseOverview, routeIn, STEP_LABEL, type BackendNeed, type BackendOrder } from '../cloud/answer.js'; // @private-line
+import { SETUP_COMMAND } from '../cloud/commands.js'; // @private-line
 import type { ConnectDeviceView, ConnectJobView } from '../connect/read.js';
 import {
   ITEMS_MAX, SECTION_TITLE,
-  type CostsSection, type DeviceItem, type DevicesSection, type HistorySection, type HostingItem, type HostingSection, type MapNode,
-  type NeedsItem, type OverviewMap, type OverviewNeedKind, type OverviewSectionId, type OverviewSource, type ProviderSpend, type RemoteJobItem,
+  type CostsSection, type DeviceItem, type DevicesSection, type HistorySection, type MapNode,
+  type NeedsItem, type OverviewMap, type OverviewNeedKind, type OverviewSectionId, type OverviewSource, type RemoteJobItem,
   type SectionBase, type Tone,
 } from './model.js';
+import type { HostingItem, HostingSection, ProviderSpend } from './model.js'; // @private-line
 import type { DeviceExtra, Sources } from './sources.js';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -234,6 +237,7 @@ export function devicesSection(s: Sources): DevicesSection {
   };
 }
 
+// @private-begin the hosting console
 // ── hosting ──────────────────────────────────────────────────────────────────
 
 const CACHE_HOME = 'cloud/overview.json';
@@ -371,15 +375,39 @@ export function hostingSection(s: Sources): HostingSection {
     ],
   };
 }
+// @private-end
 
 // ── costs ────────────────────────────────────────────────────────────────────
 
+const MODEL_SCOPE = 'this project\'s runs, as the Control Room sums them (the same numbers as History)';
+const modelLineOf = (model: CostsSection['model']): string => `model ${model.reported ? `$${model.reported.usd.toFixed(4)} reported` : 'none reported'}, ${model.unknown.runs} unknown`;
+
+/** The costs a project has by itself: its runs' model spend (the same numbers as History), and nothing a backend reports. */
+export function modelCosts(s: Sources, history: HistorySection): CostsSection {
+  const model = { ...history.costs, scope: MODEL_SCOPE };
+  return {
+    ...base('costs', s), model,
+    provider: { known: false, customers: [], more: 0, unknown_cost_orders: 0, words: '' }, // @private-line
+    ...(history.state === 'unknown' ? { state: 'partial' as const, why: 'the model costs could not be read' } : {}),
+    summary: modelLineOf(model), counts: modelCounts(model),
+    notes: [`Model spend: ${model.words || 'not known'} (${model.scope}).`],
+  };
+}
+
 export function costsSection(s: Sources, history: HistorySection): CostsSection {
-  const model = { ...history.costs, scope: 'this project\'s runs, as the Control Room sums them (the same numbers as History)' };
+  // @private-begin the hosting console: the provider's spend beside the model's
+  if (s.cloud) return costsWithProvider(s, history);
+  // @private-end
+  return modelCosts(s, history);
+}
+
+// @private-begin the hosting console: the provider's spend beside the model's
+function costsWithProvider(s: Sources, history: HistorySection): CostsSection {
+  const model = { ...history.costs, scope: MODEL_SCOPE };
   const v = cloudView(s);
   const ago = v.read_at ? agoWords(s.now, v.read_at) : undefined;
   // the first screen's line leads with the provider (the model spend is also on History's line)
-  const modelLine = `model ${model.reported ? `$${model.reported.usd.toFixed(4)} reported` : 'none reported'}, ${model.unknown.runs} unknown`;
+  const modelLine = modelLineOf(model);
   const out: CostsSection = { ...base('costs', s), model, provider: { known: false, customers: [], more: 0, unknown_cost_orders: 0, words: '' } };
   const historyUnknown = history.state === 'unknown';
   if (!v.set_up && !v.why) {
@@ -447,6 +475,7 @@ export function costsSection(s: Sources, history: HistorySection): CostsSection 
     ],
   };
 }
+// @private-end
 
 function modelCounts(m: CostsSection['model']): CostsSection['counts'] {
   return [
@@ -462,12 +491,16 @@ function modelCounts(m: CostsSection['model']): CostsSection['counts'] {
  * keep Waiting on you's own order (src/room/decisions.ts TIER: approval, refused save, left, setup, failed, lesson).
  */
 export const NEED_RANK: Readonly<Record<string, number>> = {
-  approval: 0, 'stale-save': 0, 'host-key-changed': 1, left: 2, 'cloud-unknown_outcome': 2, 'remote-job': 2, 'fleet-unknown': 2, 'fleet-left': 2, setup: 3, 'cloud-cancel_asked': 3,
-  'cloud-deletion_unknown': 3, 'cloud-event_log': 3, failed: 4, interrupted: 4, differs: 4, 'cloud-failed_step': 4, 'cloud-approval': 4,
-  'cloud-stopped_mid_order': 5, 'cloud-purchase_blocked': 5, 'cloud-subscription_canceled': 5, 'device-unreachable': 5, 'host-key': 5,
-  'cloud-deletion_approval': 7, 'cloud-domain_decision': 7, 'cloud-export': 8, lesson: 9,
+  approval: 0, 'stale-save': 0, 'host-key-changed': 1, left: 2, 'remote-job': 2, 'fleet-unknown': 2, 'fleet-left': 2, setup: 3,
+  failed: 4, interrupted: 4, differs: 4, 'device-unreachable': 5, 'host-key': 5, lesson: 9,
+  // @private-begin the hosting console: what its backend says needs a person
+  'cloud-unknown_outcome': 2, 'cloud-cancel_asked': 3, 'cloud-deletion_unknown': 3, 'cloud-event_log': 3, 'cloud-failed_step': 4, 'cloud-approval': 4,
+  'cloud-stopped_mid_order': 5, 'cloud-purchase_blocked': 5, 'cloud-subscription_canceled': 5,
+  'cloud-deletion_approval': 7, 'cloud-domain_decision': 7, 'cloud-export': 8,
+  // @private-end
 };
 
+// @private-begin the hosting console
 function cloudNeedTitle(n: BackendNeed, order: BackendOrder | undefined, resources: ReadonlyMap<string, { kind: string; name: string; expires_at: string | null; retained_until: string | null }>): string {
   const what = order ? orderName(order) : n.resource_id && resources.get(n.resource_id) ? `${resources.get(n.resource_id)!.kind} ${resources.get(n.resource_id)!.name}` : n.order_id ? `order ${n.order_id}` : 'the backend';
   const r = n.resource_id ? resources.get(n.resource_id) : undefined;
@@ -483,13 +516,14 @@ function cloudNeedTitle(n: BackendNeed, order: BackendOrder | undefined, resourc
     default: return `${what}: ${n.kind.replace(/_/g, ' ')}`;
   }
 }
+// @private-end
 
 const attentionItem = (a: Attention): NeedsItem => ({
   title: a.title, kind: a.kind, blocks: false, needed: a.needed, why: a.why, commands: a.commands, from: 'connect',
   ...(a.since ? { since: a.since } : {}), ...(a.ago ? { ago: a.ago } : {}), source: { record: null, home: a.home, command: a.commands[0], board: 'ov-devices', detail: a.detail },
 });
 
-/** The new kinds of what waits on a person: Timmy Connect's (this Timmy home) and the Cloud backend's (as last read). */
+/** The new kinds of what waits on a person: Timmy Connect's (this Timmy home). */
 export function remoteNeeds(s: Sources): { items: NeedsItem[]; notes: string[] } {
   const items: NeedsItem[] = [];
   const notes: string[] = [];
@@ -503,6 +537,7 @@ export function remoteNeeds(s: Sources): { items: NeedsItem[]; notes: string[] }
       if (a) items.push(attentionItem(a));
     }
   } else notes.push(`Timmy Connect's records could not be read, so what they need is not known: ${s.connect.error}`);
+  // @private-begin the hosting console: and the Cloud backend's (as last read)
   const v = cloudView(s);
   if (v.overview) {
     const orders = v.orders?.ok ? v.orders.value.orders : [];
@@ -520,6 +555,7 @@ export function remoteNeeds(s: Sources): { items: NeedsItem[]; notes: string[] }
     }
     if (v.overview.value.needs_person.length) notes.push(`Timmy Cloud's items are as its backend at ${v.url} answered ${stampOf(v.read_at)}${v.old ? ' (old: older than an hour)' : ''}: ${STATUS_COMMAND} reads it again.`);
   } else if (v.set_up && v.why) notes.push(`What Timmy Cloud's backend needs is not known: ${s.scrub(v.why)}`);
+  // @private-end
   return { items, notes };
 }
 
@@ -540,8 +576,22 @@ export function mergeNeeds(project: readonly NeedsItem[], extra: readonly NeedsI
 
 export const REMOTE_MAP_MAX = { remote: 6, depends: 6 } as const;
 
-/** Remote jobs and orders, and what they depend on: a remote job on its device, an order's step on a person's decision. */
-export function dependencyColumns(devices: DevicesSection, hosting: HostingSection): { columns: OverviewMap['columns']; edges: OverviewMap['edges'] } {
+/** The map's second band, in the words every surface uses for it: the remote work, and what it depends on. */
+export const REMOTE_WORK_WORDS = [
+  'remote jobs',
+  'orders', // @private-line
+].join(' and ');
+export const REMOTE_DEPENDS_WORDS = [
+  'computers',
+  'decisions', // @private-line
+].join(' and ');
+const REMOTE_TITLE = `R${REMOTE_WORK_WORDS.slice(1)}`;
+
+/** The remote work, and what it depends on: a remote job on its device. */
+export function dependencyColumns(
+  devices: DevicesSection,
+  hosting: HostingSection, // @private-line (an order's step on a person's decision)
+): { columns: OverviewMap['columns']; edges: OverviewMap['edges'] } {
   const cut = (t: string, n = 26): string => (Array.from(t).length > n ? `${Array.from(t).slice(0, n - 1).join('')}…` : t);
   const work: MapNode[] = [];
   const deps: MapNode[] = [];
@@ -555,14 +605,16 @@ export function dependencyColumns(devices: DevicesSection, hosting: HostingSecti
     }
     edges.push({ from: `r:${j.id}`, to: `d:${j.device}`, why: `remote job ${j.id} runs on ${j.device}, as its record names it: it depends on ${j.device}${d ? ` (${d.probe ? d.probe.line : 'not probed yet'})` : ', which is not among the computers any more'}` });
   }
+  // @private-begin the hosting console: an order's step on a person's decision
   for (const o of hosting.items.filter((i) => i.needs_person)) {
     work.push({ id: `o:${o.order}`, label: cut(o.name), kind: `${o.kind} order`, state: o.simulated ? 'simulated' : 'as the backend said', source: o.source });
     const step = o.steps.find((st) => st.needs_person) ?? o.steps.find((st) => ['waiting', 'unknown', 'failed'].includes(st.state));
     deps.push({ id: `n:${o.order}`, label: cut(`decision: ${step ? step.label : 'the order'}`), kind: 'decision', source: o.source });
     edges.push({ from: `o:${o.order}`, to: `n:${o.order}`, why: `${step ? `its ${step.label} step (${step.state.replace(/_/g, ' ')})` : 'the order'} waits on a person's decision: ${o.needs_person}` });
   }
+  // @private-end
   const columns: OverviewMap['columns'] = [
-    { id: 'remote', title: 'Remote jobs and orders', nodes: work.slice(0, REMOTE_MAP_MAX.remote), more: Math.max(0, work.length - REMOTE_MAP_MAX.remote) },
+    { id: 'remote', title: REMOTE_TITLE, nodes: work.slice(0, REMOTE_MAP_MAX.remote), more: Math.max(0, work.length - REMOTE_MAP_MAX.remote) },
     { id: 'depends', title: 'What they depend on', nodes: deps.slice(0, REMOTE_MAP_MAX.depends), more: Math.max(0, deps.length - REMOTE_MAP_MAX.depends) },
   ];
   return { columns, edges };
