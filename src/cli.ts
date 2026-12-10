@@ -782,6 +782,7 @@ if (command === 'seal') {
   process.exit(0);
 }
 
+// @private-begin the custody lanes' commands (the lanes are not in the public source)
 if (command === 'nfc' || command === 'custody') {
   // Vault Custody lanes: `timmy nfc program|template|selftest` programs NTAG 424
   // DNA stickers over an ACR122U; `timmy custody commit` seals a box's contents
@@ -792,6 +793,7 @@ if (command === 'nfc' || command === 'custody') {
   const r = spawnSync('npx', ['tsx', lane, ...args.slice(1)], { stdio: 'inherit', cwd: fileURLToPath(new URL('..', import.meta.url)) });
   process.exit(r.status ?? 1);
 }
+// @private-end
 
 if (command === 'init') {
   if (args.includes('--tui')) {

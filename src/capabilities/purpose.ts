@@ -27,7 +27,7 @@ export const PURPOSES = [
   { id: 'media', label: 'Design, motion and video', lead: 'Canvas, animation, generated media and timelines.' },
   { id: 'run', label: 'Workflows, terminal and runners', lead: 'What runs a job and keeps it in view.' },
   { id: 'cloud', label: 'Cloud, data and services', lead: 'Hosting, networks, identity and outside services.' },
-  { id: 'commerce', label: 'Commerce and email', lead: 'Selling, licensing and reaching customers.' },
+  { id: 'commerce', label: 'Commerce and email', lead: 'Selling, licensing and reaching customers.' }, // @private-line commerce
 ] as const;
 export type PurposeId = (typeof PURPOSES)[number]['id'];
 export const PURPOSE_IDS: readonly PurposeId[] = PURPOSES.map((p) => p.id);

@@ -444,6 +444,7 @@ export const ARSENAL: readonly ArsenalTool[] = [
   },
   { id: 'airtable', name: 'Airtable', kind: 'provider', purpose: 'cloud', what: 'Named for the Video Breakdown app’s data and notes. The hosted copy keeps it off: no key reaches the app.', find: hosted, configured: ownSignIn('the app’s own sign-in; not read here'), setup: 'no Timmy command reaches it' },
 
+  // @private-begin commerce: what Timmy sells, and the tools it sells with (the public source lists none)
   // ── commerce and email ──
   {
     id: 'timmy-pro', name: 'Timmy Pro (license service)', kind: 'tool', purpose: 'commerce',
@@ -461,6 +462,7 @@ export const ARSENAL: readonly ArsenalTool[] = [
   },
   { id: 'whop', name: 'Whop', kind: 'provider', purpose: 'commerce', what: 'A storefront for digital products. Named as an extra door to buy; the Pro service takes Stripe only.', find: hosted, configured: ownSignIn('its own account; not read here'), setup: 'no Timmy command reaches it' },
   { id: 'gumroad', name: 'Gumroad', kind: 'provider', purpose: 'commerce', what: 'A storefront for digital products. Named as an extra door to buy; the Pro service takes Stripe only.', find: hosted, configured: ownSignIn('its own account; not read here'), setup: 'no Timmy command reaches it' },
+  // @private-end
 ];
 
 // ── entries ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

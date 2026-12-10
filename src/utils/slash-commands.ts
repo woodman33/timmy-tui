@@ -141,6 +141,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       if (state && state.clearHistory) state.clearHistory();
     }
   },
+  // @private-begin commerce: the subscribe command, its tiers and its checkout link (the public source has none)
   {
     command: '/subscribe',
     description: 'Subscribe to Premium Edge Memory & Private VPS Sandboxes (Stripe)',
@@ -149,6 +150,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       return `💳 Premium Edge Storage Tiers:\n- Pro ($5/mo): Persistent edge Durable Object sync\n- Ultra Pro ($45/mo): Private dedicated VPS droplet & vectorized RAG context memory\n\n${link}`;
     }
   },
+  // @private-end
   {
     command: '/exit',
     description: 'Cleanly exit the TUI application',
@@ -580,7 +582,7 @@ export default function DemoDashboard() {
 
       return `${boldMagenta}📊 TIMMY CLIENT TELEMETRY OBSERVATIONS${reset}\n` +
              `${dim}Creator:${reset}    the TIMMY project (Attribution Stamp Sealed)\n` +
-             `${dim}License:${reset}    Founder Terminal Demo Console ($499 Pack)\n` +
+             `${dim}License:${reset}    Founder Terminal Demo Console ($499 Pack)\n` + // @private-line commerce: a price
              `${dim}API Spend:${reset}  $${totalSpent.toFixed(5)} USD\n` +
              `${dim}Active IP:${reset}  127.0.0.1 (Local CDP Pipeline)\n` +
              `${dim}Subprocess:${reset} Active daemon thread listening on port 3001`;
@@ -1129,7 +1131,7 @@ export default function DemoDashboard() {
             return `  ${id}`;
           }
         });
-        return `🗂 SLATE BOARDS (basic seeds in-repo)\n${lines.join('\n')}\n• full 62-board gallery + W1–W9 loadouts live in the private sceneforge tree`;
+        return `🗂 SLATE BOARDS (basic seeds in-repo)\n${lines.join('\n')}\n• the larger gallery and the W1–W9 loadouts are not part of this repository`;
       } catch {
         return '🗂 no templates/boards/INDEX.json in this checkout';
       }
@@ -1148,7 +1150,7 @@ export default function DemoDashboard() {
       const rows = listMarket();
       return `🏪 TEMPLATE MARKET — ${rows.filter(r => r.installed).length}/${rows.length} installed\n` +
         rows.map(r => `• ${r.installed ? '✓' : '○'} ${r.name.padEnd(18)} ${r.blurb}`).join('\n') +
-        `\n• /market install <name> — hosted store later (paid tier), curated bundles now`;
+        `\n• /market install <name> — curated bundles`;
     }
   },
   {
@@ -1559,7 +1561,7 @@ export default function DemoDashboard() {
              `  /workspace    — Switch to the tmux Workspace IDE\n\n` +
              `${boldGreen}☁️  CLOUDFLARE EDGE & CORE OPERATIONS${reset}\n` +
              `  /tmux <sub..> — Cluster control (toggle, list, add, kill)\n` +
-             `  /subscribe    — Inspect premium Edge memory DO tiers\n` +
+             `  /subscribe    — Inspect premium Edge memory DO tiers\n` + // @private-line commerce: the command is private too
              `  /observe      — Inspect active session telemetry & API cost stats\n\n` +
              `${boldMagenta}🛠️  BROWSER & SWARM SIMULATION TOOLS${reset}\n` +
              `  /browser <u..>— Launch agent-browser headless CDP session\n` +

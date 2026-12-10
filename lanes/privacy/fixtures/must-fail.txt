@@ -8,4 +8,4 @@ someone.private@gmail.com
 user login: planted-identity-term   (hashed-term path: identity.fixture)
 tailnet 100.101.232.55 fd7a:115c:a1e0::4f38:e837 host spark-3090 spark-2509.tailabcdef.ts.net
 lan 192.168.1.110 mac 4c:bb:47:80:30:90
-Discovery Land pitch draft (not on the public site)
+Discovery Land pitch draft (not on the public site)   @private-line (a site's own name: this line is not in the public source's fixture)
