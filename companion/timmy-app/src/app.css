@@ -273,6 +273,10 @@ li.ta-turn.ta-tool { align-self: flex-start; opacity: .85; }
 /* ── the canvas: the stage, the desk, Timmy's cards, the Rive shapes ── */
 .ta-stage { position: relative; flex: 1 1 auto; min-height: 420px; border-radius: 18px; border: 1px solid var(--ta-edge); overflow: hidden; background: var(--timmy-ui-canvas, #080B0F); box-shadow: var(--ta-lit); }
 .ta-stage > .tl-container, .ta-stage .tldraw__editor { position: absolute; inset: 0; }
+/* The Hand moves the view from anywhere on the desk: while it is the tool, what is on the desk does not take the pointer
+   (with Arrange a card's body and a Rive face keep it, for their own controls; found 2026-12-10: a drag that began over one
+   did nothing). The shapes set pointer-events inline, hence !important. */
+.ta-stage.is-hand .tl-shape, .ta-stage.is-hand .tl-shape * { pointer-events: none !important; }
 .ta-stage .tl-background { background: radial-gradient(ellipse at 46% 30%, var(--timmy-ui-accent-wash, rgba(214,170,100,.08)), transparent 61%), var(--timmy-ui-canvas, #080B0F); }
 .ta-desk { position: absolute; box-sizing: border-box; border: 1px solid var(--ta-edge-lit); border-radius: 24px; pointer-events: none; background: radial-gradient(ellipse at 20% 0%, var(--timmy-ui-highlight, rgba(255,255,255,.06)), transparent 50%); }
 .ta-desk-caption { position: absolute; left: 28px; top: 18px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--timmy-ui-text-muted, #9AAFC3); }

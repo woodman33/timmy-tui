@@ -452,6 +452,8 @@ export default function MasterPage() {
   const master = useMaster((s) => s.state);
   const masterError = useMaster((s) => s.error);
   const [editor, setEditor] = useState(null);
+  // while Move is the tool, what is on the board does not take the pointer (master.css: .tx-master-board.is-hand): Move moves the board from anywhere
+  const hand = useValue('timmy master: the hand', () => (editor ? editor.getCurrentToolId() === 'hand' : false), [editor]);
   const [desk, setDesk] = useState(null);
   const [kept, setKept] = useState(null);
   const [split, setSplit] = useState(readSplit);
@@ -633,7 +635,7 @@ export default function MasterPage() {
       <div className="tx-master-split" ref={wrap} style={{ gridTemplateColumns: `minmax(320px, ${split}%) 10px minmax(0, 1fr)` }}>
         <Repl editor={editor} inject={inject} />
         <div className="tx-master-divider" role="separator" aria-orientation="vertical" aria-label="Resize the two panes" onPointerDown={drag} />
-        <section className="tx-master-board" aria-label="The run, as nodes" data-board={MASTER_BOARD}>
+        <section className={`tx-master-board${hand ? ' is-hand' : ''}`} aria-label="The run, as nodes" data-board={MASTER_BOARD}>
           {desk ? <Board key={`${project ? project.root : ''}`} licenseKey={config.licenseKey} start={desk} onKept={setKept} onEditor={setEditor} /> : <p className="ta-pad ta-muted">Opening the board…</p>}
         </section>
       </div>

@@ -1028,12 +1028,14 @@ export default function CanvasPage() {
     return () => { clearTimeout(t); stopSel(); };
   }, [editor]);
   const shapes = useValue('timmy desk: count', () => (editor ? editor.getCurrentPageShapeIds().size : 0), [editor]);
+  // while the Hand is the tool, what is on the desk does not take the pointer (app.css: .ta-stage.is-hand): the hand moves the view from anywhere
+  const hand = useValue('timmy desk: the hand', () => (editor ? editor.getCurrentToolId() === 'hand' : false), [editor]);
   const phone = usePhone();
   const [toolsOpen, setToolsOpen] = useState(false);
   // the Canvas is the page: no head, no band, no column beside it; the inspector and the tools are layers on the stage
   return (
     <Page id="canvas" fill head={false}>
-      <div className="ta-stage is-page" aria-label="The desk">
+      <div className={`ta-stage is-page${hand ? ' is-hand' : ''}`} aria-label="The desk">
         {ready && desk ? <Board key={`${deskKey}:${board}:${opening}`} board={board} licenseKey={config.licenseKey} start={desk} onKept={setKept} onEditor={setEditor} />
           : ready ? <p className="ta-empty ta-pad">Reading the project’s desk…</p>
           : <p className="ta-empty ta-pad">{config ? config.error || 'The companion did not answer.' : 'Opening the desk…'}</p>}

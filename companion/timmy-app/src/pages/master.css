@@ -91,6 +91,10 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 /* ── the right pane: the run, on tldraw ── */
 .tx-master-board { position: relative; min-width: 0; min-height: 0; border-radius: 14px; border: 1px solid var(--tx-master-line); overflow: hidden; background: var(--tx-master-surface); }
 .tx-master-board .tl-container { position: absolute; inset: 0; }
+/* Move moves the board from anywhere on it: while it is the tool, what is on the board does not take the pointer (with
+   Pick a node's lists keep it, for their own scrolling and selecting; found 2026-12-10: a drag that began over one did
+   nothing). The nodes set pointer-events inline, hence !important. */
+.tx-master-board.is-hand .tl-shape, .tx-master-board.is-hand .tl-shape * { pointer-events: none !important; }
 
 /* ── round R25: the page is lean. The summary is one line: the five facts, then the board's saved state, tldraw's own
    state in the SDK's word (never cut: the whole sentence is one press away), Records and Receipts. Nothing sits under
