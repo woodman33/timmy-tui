@@ -44,4 +44,20 @@ describe("the run view's face names none of the run's ids, whatever their digits
     expect(page.rvFace('sealed by 12345678 at the end of 2 steps')).toBe('sealed at the end of 2 steps');
     expect(page.rvFace('5 receipts, 12345679 bytes')).toBe('5 receipts, 12345679 bytes');
   });
+
+  // 2026-12-10, from GitHub's run of the full suite on 5c985aa0: a file's words read "✓ the bytes its receipt recorded ()".
+  // src/ops/run-detail.ts names the bytes by twelve hex digits of their sha256, in brackets; twelve that are all digits
+  // (about 4 in 1,000) were no id to the pattern, so the brackets stayed and the rule for a sha256 emptied them.
+  it('takes a sha256 in brackets out with its brackets, whatever its digits: twelve digits as twelve with a letter', () => {
+    const page = runPage();
+    page.rvKnowIds(...run('51405796', '00a1b2c3'));
+    const words = (twelve: string): string => `the bytes receipt 00a1b2c3 recorded (sha256 ${twelve})`;
+    expect(page.rvFace(words('3fa85f6457a1'))).toBe('the bytes its receipt recorded');
+    expect(page.rvFace(words('123456789012'))).toBe('the bytes its receipt recorded');
+    // the same for a file no record names (its words, as src/ops/run-detail.ts nowAgainst writes them)
+    expect(page.rvFace('no record names its sha256 (sha256 3fa85f6457a1 now)')).toBe('no record names its sha256');
+    expect(page.rvFace('no record names its sha256 (sha256 123456789012 now)')).toBe('no record names its sha256');
+    // a count in brackets is not a hash: it stays
+    expect(page.rvFace('3 files changed (12345678 bytes)')).toBe('3 files changed (12345678 bytes)');
+  });
 });

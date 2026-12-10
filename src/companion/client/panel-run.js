@@ -107,8 +107,11 @@ function rvKnowIds(d, ins) {
   rvIds = [...ids].sort((a, b) => b.length - a.length);
   rvIdsAt = rvIds.length ? new RegExp(`\\b(?:${rvIds.join('|')})\\b`) : null;
 }
-/** Whether words name an id: one RV_ID finds, or one the run on screen gives the page. */
-const rvHasId = (m) => RV_ID.test(m) || (rvIdsAt !== null && rvIdsAt.test(m));
+/** A hash named as one: the word sha256, then its hex digits, whatever they are (twelve that are all digits are a hash too:
+ *  about 4 in 1,000 are, and RV_ID asks for a letter). The same shape rvFace takes out wherever it stands. */
+const RV_SHA = /\bsha256[: ](?:sha256_)?[0-9a-f]{7,}/;
+/** Whether words name an id: one RV_ID finds, a sha256 named as one, or one the run on screen gives the page. */
+const rvHasId = (m) => RV_ID.test(m) || RV_SHA.test(m) || (rvIdsAt !== null && rvIdsAt.test(m));
 /** A record's words for the face: a part in brackets that names an id or a hash, a last part after a colon that does, a
  *  sha256, and a place (a path) that does, taken out; a receipt, a job and an operation named by kind, not by id; an id the
  *  run gives the page, wherever else the words name it, taken out (its "'s" said as "its"). The whole words are in the
