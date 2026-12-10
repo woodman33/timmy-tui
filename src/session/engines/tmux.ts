@@ -27,6 +27,17 @@ export const tmuxSocketOf = (id: string): string => `timmy-s-${id.replace(/^s_/,
  * So a program's word that ends in `;` is given with a backslash before it, and reaches the program as it was. */
 export const tmuxWord = (word: string): string => (word.endsWith(';') ? `${word.slice(0, -1)}\\;` : word);
 
+/**
+ * What the program is started through (round R24, slice 4). A program that prints and ends within about a millisecond of
+ * starting (a one-task branch: `/bin/sh -c 'echo …'`) sometimes left an EMPTY screen for good: measured here with tmux 3.4
+ * on Linux, 4 of 40 runs, the exit status right and the output gone. Starting it a twentieth of a second after the terminal
+ * exists lost none in 60 runs of this engine and none in 80 through the session service (docs/sessions.md, Limits). So the
+ * terminal first runs this fixed line, which waits and then BECOMES the program (exec):
+ * the program is still the terminal's own process, with its own exit status and signals, and its words reach it as they
+ * were given ("$@": no shell reads them). Not measured on macOS.
+ */
+const STARTS_AFTER_TMUX = ['/bin/sh', '-c', 'sleep 0.05; exec "$@"', 'timmy-session'] as const;
+
 export class TmuxEngine implements SessionEngine {
   readonly id = 'tmux' as const;
   constructor(private readonly bin: string = process.env.TIMMY_TMUX_BIN || 'tmux') {}
@@ -70,7 +81,7 @@ export class TmuxEngine implements SessionEngine {
       'set-option', '-g', 'history-limit', '50000', ';',
       'new-session', '-d', '-s', 'main', '-x', '200', '-y', '50', '-c', o.cwd,
       // more than one word, so tmux starts it directly and no shell reads it
-      'env', ...o.program.map(tmuxWord),
+      'env', ...STARTS_AFTER_TMUX, ...o.program.map(tmuxWord),
     ], env);
     // where tmux put this server's socket, so close can remove the file tmux leaves behind
     try {

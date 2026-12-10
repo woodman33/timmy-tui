@@ -19,7 +19,7 @@ export type SessionVerb = (typeof SESSION_VERBS)[number];
 
 const USAGE = 'timmy session <engines|harnesses|endpoints|plan|open|pending|send|keys|read|wait|interrupt|ls|show|close> (timmy session --help)';
 
-const PLAN_FLAGS = ['engine', 'harness', 'cwd', 'mode', 'route', 'ttl', 'max-sends', 'allow-agents'];
+const PLAN_FLAGS = ['engine', 'harness', 'cwd', 'mode', 'route', 'ttl', 'max-sends', 'allow-agents', 'task'];
 /** Which options each verb takes; anything else is refused, never ignored. */
 const FLAGS_OF: Record<SessionVerb, string[]> = {
   engines: [], harnesses: [], endpoints: [], pending: [], ls: ['all'],
@@ -31,7 +31,7 @@ const FLAGS_OF: Record<SessionVerb, string[]> = {
   wait: ['quiet', 'match', 'exit', 'timeout'],
   interrupt: [], show: [], close: [],
 };
-const VALUE_FLAGS = new Set(['engine', 'harness', 'cwd', 'mode', 'route', 'ttl', 'max-sends', 'approve', 'lines', 'quiet', 'match', 'timeout', 'project']);
+const VALUE_FLAGS = new Set(['engine', 'harness', 'cwd', 'mode', 'route', 'ttl', 'max-sends', 'task', 'approve', 'lines', 'quiet', 'match', 'timeout', 'project']);
 const BOOL_FLAGS = new Set(['allow-agents', 'no-enter', 'stdin', 'exit', 'all', 'json', 'help']);
 const NEEDS_ID = new Set<SessionVerb>(['send', 'keys', 'read', 'wait', 'interrupt', 'show', 'close']);
 const TAKES_REST = new Set<SessionVerb>(['plan', 'open', 'send', 'keys']);
@@ -72,6 +72,8 @@ export function sessionHelp(): string {
     'Options for plan and open:',
     '  --engine <id>           tmux (the default, and the only one built)',
     '  --harness <id>          a harness from `timmy session harnesses`; or give any program after --',
+    '  --task <text>           give it one task and let it end: the harness\'s one-task form (`timmy session harnesses` shows it),',
+    '                          or a program after -- that holds the word {task} once. The text is handed to the program and not kept',
     '  --cwd <folder>          where it starts: the project folder (the default) or one below it',
     '  --route <endpoint>:<model>   point the program at a model: ollama:<model>, openrouter:<id>, venice:<id>, huggingface:<id>',
     '  --allow-agents          callers on Timmy\'s MCP may use this session too',
@@ -167,9 +169,9 @@ export async function sessionDo(p: ParsedSession, root: string, opts: SessionDoO
       return out(0, lines, { engines: rows });
     }
     case 'harnesses': {
-      const rows = harnessProfiles().map((h) => ({ id: h.id, label: h.label, program: h.program, evidence: h.evidence, on_path: programFound(h.program[0]!, env, root), about: h.about }));
+      const rows = harnessProfiles().map((h) => ({ id: h.id, label: h.label, program: h.program, task: h.task ?? null, evidence: h.evidence, on_path: programFound(h.program[0]!, env, root), about: h.about }));
       const lines = [
-        ...rows.map((h) => `${h.id.padEnd(11)} ${h.program.join(' ').padEnd(16)} ${h.on_path ? 'on PATH    ' : 'not on PATH'}  ${h.evidence === 'lane-table' ? "from Timmy's lane table" : 'read from its repository'}`),
+        ...rows.map((h) => `${h.id.padEnd(13)} ${h.program.join(' ').padEnd(17)} ${h.on_path ? 'on PATH    ' : 'not on PATH'}  ${h.evidence === 'lane-table' ? "from Timmy's lane table" : 'read from its repository'}${h.task ? `  ·  one task: ${h.task.join(' ')}` : ''}`),
         'On PATH means the program was found, not that it works: nothing here was started. Any other program opens with: timmy session open -- <program…>',
       ];
       return out(0, lines, { harnesses: rows });
@@ -191,6 +193,7 @@ export async function sessionDo(p: ParsedSession, root: string, opts: SessionDoO
       const req: PlanRequest & { approval?: string } = {
         engine: flag('engine'), harness: flag('harness'), program: p.rest ?? undefined, cwd: flag('cwd'), mode: flag('mode'), route: flag('route'),
         ttl, maxSends, allowAgents: p.flags.get('allow-agents') === true, approval: flag('approve'),
+        ...(flag('task') !== undefined ? { task: flag('task') } : {}),
       };
       if (p.verb === 'open') return openSession(req, root, opts);
       const made = makePlan(req, root, opts);

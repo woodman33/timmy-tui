@@ -75,7 +75,16 @@ export interface SessionPlan {
   max_sends: number;
   /** whether callers on Timmy's MCP may use it at all */
   agents: boolean;
+  /**
+   * Round R24, slice 4: the program was given one task (a note's Branch). `program` then holds the one-task form with its
+   * `{task}` word in place; this is the task's size and hash. The text itself goes to the program when it starts and is in
+   * no plan, record or receipt.
+   */
+  task?: { sha256: string; chars: number };
 }
+
+/** The most characters a task has (one argv word; the engine's own limit is 4096). */
+export const TASK_MAX = 4000;
 
 export const sessionPlanHash = (plan: SessionPlan): string => planHashOf(plan);
 

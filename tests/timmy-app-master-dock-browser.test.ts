@@ -3,15 +3,19 @@
  * specific buttons here … custom cursor custom selector and dragging bounding box"), in a real headless Chromium against the
  * real companion: the Master board's own toolbar (the dock) in place of tldraw's generic one.
  *
- *   1. the dock is the board's toolbar: nine buttons of Timmy's, the zoom, and none of tldraw's generic tools or its zoom
- *      menu; the board's cursors are Timmy's;
- *   2. the generic tools' keys do nothing; V, H, W and N are the dock's;
+ *   1. the dock is the board's toolbar: ten tools of Timmy's, Tidy and Fit beside them, the zoom, and none of tldraw's
+ *      generic tools or its zoom menu; the board's cursors are Timmy's;
+ *   2. the generic tools' keys do nothing; V, H, W and N are the dock's (and, with nothing picked, B, G, R and T change
+ *      nothing);
  *   3. a drag on the empty board draws Timmy's drag box with the count of what it holds, and the picked nodes get Timmy's
  *      frame with its label (both read from the pixels tldraw's overlay canvas holds);
  *   4. Note places a note where the person clicks; Ask puts it in the message line and sends nothing;
- *   5. Harness opens a real session where the person clicks (yours alone unless "The agent may use it" is on);
- *   6. Wire makes the person's own wire between two nodes; Workflow adds an operation node where the person clicks;
+ *   5. Node opens a real session where the person clicks (yours alone unless "The agent may use it" is on);
+ *   6. Wire makes the person's own wire between two nodes; Node adds a workflow node where the person clicks;
  *   7. Tidy arranges the nodes around the agent with none over another; 100 % and Fit move the view.
+ *
+ * Slice 4 made the dock ten tools: Harness and Workflow are one Node button (one menu), and Branch, Add, Harvest and Trace
+ * are new (tests/timmy-app-master-limbs-browser.test.ts has what they do). This file keeps what slice 3 built.
  *
  * Real: the companion, its routes, the app's bundle, the licensed tldraw SDK's own customization API (no CSS hides any of
  * it), the session service, tmux (skipped, by name, on a machine with none), the board the project saves. FAKE, labelled:
@@ -122,9 +126,9 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     }
   };
 
-  it('the board’s toolbar is Timmy’s dock: nine buttons and the zoom, none of tldraw’s generic tools, Timmy’s cursors', async () => {
+  it('the board’s toolbar is Timmy’s dock: ten tools, Tidy, Fit and the zoom, none of tldraw’s generic tools, Timmy’s cursors', async () => {
     const names = await page.locator(`${board} .tx-dock button[data-dock]`).evaluateAll((els) => els.map((e) => `${e.getAttribute('data-dock')}:${(e.textContent || '').trim()}`));
-    expect(names).toEqual(['pick:Pick', 'move:Move', 'harness:Harness', 'workflow:Workflow', 'wire:Wire', 'note:Note', 'ask:Ask', 'tidy:Tidy', 'fit:Fit', expect.stringMatching(/^zoom:\d+%$/)]);
+    expect(names).toEqual(['pick:Pick', 'move:Move', 'node:Node', 'note:Note', 'wire:Wire', 'branch:Branch', 'add:Add', 'harvest:Harvest', 'ask:Ask', 'trace:Trace', 'tidy:Tidy', 'fit:Fit', expect.stringMatching(/^zoom:\d+%$/)]);
     expect(await page.locator(`${board} .tx-dock`).getAttribute('aria-label')).toBe('The board’s tools');
     // tldraw's own toolbar and zoom menu are not rendered at all (its components are replaced through its API, not hidden)
     expect(await page.locator(`${board} .tlui-main-toolbar`).count()).toBe(0);
@@ -137,6 +141,11 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect(await dock('move').getAttribute('aria-pressed')).toBe('false');
     expect(await dock('ask').isDisabled()).toBe(true);
     expect(await dock('ask').getAttribute('title')).toMatch(/Pick one or more nodes first/);
+    // so do Add, Harvest and Trace; each says what it waits for
+    for (const [id, why] of [['add', /Pick one or more notes first/], ['harvest', /Pick one or more terminals first/], ['trace', /Pick a node first/]] as const) {
+      expect(await dock(id).isDisabled(), id).toBe(true);
+      expect(await dock(id).getAttribute('title'), id).toMatch(why);
+    }
     // the cursors are tldraw's own cursor variables, carrying Timmy's images on this board
     const cursors = await page.evaluate((sel) => {
       const cs = getComputedStyle(document.querySelector(`${sel} .tl-container`)!);
@@ -158,11 +167,21 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
 
   it('the generic tools’ keys do nothing on this board; V and H are Pick and Move', async () => {
     await focusBoard();
-    for (const key of ['d', 'r', 'o', 'e', 't', 'l', 'f', 'k', 'g', 'z', 'q']) {
+    for (const key of ['d', 'o', 'e', 'l', 'f', 'k', 'z', 'q']) {
       await page.keyboard.press(key);
       await page.waitForTimeout(40);
       expect(await tool(), `the key ${key}`).toBe('select');
     }
+    // B, G, R and T are Timmy's (Branch, Add, Harvest, Trace: tldraw's own r, g and t start its rectangle, geo and text
+    // tools): with nothing picked they change neither the tool nor the board, and no trace is shown
+    for (const key of ['b', 'g', 'r', 't']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(60);
+      expect(await tool(), `the key ${key}`).toBe('select');
+    }
+    expect(await dock('trace').getAttribute('aria-pressed')).toBe('false');
+    expect(await page.locator(`${board} .tl-shape`).evaluateAll((els) => els.map((e) => e.getAttribute('data-shape-type')).sort())).toEqual(['timmy-agent', 'timmy-log']);
+    expect((listSessions(root, { by: 'person' }).json.sessions as unknown[]).length).toBe(0);
     await page.keyboard.press('h');
     await toolIs('hand');
     expect(await dock('move').getAttribute('aria-pressed')).toBe('true');
@@ -254,7 +273,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect(await tool()).toBe('select');
     await page.waitForFunction(([sel, n]) => (document.querySelector(`${sel} .tx-master-note .ta-node-status`)?.textContent || '') === `${n} of 2000`, [board, words.length] as const);
     // its own Ask puts it in the message line, and sends nothing
-    await page.locator(`${board} .tx-master-note .tx-master-btn`).click();
+    await page.locator(`${board} .tx-master-note [data-note-act="ask"]`).click();
     await page.waitForFunction(() => /^About this on the board:/.test((document.querySelector('.tx-master-input') as HTMLTextAreaElement)?.value || ''));
     expect(await page.locator('.tx-master-input').inputValue()).toBe('About this on the board:\n- note: “have the rig refactor the parser; keep the tests green”\n\n');
     expect(await page.locator('.tx-master-line.is-you').count()).toBe(0);
@@ -265,13 +284,23 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     await shot('14-note');
   });
 
-  it('Harness opens a real session where the person clicks: yours alone, unless “The agent may use it” is on', async () => {
-    await dock('harness').click();
-    const menu = page.locator('[role="menu"][aria-label="Open a terminal where you click"]');
+  it('Node opens a real session where the person clicks: yours alone, unless “The agent may use it” is on', async () => {
+    await dock('node').click();
+    const menu = page.locator('[role="menu"][aria-label="Place a node where you click"]');
     await menu.waitFor();
-    // the harnesses this computer has come first (rig is this test's FAKE one); one whose program is not on the PATH is listed, off
+    // the harnesses this computer has come first (rig is this test's FAKE one); the ones whose programs are not on the PATH
+    // are one line, off, that names them (seventeen of them made the menu taller than the screen)
     expect(await menu.locator('[role="group"][aria-label="Harnesses on this computer"] [data-harness="rig"]').isDisabled()).toBe(false);
-    expect(await menu.locator('[role="group"][aria-label="Not on this computer"] [data-harness]').evaluateAll((els) => els.every((e) => (e as HTMLButtonElement).disabled))).toBe(true);
+    const away = menu.locator('[role="group"][aria-label="Not on this computer"] [data-harness-away]');
+    expect(await away.count()).toBe(1);
+    expect(await away.isDisabled()).toBe(true);
+    expect(Number(await away.getAttribute('data-harness-away'))).toBeGreaterThan(5);
+    expect(await away.innerText()).toMatch(/more of Timmy’s table, not found on the PATH/);
+    expect(await away.innerText()).toMatch(/pydantic-deep/);
+    // the whole menu is on the screen
+    const sheet = (await menu.boundingBox())!;
+    expect(sheet.y).toBeGreaterThanOrEqual(0);
+    expect(sheet.y + sheet.height).toBeLessThanOrEqual(1100);
     expect(await menu.locator('[data-harness="shell"]').count()).toBe(1);
     expect(await menu.locator('[role="menuitemcheckbox"]').getAttribute('aria-checked')).toBe('false');
     await shot('15-harness-menu');
@@ -295,7 +324,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect(rows.map((r) => [r.harness, !!r.agents])).toEqual([['rig', false]]);
     await shot('16-harness-placed');
     // with the box ticked, a shell is opened with "agents": the page's own dashed arrow from the agent says it may use it
-    await dock('harness').click();
+    await dock('node').click();
     await menu.waitFor();
     await menu.locator('[role="menuitemcheckbox"]').click();
     expect(await menu.locator('[role="menuitemcheckbox"]').getAttribute('aria-checked')).toBe('true');
@@ -309,7 +338,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect((listSessions(root, { by: 'person' }).json.sessions as Array<{ agents?: boolean }>).map((r) => !!r.agents).sort()).toEqual([false, true]);
   });
 
-  it('Wire makes the person’s own wire between two nodes; Workflow adds an operation node where the person clicks', async () => {
+  it('Wire makes the person’s own wire between two nodes; Node adds a workflow node where the person clicks', async () => {
     await focusBoard();
     await page.keyboard.press('w');
     await toolIs('timmy-wire');
@@ -335,11 +364,11 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     await dock('ask').click();
     await page.waitForFunction(() => /wire: a note is wired to session s_/.test((document.querySelector('.tx-master-input') as HTMLTextAreaElement)?.value || ''));
     await page.locator('.tx-master-input').fill('');
-    // Workflow: the operations this Timmy offers; the one chosen lands where the person clicks
-    await dock('workflow').click();
-    const menu = page.locator('[role="menu"][aria-label="Add a workflow node where you click"]');
+    // Node, again: the operations this Timmy offers are in the same menu; the one chosen lands where the person clicks
+    await dock('node').click();
+    const menu = page.locator('[role="menu"][aria-label="Place a node where you click"]');
     await menu.waitFor();
-    const first = menu.locator('[data-op]').first();
+    const first = menu.locator('[role="group"][aria-label="Workflow nodes"] [data-op]').first();
     const label = (await first.innerText()).split('\n')[0].trim();
     await first.click();
     await toolIs('timmy-place');
@@ -430,7 +459,7 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     const bar = await boxOf(`${board} .tx-dock`);
     expect(bar.x).toBeGreaterThanOrEqual(whole.x);
     expect(bar.x + bar.width).toBeLessThanOrEqual(whole.x + whole.width);
-    expect(await page.locator(`${board} .tx-dock button[data-dock]:visible`).evaluateAll((els) => els.map((e) => e.getAttribute('data-dock')))).toEqual(['pick', 'move', 'harness', 'workflow', 'wire', 'note', 'ask', 'tidy', 'fit']);
+    expect(await page.locator(`${board} .tx-dock button[data-dock]:visible`).evaluateAll((els) => els.map((e) => e.getAttribute('data-dock')))).toEqual(['pick', 'move', 'node', 'note', 'wire', 'branch', 'add', 'harvest', 'ask', 'trace', 'tidy', 'fit']);
     // each still has its name for a screen reader
     expect(await dock('wire').evaluate((e) => (e.textContent || '').trim())).toBe('Wire');
     await shot('21-narrow');

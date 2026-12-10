@@ -2,12 +2,15 @@
  * Round R24, slice 3: the Master board's own toolbar (the dock), as plain functions (companion/timmy-app/src/master-dock.js):
  * its buttons and the generic tools it leaves out, the words it draws and puts in the message line, where Tidy puts the
  * nodes, and what its drawing functions draw (read from a recording 2D context: no browser, no tldraw).
+ *
+ * Slice 4: the dock is ten tools (Branch, Add, Harvest and Trace are new; Harness and Workflow are one Node button) with
+ * Tidy and Fit beside them as view controls, and Tidy lays out what a note grew as a tree that grows away from the agent.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  ASK_MAX, DOCK, DROPPED_ACTIONS, KEPT_TOOLS, NOTE_MAX, NOTE_SHAPE, TIDY_GAP, askText, brushLabel, drawBrush, drawFrame, drawGhost, drawWire, hintOf, nameOfItem, selectionLabel, tidyPlan,
+  ASK_MAX, DOCK, DOCK_VIEW, DROPPED_ACTIONS, KEPT_TOOLS, NOTE_MAX, NOTE_SHAPE, NOTE_SIZE, TIDY_GAP, askText, brushLabel, drawBrush, drawFrame, drawGhost, drawWire, hintOf, nameOfItem, selectionLabel, tidyPlan,
 } from '../companion/timmy-app/src/master-dock.js';
 import { openable } from '../companion/timmy-app/src/master-words.js';
 
@@ -25,17 +28,27 @@ function recorder() {
   return { ctx: ctx as unknown as CanvasRenderingContext2D, calls, of: (name: string) => calls.filter((c) => c[0] === name), style: () => ctx };
 }
 
-describe('the dock’s buttons (round R24, slice 3)', () => {
-  it('nine buttons of Timmy’s own, between the four and the ten the operator asked for, each with a label and what it does', () => {
-    expect(DOCK.map((d) => d.label)).toEqual(['Pick', 'Move', 'Harness', 'Workflow', 'Wire', 'Note', 'Ask', 'Tidy', 'Fit']);
+describe('the dock’s buttons (round R24, slices 3 and 4)', () => {
+  it('ten tools of Timmy’s own, the most the operator asked for, each with a label and what it does; Tidy and Fit beside them', () => {
+    expect(DOCK.map((d) => d.label)).toEqual(['Pick', 'Move', 'Node', 'Note', 'Wire', 'Branch', 'Add', 'Harvest', 'Ask', 'Trace']);
     expect(DOCK.length).toBeGreaterThanOrEqual(4);
     expect(DOCK.length).toBeLessThanOrEqual(10);
-    expect(new Set(DOCK.map((d) => d.id)).size).toBe(DOCK.length);
-    for (const d of DOCK) expect(d.about.length, d.id).toBeGreaterThan(12);
+    // the view controls change what is shown, never the board or a program: they are not tools of the ten
+    expect(DOCK_VIEW.map((d) => d.label)).toEqual(['Tidy', 'Fit']);
+    expect(DOCK_VIEW.every((d) => d.group === 'view' && !d.tool)).toBe(true);
+    const all = [...DOCK, ...DOCK_VIEW];
+    expect(new Set(all.map((d) => d.id)).size).toBe(all.length);
+    for (const d of all) expect(d.about.length, d.id).toBeGreaterThan(12);
     // each key is one button's alone
-    const keys = DOCK.map((d) => d.key).filter(Boolean);
+    const keys = all.map((d) => d.key).filter(Boolean);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(['V', 'H', 'W', 'N', 'A', '⇧1']);
+    expect(keys).toEqual(['V', 'H', 'N', 'W', 'B', 'G', 'R', 'A', 'T', '⇧1']);
+    // the tools that act on what is picked, in the order a note's life takes them: fork it, add it, bring a screen back
+    expect(DOCK.filter((d) => d.group === 'grow').map((d) => d.id)).toEqual(['branch', 'add', 'harvest']);
+  });
+
+  it('a note has room for what it says, its three buttons and the line that says its state', () => {
+    expect(NOTE_SIZE).toEqual({ w: 320, h: 210 });
   });
 
   it('keeps tldraw’s select and hand tools (Pick and Move) and no other generic tool; drops the actions that start one', () => {
@@ -144,6 +157,10 @@ describe('the dock’s words', () => {
     expect(hintOf({ tool: 'timmy-place', placing: null, wiring: null })).toBe('');
     expect(hintOf({ tool: 'timmy-wire', placing: null, wiring: null })).toBe('Drag from one node to another. Esc goes back to Pick.');
     expect(hintOf({ tool: 'timmy-wire', placing: null, wiring: { from: 'shape:a', to: null } })).toBe('Now the node this wire goes to (release on it, or click it). Esc cancels.');
+    // a trace says what it lit, before anything a tool would say
+    expect(hintOf({ tool: 'select', placing: null, wiring: null, trace: 'Trace: 4 nodes in this lineage. T or Esc ends it.' })).toBe('Trace: 4 nodes in this lineage. T or Esc ends it.');
+    expect(hintOf({ tool: 'timmy-wire', placing: null, wiring: null, trace: 'Trace: 1 node in this lineage. T or Esc ends it.' })).toBe('Trace: 1 node in this lineage. T or Esc ends it.');
+    expect(hintOf({ tool: 'timmy-wire', placing: null, wiring: null, trace: '' })).toBe('Drag from one node to another. Esc goes back to Pick.');
   });
 
   it('whether a session can be opened from this page, and why not, from the companion’s own state', () => {
@@ -214,6 +231,126 @@ describe('Tidy: the nodes around the agent', () => {
     expect(tidyPlan([])).toEqual([]);
     expect(tidyPlan([{ id: 'x', role: '', x: 0, y: 0, w: 10, h: 10 }, { id: 'y', role: 'note', x: Number.NaN, y: 0, w: 10, h: 10 }])).toEqual([]);
     expect(tidyPlan(null as unknown as Node[])).toEqual([]);
+  });
+});
+
+describe('Tidy: what a note grew stands in the columns beyond it, away from the agent (slice 4)', () => {
+  type Limb = { from: string; to: string; kind: string };
+  const apart = (list: Node[]) => list.every((a, i) => list.slice(i + 1).every((b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y));
+  const apply = (nodes: Node[], limbs: Limb[]) => { const moves = tidyPlan(nodes, undefined, limbs); const at = new Map(moves.map((m: { id: string; x: number; y: number }) => [m.id, m])); return nodes.map((n) => (at.has(n.id) ? { ...n, x: at.get(n.id)!.x, y: at.get(n.id)!.y } : n)); };
+  const G = TIDY_GAP;
+  // an agent; a note branched to two hands, one of them harvested, the harvest branched again; a bare note; a terminal of the agent's
+  const board: Node[] = [
+    { id: 'agent', role: 'agent', x: 0, y: 0, w: 340, h: 500 },
+    { id: 'n1', role: 'note', x: -400, y: 0, w: 320, h: 210 },
+    { id: 'n2', role: 'note', x: -400, y: 300, w: 320, h: 210 },
+    { id: 'rig', role: 'session', x: 500, y: 0, w: 520, h: 420 },
+    { id: 'qwen', role: 'session', x: 500, y: 500, w: 520, h: 420 },
+    { id: 'own', role: 'session', x: 1100, y: 0, w: 520, h: 420 },
+    { id: 'h1', role: 'note', x: -900, y: 0, w: 380, h: 280 },
+    { id: 'again', role: 'session', x: 1700, y: 0, w: 520, h: 420 },
+  ];
+  const limbs: Limb[] = [
+    { from: 'n1', to: 'rig', kind: 'branch' }, { from: 'n1', to: 'qwen', kind: 'branch' },
+    { from: 'rig', to: 'h1', kind: 'harvest' }, { from: 'h1', to: 'again', kind: 'branch' },
+    { from: 'h1', to: 'agent', kind: 'add' }, { from: 'own', to: 'agent', kind: 'may-use' },
+  ];
+  const grown = limbs.filter((l) => l.kind === 'branch' || l.kind === 'harvest');
+
+  it('one column a generation: the notes beside the agent, their terminals beyond, the harvests beyond those, each level with what it grew from', () => {
+    const tidy = apply(board, limbs);
+    expect(apart(tidy)).toBe(true);
+    const of = (id: string) => tidy.find((n) => n.id === id)!;
+    const right = (id: string) => of(id).x + of(id).w;
+    // the notes a person wrote: one column beside the agent, one under the other. A bare note takes the room under the
+    // note above it, whatever that one grew (its terminals stand in the next column, not under it)
+    expect([right('n1'), of('n1').y]).toEqual([-G * 2, 0]);
+    expect([right('n2'), of('n2').y]).toEqual([-G * 2, 210 + G]);
+    // the terminals the first note was branched to: the next column out, the first level with the note
+    expect([right('rig'), of('rig').y]).toEqual([-G * 2 - 320 - G * 2, 0]);
+    expect([right('qwen'), of('qwen').y]).toEqual([right('rig'), 420 + G]);
+    // rig's harvest: the column beyond, level with rig; the terminal the harvest was branched to: the column beyond that
+    expect([right('h1'), of('h1').y]).toEqual([right('rig') - 520 - G * 2, 0]);
+    expect([right('again'), of('again').y]).toEqual([right('h1') - 380 - G * 2, 0]);
+    // every limb of a tree joins two neighbouring columns, and nothing a note grew stands above it
+    for (const l of grown) { expect(of(l.to).x + of(l.to).w, `${l.from} → ${l.to}`).toBeLessThan(of(l.from).x); expect(of(l.to).y, `${l.from} → ${l.to}`).toBeGreaterThanOrEqual(of(l.from).y); }
+    // between two columns: a strip two gaps wide that no node stands in (the limbs' room)
+    for (const edge of [right('rig'), right('h1'), right('again')]) expect(tidy.filter((n) => n.x < edge + G * 2 && n.x + n.w > edge).map((n) => n.id), String(edge)).toEqual([]);
+    // a terminal no note grew stays to the agent's right; the ones a note grew are not there
+    expect(of('own').x).toBe(340 + G * 2);
+    expect(tidy.filter((n) => n.role === 'session' && n.x > 0).map((n) => n.id)).toEqual(['own']);
+  });
+
+  it('a tree whose columns are taken further down starts level with the room it finds; Tidy twice is Tidy once', () => {
+    // A has two short hands, B is bare, C has one hand: C stands under B, and as far down as the terminals' column is free
+    const short: Node[] = [
+      { id: 'agent', role: 'agent', x: 0, y: 0, w: 340, h: 500 },
+      { id: 'A', role: 'note', x: -400, y: 0, w: 320, h: 210 }, { id: 'B', role: 'note', x: -400, y: 300, w: 320, h: 210 }, { id: 'C', role: 'note', x: -400, y: 600, w: 320, h: 210 },
+      { id: 'A1', role: 'session', x: 400, y: 0, w: 520, h: 300 }, { id: 'A2', role: 'session', x: 400, y: 400, w: 520, h: 300 }, { id: 'C1', role: 'session', x: 1000, y: 0, w: 520, h: 300 },
+    ];
+    const ls: Limb[] = [{ from: 'A', to: 'A1', kind: 'branch' }, { from: 'A', to: 'A2', kind: 'branch' }, { from: 'C', to: 'C1', kind: 'branch' }];
+    const tidy = apply(short, ls);
+    expect(apart(tidy)).toBe(true);
+    const y = (id: string) => tidy.find((n) => n.id === id)!.y;
+    expect([y('A'), y('A1'), y('A2')]).toEqual([0, 0, 300 + G]);
+    expect(y('B')).toBe(210 + G);
+    // (the notes' column is free from 500, the terminals' from 680: C and its terminal stand level, at 680)
+    expect([y('C'), y('C1')]).toEqual([300 + G + 300 + G, 300 + G + 300 + G]);
+    expect(tidyPlan(tidy, undefined, ls)).toEqual([]);
+    const once = apply(board, limbs);
+    expect(tidyPlan(once, undefined, limbs)).toEqual([]);
+  });
+
+  it('a bare note stands in the notes’ column as far down as the terminals beside it already reach, past 1,100', () => {
+    // one note with three terminals (their column reaches 1,340), then five bare notes of 210: with no tree the fifth of six
+    // notes would start a new column at 1,100; here the column is as tall as the terminals' and holds all six
+    const nodes: Node[] = [
+      { id: 'agent', role: 'agent', x: 0, y: 0, w: 340, h: 500 },
+      { id: 'a', role: 'note', x: -400, y: 0, w: 320, h: 210 },
+      ...[0, 1, 2].map((i) => ({ id: `a${i}`, role: 'session', x: 400, y: i * 500, w: 520, h: 420 })),
+      ...[1, 2, 3, 4, 5, 6].map((i) => ({ id: `b${i}`, role: 'note', x: -400, y: i * 300, w: 320, h: 210 })),
+    ];
+    const ls: Limb[] = [0, 1, 2].map((i) => ({ from: 'a', to: `a${i}`, kind: 'branch' }));
+    const tidy = apply(nodes, ls);
+    expect(apart(tidy)).toBe(true);
+    const of = (id: string) => tidy.find((n) => n.id === id)!;
+    // 250, 500, 750, 1000 (it ends at 1,210, within the 1,340 the terminals reach), then 1,250 would end at 1,460: a new block
+    expect(['b1', 'b2', 'b3', 'b4'].map((id) => [of(id).x + 320, of(id).y])).toEqual([[-G * 2, 250], [-G * 2, 500], [-G * 2, 750], [-G * 2, 1000]]);
+    expect(['b5', 'b6'].map((id) => [of(id).x + 320, of(id).y])).toEqual([[-G * 2 - (320 + G * 2 + 520) - G, 0], [-G * 2 - (320 + G * 2 + 520) - G, 250]]);
+    // the same notes with no tree: the column holds 1,100 as before (four notes and the first one), then the next column
+    const flat = apply(nodes, []);
+    expect(flat.filter((n) => n.role === 'note' && n.x + n.w === -G * 2).map((n) => n.id)).toEqual(['a', 'b1', 'b2', 'b3']);
+    expect(tidyPlan(tidy, undefined, ls)).toEqual([]);
+  });
+
+  it('with no limbs, or limbs of other kinds, the board is laid out as before slice 4', () => {
+    const flat = apply(board, limbs.filter((l) => l.kind === 'add' || l.kind === 'may-use'));
+    expect(flat).toEqual(apply(board, []));
+    expect(flat).toEqual(board.map((n) => { const m = tidyPlan(board).find((x: { id: string }) => x.id === n.id); return m ? { ...n, x: m.x, y: m.y } : n; }));
+    expect(flat.filter((n) => n.role === 'session').every((n) => n.x >= 340 + G * 2)).toBe(true);
+    expect(flat.filter((n) => n.role === 'note').every((n) => n.x + n.w === -G * 2)).toBe(true);
+  });
+
+  it('a column that is full starts the next block beyond the last column; limbs in a ring, to nowhere or of the wrong kinds grow nothing', () => {
+    // two notes with three terminals each: the first tree's terminals fill their column past 1,100, so the second starts a block
+    const tall: Node[] = [
+      { id: 'agent', role: 'agent', x: 0, y: 0, w: 340, h: 500 },
+      { id: 'a', role: 'note', x: -400, y: 0, w: 320, h: 210 }, { id: 'b', role: 'note', x: -400, y: 300, w: 320, h: 210 },
+      ...['a', 'b'].flatMap((n, j) => [0, 1, 2].map((i) => ({ id: `${n}${i}`, role: 'session', x: 400 + i * 50, y: j * 900 + i * 30, w: 520, h: 420 }))),
+    ];
+    const three: Limb[] = ['a', 'b'].flatMap((n) => [0, 1, 2].map((i) => ({ from: n, to: `${n}${i}`, kind: 'branch' })));
+    const tidy = apply(tall, three);
+    expect(apart(tidy)).toBe(true);
+    const of = (id: string) => tidy.find((n) => n.id === id)!;
+    expect([of('a').x + 320, of('a').y]).toEqual([-G * 2, 0]);
+    expect(['a0', 'a1', 'a2'].map((id) => of(id).y)).toEqual([0, 420 + G, (420 + G) * 2]);
+    // the second tree: a block of its own, one gap beyond the first block's last column (the note, two gaps, a terminal)
+    expect([of('b').x + 320, of('b').y]).toEqual([-G * 2 - (320 + G * 2 + 520) - G, 0]);
+    expect(tidyPlan(tidy, undefined, three)).toEqual([]);
+    // a ring (a note grown from the terminal it grew), a limb to a node that is not there, a note "branched" to a note
+    const ring: Limb[] = [{ from: 'a', to: 'a0', kind: 'branch' }, { from: 'a0', to: 'a', kind: 'harvest' }, { from: 'a', to: 'gone', kind: 'branch' }, { from: 'a', to: 'b', kind: 'branch' }, { from: 'b', to: 'b', kind: 'branch' }];
+    expect(apply(tall, ring)).toEqual(apply(tall, []));
+    expect(tidyPlan(tall, undefined, null as unknown as Limb[])).toEqual(tidyPlan(tall));
   });
 });
 
@@ -303,9 +440,19 @@ describe('the board’s sheet (master.css)', () => {
     expect(css).not.toMatch(/tl-watermark|licen[cs]e/i);
   });
 
-  it('the dock’s colours: amber for where to act, never green', () => {
+  it('the dock’s colours: amber for where to act; the page’s green nowhere on it', () => {
     const dock = css.split('\n').filter((l) => /^\.tx-dock|^\s+box-shadow|\.tx-dock/.test(l)).join('\n');
     expect(dock).toMatch(/--tx-master-amber/);
     expect(dock).not.toMatch(/--tx-master-green/);
+  });
+
+  it('the two limb colours (the operator’s order of 2026-12-09: green add, brown branch) are used for those two things only', () => {
+    // one definition each, on the board and its nodes
+    expect(css).toMatch(/--tx-master-bark: #B97A45; --tx-master-leaf: #28C840;/);
+    const rules = css.split('\n').filter((l) => /--tx-master-(leaf|bark)\b/.test(l) && !/--tx-master-bark: #B97A45/.test(l));
+    expect(rules.length).toBeGreaterThan(8);
+    // green: Add (the dock's button, a note's button) and a note that is an order; brown: Branch, Harvest and what they made
+    for (const l of rules.filter((x) => /--tx-master-leaf/.test(x))) expect(l, l).toMatch(/\.is-add|\.is-order/);
+    for (const l of rules.filter((x) => /--tx-master-bark/.test(x))) expect(l, l).toMatch(/\.is-branch|\.is-branched|\.is-harvest/);
   });
 });

@@ -48,8 +48,9 @@ import { OP_SHAPE, addOperationNode, createOpUtil, operations } from './op-node.
 import { DOCK_OPTIONS, DOCK_OVERLAYS, DOCK_OVERRIDES, DOCK_TOOLS, MasterDock, isOwn, watchBoard } from './master-dock.jsx';
 import {
   MASTER_UTILS, SESSION_SHAPE, TOOL_SHAPE, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
-  firstNodes, fitBoard, placeNear, planNodeOf, planNodes, removePlanNode, sessionNodeOf, showNode, toolNodeOf,
+  firstNodes, fitBoard, placeNear, planNodeOf, planNodes, removePlanNode, runOrders, sessionNodeOf, showNode, toolNodeOf,
 } from './master-nodes.jsx';
+import { BARK, LEAF } from '../master-limbs.js';
 import './master.css';
 
 /** The board this page keeps in the project's storage (one of the project's boards, made the first time the page opens). */
@@ -86,13 +87,25 @@ let themes = null;
 
 export { fitBoard, showNode };
 
+/**
+ * The board's theme: the app's own (theme.js), with two colours added to the palette of what is drawn, for this board's
+ * limbs (round R24, slice 4: a branch is brown, an add is green). They are tldraw theme colours like its own (its Themes
+ * guide: a colour entry of the theme is registered as a colour), so a limb is an arrow of tldraw's in that colour. Each is
+ * a copy of one of tldraw's colours with its line colour changed; nothing of tldraw's palette is altered.
+ */
+function boardThemes() {
+  const base = timmyThemes(DEFAULT_THEME, cssVar);
+  const withLimbs = (colors) => ({ ...colors, 'timmy-bark': { ...colors.orange, solid: BARK }, 'timmy-leaf': { ...colors.green, solid: LEAF } });
+  return { ...base, default: { ...base.default, colors: { ...base.default.colors, light: withLimbs(base.default.colors.light), dark: withLimbs(base.default.colors.dark) } } };
+}
+
 const Board = memo(function Board({ licenseKey, start, onKept, onEditor }) {
   return (
     <Tldraw
       licenseKey={licenseKey || undefined}
       shapeUtils={SHAPE_UTILS}
       assetUrls={assetUrls || (assetUrls = getAssetUrls({ baseUrl: `${location.origin}/app/dist/assets/` }))}
-      themes={themes || (themes = timmyThemes(DEFAULT_THEME, cssVar))}
+      themes={themes || (themes = boardThemes())}
       colorScheme="dark"
       overrides={DOCK_OVERRIDES}
       components={COMPONENTS}
@@ -179,7 +192,10 @@ const HELP = [
   '+  adds a node: + <harness> [<endpoint>:<model>] [agents] [sends=<n>] [minutes=<n>] · + shell · + workflow · + -- <program> [words…]',
   'A session is typed into from its node. The agent may use a session only when it was opened with "agents".',
   'The board adds nodes by itself: a tool the agent called, and a session the agent asks for (Open or Dismiss on its node: nothing starts before you open it).',
-  'Under the board, its own tools: Pick (V) · Move (H) · Harness · Workflow · Wire (W) · Note (N) · Ask (A) · Tidy · Fit (⇧1). Harness, Workflow and Note go where you click next.',
+  'Under the board, its own tools: Pick (V) · Move (H) · Node · Note (N) · Wire (W) · Branch (B) · Add (G) · Harvest (R) · Ask (A) · Trace (T), then Tidy and Fit (⇧1). A node or a note goes where you click next.',
+  'Branch forks a note to a hand outside the workflow: a terminal of its own with the note as its task (rig -p, pydantic-deep run, pi -p …; the shell runs it as a command). The Branch menu chooses the hands.',
+  'Add sends a note into the workflow as an order: one turn each, in the order added. An order added while a turn runs waits on the board, and the line goes on by itself only after a turn that was answered: after a stop or a failure, Add (G) on the waiting order sends it.',
+  'Harvest brings a terminal’s last screen back as a note (the shell does not run a harvested note). Trace lights one lineage: what a node grew from and what grew from it.',
   'Ask puts the picked nodes and notes in this line, one line each; nothing is sent until you press Enter.',
   'Every node has its own LOG: its lines of the project’s log. /logs opens all of it.',
 ].join('\n');
@@ -473,6 +489,10 @@ export default function MasterPage() {
     loop();
     return () => { stopped = true; clearTimeout(timer); };
   }, [project && project.root]);
+  // (round R24, slice 4) the orders on the board: the one that is the running turn learns how it ended, and when no turn
+  // runs the one that has waited longest is sent as the next turn (pages/master-nodes.jsx: runOrders)
+  const routeReady = !!(view && view.route && view.route.ready);
+  useEffect(() => { if (editor) runOrders(editor); }, [editor, turn && turn.phase, turn && turn.id, routeReady]);
   // a node the run adds is brought into view only while nobody is working inside the board (typing into a session, drawing)
   const calm = () => { const el = document.activeElement; return !el || !el.closest || !el.closest('.tx-master-board'); };
   // every session that is not closed has a node (one a person removed from the board is not put back while the page is open);

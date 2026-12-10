@@ -14,14 +14,15 @@ is a board kept per project (`master-run`, in the project's board storage), so i
 | The page: two panes, the three palettes, the nodes, the board kept per project | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-browser.test.ts`), on Linux |
 | Opening a session from the page and typing into its node | **Exercised** with `/bin/sh` on tmux 3.4, on Linux |
 | The chat agent driving a session (`session_list`, then `session_send` behind NEEDS YOU) | **Exercised with a scripted FAKE model.** No real model was asked |
-| The harness entries (opencode, hermes, pi, jcode, minds, aichat, deepagents, openhands, qwen, claude, codex, kimi, kilo, cursor, crush, rig) | **Startable by name.** None was started in this round: the page says for each whether its program is on the PATH |
+| The harness entries (opencode, hermes, pi, jcode, minds, aichat, deepagents, openhands, qwen, claude, codex, kimi, kilo, cursor, crush, rig, and since slice 4 pydantic-deep) | **Startable by name.** The page says for each whether its program is on the PATH. **One was started, once, by hand** (round R24, slice 4, from the CLI, not from this page): `pydantic-deep` 0.4.2 as a one-task session on pydantic-ai's built-in test model, so no model was asked (`docs/sessions.md`, Limits). No other was started |
 | OrcaRouter and Cloudflare Workers AI as a session's model route | **Written** from each one's OpenAI-compatible endpoint. **Never contacted:** no key was set where this was tested |
 | OrcaRouter or Cloudflare answering the chat itself | **Not built.** The chat answers through OpenRouter or Ollama, as before |
 | Engines other than tmux (zellij, rmux, herdr-core, ACP, ACPX, Cloudroom, pi-durable) | **Named only**, as in round R22 |
 | The Rive faces on the nodes | **Drawn.** The agent node's face is the `AgentConsole` artboard of `timmy-ui.riv` (in this repository under `src/companion/assets/rive/timmy-ui/`), and the NEEDS YOU buttons are its `ActionButton`. Checked in a real page: the node holds a canvas the bindings mark `drawn`, and the file is served. An earlier version of this table said the file was not in the repository; that was wrong. New artboard shapes are compiled with the Rive CLI on the operator's machine, so new nodes reuse the three there are (AgentConsole, ProviderCard, ActionButton) |
 | The Logs page and the short menu (round R24) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-logs-browser.test.ts`), with a scripted FAKE model |
 | Nodes the run adds, and each node's own log (round R24, slice 2) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-autonodes-browser.test.ts`) with real tmux, on Linux. **Scripted demonstration:** the model is a FAKE (a script), and the harness it asks for is a FAKE too: a shell script named `rig` on the test's PATH. No real harness and no real model ran |
-| The board's own toolbar, the dock: nine buttons, Timmy's cursors, drag box and selection frame (round R24, slice 3) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-dock-browser.test.ts`) with real tmux, on Linux: each button, the keys, a note, a wire, Tidy, Fit, and the drag box and frame read from the pixels of tldraw's overlay canvas. The harness opened from the dock is a **FAKE** (a shell script named `rig` on the test's PATH); no model was asked. **Not run** on macOS, on a touch screen, or with a valid tldraw licence key (the test's address is a development address) |
+| The board's own toolbar, the dock: Timmy's buttons (nine in slice 3, ten tools since slice 4), cursors, drag box and selection frame (round R24, slice 3) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-dock-browser.test.ts`) with real tmux, on Linux: each button, the keys, a note, a wire, Tidy, Fit, and the drag box and frame read from the pixels of tldraw's overlay canvas. The harness opened from the dock is a **FAKE** (a shell script named `rig` on the test's PATH); no model was asked. **Not run** on macOS, on a touch screen, or with a valid tldraw licence key (the test's address is a development address) |
+| What a note grows: Branch, Add, Harvest, Trace, the order line and Tidy's tree (round R24, slice 4) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-limbs-browser.test.ts`, 10 cases) with real tmux and `/bin/sh`, on Linux. The shell hand ran real commands. **Scripted demonstration for the rest:** the model is a FAKE (a script), and the two harnesses a note is branched to are FAKE too (`rig` and `qwen`, shell scripts on the test's PATH). No real harness and no real model ran through this page |
 | A workflow node (`+ workflow`): the Workspace's own operation node on this board | **Added by hand** where this was built. Running an operation from this board was **not exercised** in this round's tests |
 | A cloud backup of boards and records | **Not built** |
 | macOS | **Not run** |
@@ -131,16 +132,19 @@ The Workspace's boards are not changed by this.
 |---|---|---|
 | **Pick** | V | tldraw's select tool with Timmy's cursor, drag box and selection frame: pick nodes, move them, resize them. A drag on the empty board picks several, with a count beside the pointer |
 | **Move** | H | Drag the board (tldraw's hand tool with Timmy's cursor) |
-| **Harness** | | A list: this build's harnesses that are on this computer, a shell, and "another program…" (which puts `+ -- ` in the message line). Choose one, then click the board: the session is opened there as your own act, by the companion and the session service, with the same request as `+ <harness>`. Nothing starts when you choose; it starts with the click. "The agent may use it" is off until you tick it (it adds `agents`) |
-| **Workflow** | | A list of the operations this Timmy offers. The one chosen becomes a workflow node where you click |
+| **Node** | | One list (slice 4 joined slice 3's Harness and Workflow buttons): this build's harnesses that are on this computer, a shell, "another program…" (which puts `+ -- ` in the message line), and the operations this Timmy offers as workflow nodes. Choose one, then click the board. A harness or a shell is opened there as your own act, by the companion and the session service, with the same request as `+ <harness>`. Nothing starts when you choose; it starts with the click. The harnesses that are not on this computer are one greyed line that names them. "The agent may use it" is off until you tick it (it adds `agents`) |
+| **Note** | N | A note where you click. Its text is yours and stays on the board (up to 2,000 characters). Text pasted onto the board becomes a note. A note goes nowhere until you Add it, Branch it or Ask with it |
 | **Wire** | W | Drag from one node to another, or click each. It makes a wire of your own: dotted and grey. A wire starts nothing and opens nothing to the agent |
-| **Note** | N | A note where you click. Its text is yours and stays on the board (up to 2,000 characters). Text pasted onto the board becomes a note |
+| **Branch** | B | Slice 4. Forks the picked notes to the hands ticked in its menu: each hand is a real terminal beside the note, started with the note as its task. See the next section |
+| **Add** | G | Slice 4. Sends the picked notes into the main workflow as orders: each is one turn of the conversation, in the order added |
+| **Harvest** | R | Slice 4. Copies the picked terminals' last screens to the board as notes |
 | **Ask** | A | Puts the picked nodes, notes and wires in the message line, one line each, then a line to write your question on. Nothing is sent until you press Enter. A note has an Ask of its own |
-| **Tidy** | | Arranges the nodes around the agent: the tools it called above it, the receipts under it, terminals to its right with workflow nodes and files under them, skills, integrations and notes to its left. One undo takes it back |
-| **Fit** | ⇧1 | Every node in view, clear of the dock, never closer than 100 % |
+| **Trace** | T | Slice 4. Lights only the lineage of what is picked and dims the rest. T or Esc ends it |
+| **Tidy** | | A view control. Arranges the nodes around the agent: the tools it called above it, the receipts under it, terminals to its right with workflow nodes and files under them, skills, integrations and notes to its left, and what a note grew in the columns beyond it (slice 4, below). One undo takes it back |
+| **Fit** | ⇧1 | A view control. Every node in view, clear of the dock, never closer than 100 % |
 | the zoom | ⇧0 | Says the zoom; a press shows the board at 100 % |
 
-Harness, Workflow and Note wait for the next click: an outline shows where the node will land, Enter puts it in the
+Node and Note wait for the next click: an outline shows where the node will land, Enter puts it in the
 middle of the view, and Esc cancels.
 
 **Drawn by Timmy.** The cursors (tldraw's own cursor variables, set for this board: a dart for Pick, an amber dart over
@@ -168,6 +172,111 @@ licence: the SDK's customization API works the same with or without one.
 A node taken off the board takes the page's arrows and your wires that ended at it with it (an undo brings them back
 together). The page's top row no longer repeats Harness, Shell, Workflow node and Fit; Receipts stays there. The `+`
 command of the message line is unchanged.
+
+## What a note grows: Branch, Add, Harvest, Trace (round R24, slice 4)
+
+The operator's order of 2026-12-09, 20:45: notes should fork to rig or Pydantic AI's deep agent as subagent nodes
+outside the main workflow; an order can be green and be added to the workflow; "green add, brown branch … they can
+look like trees … but focus on real nodes … wire it all so it all works".
+
+A note does nothing by itself. It has three buttons, each also a tool of the dock, and each is your own act.
+
+### Branch (brown): a hand outside the main workflow
+
+A **hand** is a harness on this computer, or the shell. The dock's Branch menu lists them with a tick each; the choice
+is remembered in this browser. Before any choice it is the first harness on this computer that takes a task.
+
+Branch opens a real session beside the note for each ticked hand, joined to the note by a brown limb:
+
+| The hand | What starts | Then |
+|---|---|---|
+| a harness with a one-task form (`rig -p`, `pydantic-deep run`, `pi -p`, `opencode run` …; `docs/sessions.md` has the table) | that form, with the note as its one task | it ends when it has answered; its screen stays in the node |
+| any other harness | the harness, as `+ <harness>` opens it | the note is typed into it once its screen shows something; it stays open |
+| the shell | `/bin/sh -c` with the note's first shell block, or the whole note when it has none | it ends when the command has |
+
+The note's last line says what it grew, in words: `branched: sh ended · rig ended · qwen running`.
+
+The note's text is handed to the program and kept nowhere by Timmy: the session's plan, record and receipts hold its
+size and SHA-256 (`docs/sessions.md`). A branch's terminal is yours alone; a branch made from the dock while "The
+agent may use it" is ticked in the Node menu is opened to the agent, as any terminal is. Branch starts programs, so it
+works only from a page on the computer Timmy runs on.
+
+**The shell hand runs what the note says, at once, with your own rights in the project folder.** There is no second
+question. It is not `timmy md`: it reads the same fences, runs one block (`sh`, `bash`, `zsh`, `shell`, `console`, or
+no language), and none of that runner's gates apply. Running a note through `timmy md` itself is not built (the note
+would have to be saved as a file first).
+
+**The shell hand does not run a harvested note.** A harvest is what a program printed, not your words, and a model's
+words never start a program (the session service's own rule, `src/session/service.ts`). Copy what you want run into a
+note of your own. A harness may still be given a harvested note as its task.
+
+### Add (green): an order into the main workflow
+
+Add sends the note to the agent as a turn of the project's conversation: the same conversation, model and receipts
+as a message typed in the pane, and it is kept in the conversation like one. A green limb joins the note to the agent.
+
+One turn runs at a time, so orders stand in a line on the board:
+
+| The note says | What it means |
+|---|---|
+| `waiting for the turn that runs to end` · `waiting, 2 ahead of it` | in line (a dashed green border). **Take back** makes it a note again |
+| `in the workflow: its turn is running` | it is the turn the agent is answering |
+| `added: its turn was answered` · `… was stopped` · `… failed` | how its turn ended. **Add again** sends it again |
+| `not added: the turn was refused, nothing was sent` | the companion refused the turn |
+| `waiting: the turn before it was stopped. Add (G) sends it` (also: `failed`, `was refused`, `this page lost sight of the turn before it`) | the line stands still. It goes on by itself only after a turn that was **answered**. After any other end the next order waits for you: a model that is down, or a turn the companion is still running, would otherwise take every order in line |
+| `waiting: no model is chosen for this project (/model)` | nothing can be sent yet |
+| `not sent: it was still waiting when this page was closed. Add again sends it` | **held**. The page that opens next sends nothing you did not add in that visit |
+| `sent as a turn; this page did not see how it ended (the conversation has it)` | **unseen**. The page was opened again, or lost its connection, while the turn ran. The companion goes on answering a turn whose page went away |
+
+### Harvest: a terminal's last screen as a note
+
+Harvest reads a terminal's screen (its last 200 lines) and makes a note of the last whole lines that fit a note,
+under a first line that says where it is from (`From rig (its last screen):`). A dotted brown limb joins the terminal
+to it. The note is yours from then on: Add it, and side work has come back into the main workflow.
+
+### Trace: one lineage
+
+Trace dims the board except the lineage of what is picked: what it grew from and what grew from it, along the page's
+own arrows. The agent's node is where a lineage ends: it is lit when reached and never walked through, so one order
+does not light every terminal the agent may use. T or Esc ends it.
+
+### The limbs, and Tidy's tree
+
+A limb is tldraw's own arrow, drawn at right angles (its elbow kind), in one of two colours this board adds to
+tldraw's palette: brown for a branch (hand-drawn line, a dot at the terminal) and for a harvest (dotted), green for an
+add (solid). Limbs are saved with the board. Each leaves and enters by the sides of its two nodes that face each
+other, so it runs in the room between them.
+
+Tidy lays out what a note grew as a tree that grows away from the agent: the notes in the column beside the agent,
+the terminals they were branched to in the next column out, the notes harvested from those in the column beyond, and
+so on. Between two columns is a strip that holds no node: the limbs' room. A terminal a note grew is therefore not
+among the terminals to the agent's right. With no limbs the board is laid out as before.
+
+### The colours
+
+Green and brown here are the operator's order of 2026-12-09. DESIGN.md §10 B10 keeps green for what was verified; on
+this board green also marks Add and a note that is an order. So that a colour alone never says a result, every note
+says its state in words, and the three limbs differ in their line as well as their colour. The two colours are
+defined once (`--tx-master-leaf`, `--tx-master-bark`).
+
+### What this slice found and fixed on the way
+
+- **A turn sent the instant the one before it ended was marked failed** while it was still being answered: the
+  earlier turn's stream, closing, wrote its last word on whatever turn the page then had. A person cannot type that
+  fast; the order line met it every time. A stream now changes only its own turn (`store.js`).
+- **A program that printed and ended at once lost its output** in 4 of 40 runs. Sessions now start their program a
+  twentieth of a second after the terminal exists (`docs/sessions.md`, Limits).
+- **Send and Stop were pushed out of a narrow chat pane** by a long model name, where nothing could press them.
+
+### What was and was not run
+
+Run in a headless Chromium against the real companion, with real tmux 3.4 and `/bin/sh`, on Linux
+(`tests/timmy-app-master-limbs-browser.test.ts`): Branch to the shell, to a one-task harness and to a typed-into
+harness; Harvest; Add; the line (waiting, Take back, going on, standing still after a stop, held and unseen after the
+page is opened again); Trace, read from the pixels of tldraw's overlay canvas. The model in those tests is a FAKE (a
+script) and so are the two harnesses (`rig` and `qwen`, shell scripts). **Not run:** a real harness or a real model
+through this page; `rig` at all (not installed here); macOS. One real harness was run through a session from the CLI,
+once, on a test model (`docs/sessions.md`, Limits).
 
 ## Who may do what
 
@@ -243,4 +352,13 @@ keys in Logs under THE KEYS, and where the log and the sessions are kept under W
 - Four older browser test files of the app fail where this page was last tested (round R24, slice 3), and fail the same
   way on that slice's untouched base: `timmy-app-control-targets-browser`, `timmy-app-workflow-browser`,
   `timmy-app-agent-browser` and `timmy-app-display-nodes-browser` (the Workspace's tests, not this page's). They were not
-  investigated. Round R23 recorded five such files without naming them.
+  investigated. Round R23 recorded five such files without naming them. Slice 4 ran `timmy-app-agent-browser` again:
+  its three cases fail the same way with slice 4's changes and on slice 4's untouched base. The other three were not
+  run again.
+- **The order line is the page's.** It moves while Master is showing. On another page of the app a waiting order
+  waits until Master is shown again, and an order waiting when the page is closed is held, not sent. Keeping the line
+  in the companion, so it moves with no page open, is not built.
+- **A limb keeps its sides** when you drag a node across to the other side of its neighbour: it then runs round the
+  node until Tidy turns it. On a tidy board an order that was harvested two columns out still crosses the nodes
+  between it and the agent, and where notes in one column were resized to very different widths a limb can pass over
+  the wider one.

@@ -44,6 +44,12 @@ import "strings"
 	max_sends:   int & >=0 & <=10000
 	// whether callers on Timmy's MCP may use it at all
 	agents: bool
+	// round R24 (slice 4): the program was given one task. `program` then holds the one-task form with its {task} word
+	// in place; this is the task's size and hash, never its text.
+	task?: {
+		sha256: =~"^[0-9a-f]{64}$"
+		chars:  int & >=1 & <=4000
+	}
 }
 
 #Record: {
