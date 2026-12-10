@@ -33,7 +33,9 @@ interface ProgramRun {
 function runProgram(program: string, args: string[], timeoutMs: number): Promise<ProgramRun> {
   if (!onPath(program)) return Promise.resolve({ ok: false, missing: true, stdout: '' });
   return new Promise((resolve) => {
-    execFile(program, args, { timeout: timeoutMs, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+    // env is passed by name (2026-12-10): the PATH onPath() just read is the PATH the program is looked up on. Left out, a
+    // process.env that was replaced (a test does that) is not what Node 24.23 and later give the child: found here, ENOENT there.
+    execFile(program, args, { timeout: timeoutMs, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, env: process.env }, (error, stdout, stderr) => {
       // What reaches the model is bounded (R2 output limit): the start and the end, with a marker.
       if (!error) return resolve({ ok: true, missing: false, stdout: boundOutput(stdout ?? '') });
       const err = error as NodeJS.ErrnoException & { killed?: boolean };
