@@ -867,8 +867,10 @@ if (command === 'geo') {
 
 if (command === 'privacy') {
   // privacy-d5n9: `timmy privacy scan|audit|fixture|hook` — the public-repo privacy gate.
+  // The scanner runs where the person stands (2026-12-10): a path they give (--tree ., --json out.json) is theirs. It ran
+  // in Timmy's own folder before, so from a build "--tree ." was dist/, which git ignores: nothing was read and it said ok.
   const lane = fileURLToPath(new URL('../lanes/privacy/scan.mjs', import.meta.url));
-  const r = spawnSync('node', [lane, ...args.slice(1)], { stdio: 'inherit', cwd: fileURLToPath(new URL('..', import.meta.url)) });
+  const r = spawnSync('node', [lane, ...args.slice(1)], { stdio: 'inherit', cwd: process.cwd() });
   process.exit(r.status ?? 1);
 }
 

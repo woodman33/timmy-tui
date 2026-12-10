@@ -27,7 +27,8 @@
     "tests/stuck-file-reporter.ts",
     "tests/master-*.test.ts",
     "tests/timmy-app-master-*.test.ts",
-    "tests/timmy-app-logs-browser.test.ts"
+    "tests/timmy-app-logs-browser.test.ts",
+    "tests/privacy-scan-reads-the-tree.test.ts"
   ],
   "exclude": [
     "**/dist/**",

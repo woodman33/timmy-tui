@@ -328,9 +328,15 @@ if (import.meta.url === new URL(`file://${process.argv[1]}`).href || process.arg
     let result;
     if (has('--staged')) result = scanStaged(ROOT, P);
     else if (has('--history')) result = scanHistory(ROOT, P, flag('--ref') ? [flag('--ref')] : ['--all']);
-    else result = scanTree(resolve(flag('--tree', ROOT)), P);
+    else {
+      const dir = resolve(flag('--tree', ROOT));
+      result = scanTree(dir, P);
+      // Fail closed (2026-12-10): a scan that read no file must never say ok. git lists the files a tree scan reads, so a
+      // folder that is not a git work tree, or one git ignores entirely, lists none, and "0 findings" there says nothing.
+      if (!result.files) throw new Error(`nothing was scanned: git lists no file in ${dir} (it is not a git work tree, or git ignores all of it), so this scan cannot say the tree is clean`);
+    }
     const g = gate(result.findings);
-    const out = { ok: g.length === 0, ...summarize(result.findings), gated: g.length, fail_on: flag('--fail-on', 'medium'), base: result.base ?? undefined, base_identical: result.base_identical ?? undefined, exempted: result.exempted ?? undefined, patterns_sha256: P.sha256, findings: has('--quiet') ? undefined : result.findings.slice(0, 2000) };
+    const out = { ok: g.length === 0, ...summarize(result.findings), scanned: result.scanned ?? undefined, gated: g.length, fail_on: flag('--fail-on', 'medium'), base: result.base ?? undefined, base_identical: result.base_identical ?? undefined, exempted: result.exempted ?? undefined, patterns_sha256: P.sha256, findings: has('--quiet') ? undefined : result.findings.slice(0, 2000) };
     if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ ...out, findings: result.findings }, null, 1));
     if (mdOut) writeFileSync(mdOut, markdown('privacy.scan', [{ title: 'Findings', findings: result.findings }]));
     if (!has('--quiet') && !jsonOut) console.log(JSON.stringify(out, null, 1)); else console.log(JSON.stringify({ ...out, findings: undefined }));
