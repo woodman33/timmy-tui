@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { RUN_LOG, RUN_LOG_ROW } from '../src/companion/runlog.js';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
 import { fakeIdentityProvider, fakeUserId, type FakeIdentity } from './fixtures/fake-identity.js';
 import { startFakeOllamaJourney, type FakeOllamaJourney } from './fixtures/fake-ollama-journey.js';
@@ -455,6 +456,37 @@ describe('user isolation on the companion: a FAKE identity provider\'s RS256 tok
     for (const path of [ROUTES.connections, ROUTES.projects, ROUTES.chatModels, '/api/workspace']) {
       const r = await call('GET', path, { session: identity.token(B) });
       for (const word of ['FAKE-a-project', aProject!.id, 'FAKE: what time is it?', ...(aReceipt ? [aReceipt] : [])]) expect(r.text, `B's GET ${path} carries nothing of A's (${word})`).not.toContain(word);
+    }
+  });
+
+  // round R24 (the run log behind the app's Logs page, src/companion/runlog.ts): the log is the principal's own project's
+  it('the run log is the principal\'s: A reads the steps of A\'s turn and its sealed receipt; B, even naming A\'s project, reads none of them; the launch token alone 401', async () => {
+    expect(aProject, 'A\'s project (the case above)').toBeTruthy();
+    const own = await call('GET', RUN_LOG, { session: identity.token(A), query: { project: aProject!.id } });
+    expect(own.status, `A's own GET ${RUN_LOG}?project=<A's id>: ${own.text.slice(0, 300)}`).toBe(200);
+    expect(own.json?.project?.name).toBe('FAKE-a-project');
+    const events: Array<{ key: string; tag: string; source: string; summary: string; hash?: string }> = own.json?.events ?? [];
+    const tags = events.map((e) => e.tag);
+    expect(tags, `A's log lists the steps of A's turn: ${JSON.stringify(tags)}`).toEqual(expect.arrayContaining(['chat.turn.start', 'chat.tool', 'chat.turn.end']));
+    expect(events.filter((e) => e.source === 'receipt').length, `A's log lists the turn's sealed receipt beside its steps (chain: ${JSON.stringify(own.json?.chain)})`).toBeGreaterThan(0);
+    expect(own.json?.chain?.state, 'A\'s chain, verified in that reading').toBe('verified');
+    expect(own.text, 'no home path in A\'s own log').not.toContain(userHome(A));
+    expect(own.text, 'the message A sent is not in the log').not.toContain('FAKE: what time is it?');
+    const turnId = /"turn":"([^"]+)"/.exec((await call('GET', RUN_LOG_ROW, { session: identity.token(A), query: { project: aProject!.id, key: events.find((e) => e.tag === 'chat.turn.end')!.key } })).json?.raw ?? '')?.[1] ?? '';
+    expect(turnId, 'A reads the record behind A\'s own line').not.toBe('');
+    // B, naming A's project by its id and by its root: B's own log or a refusal, in no case a line of A's
+    for (const project of [aProject!.id, aProject!.root]) {
+      const r = await call('GET', RUN_LOG, { session: identity.token(B), query: { project } });
+      expect([200, 400, 403, 404], `B's GET ${RUN_LOG}?project=<A's>: ${r.status} ${r.text.slice(0, 200)}`).toContain(r.status);
+      for (const word of ['FAKE-a-project', aProject!.id, 'chat.turn.start', 'chat.tool', turnId]) expect(r.text, `B's GET ${RUN_LOG} carries nothing of A's (${word})`).not.toContain(word);
+      // a line of A's, asked for by its key
+      const row = await call('GET', RUN_LOG_ROW, { session: identity.token(B), query: { project, key: events[0].key } });
+      expect(row.json?.ok === true, `B's GET ${RUN_LOG_ROW} with A's key: ${row.status} ${row.text.slice(0, 200)}`).toBe(false);
+      for (const word of ['FAKE-a-project', aProject!.id, turnId]) expect(row.text).not.toContain(word);
+    }
+    for (const path of [RUN_LOG, RUN_LOG_ROW]) {
+      const r = await call('GET', path, { query: { project: aProject!.id, key: events[0].key } });
+      expect(r.status, `the launch token alone, GET ${path}: ${r.text.slice(0, 200)}`).toBe(401);
     }
   });
 

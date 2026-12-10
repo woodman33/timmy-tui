@@ -67,7 +67,16 @@ export interface ChatRunDeps {
   needsYouTimeoutMs?: number;
   /** opens the session (default openChatSession: the real turn); a test may count its calls, never replace the turn */
   open?: typeof openChatSession;
+  /**
+   * Round R24 (the run log, src/companion/runlog.ts): a recorder for one turn. It is told what the turn's stream is told
+   * (route, turn, tool, needs-you, done, error) and each NEEDS YOU's answer, never the answer's text (no delta). Best-effort:
+   * what it throws is dropped, so a log that cannot be written never fails a turn.
+   */
+  tap?: (turn: { user: ChatUser; root: string; env: Env }) => ChatRunTap;
 }
+
+/** What a recorder is told: the stream's event and its data, as the page gets them. */
+export type ChatRunTap = (event: 'route' | 'turn' | 'tool' | 'needs-you' | 'answer' | 'done' | 'error', data: Record<string, unknown>) => void;
 
 /** A NEEDS YOU nobody answered on the page is denied after this long (the gate then tells the model). */
 export const NEEDS_YOU_TIMEOUT_MS = 120_000;
@@ -137,7 +146,12 @@ export function mountChatRun(app: express.Express, deps: ChatRunDeps): void {
     const env = deps.userEnv(user);
     if (!deps.isOwnedRoot(user, root, env)) { res.status(400).json({ ok: false, error: 'Not sent: that project is not one of this account\'s projects, so nothing runs in it.' }); return; }
 
-    const sse = sseWriter(res);
+    const stream = sseWriter(res);
+    // round R24: the run log is told each event the page is told (never the answer's text)
+    let tap: ChatRunTap | null = null;
+    try { tap = deps.tap ? deps.tap({ user, root, env }) : null; } catch { tap = null; }
+    const told = (event: Parameters<ChatRunTap>[0], data: unknown): void => { if (!tap) return; try { tap(event, (data && typeof data === 'object' ? data : {}) as Record<string, unknown>); } catch { /* the log is best-effort */ } };
+    const sse = { send: (event: string, data: unknown): void => { stream.send(event, data); if (event !== 'delta') told(event as Parameters<ChatRunTap>[0], data); }, end: stream.end };
     let session: Awaited<ReturnType<typeof openChatSession>>;
     try {
       session = await open({ project: { name: basename(root), root }, surface: 'companion' }, { env, settings: () => userSettings(env, root), sessionTools: user.operator === true });
@@ -182,9 +196,10 @@ export function mountChatRun(app: express.Express, deps: ChatRunDeps): void {
           pending.delete(id);
           denied.add(ask.tool);
           sse.send('tool', { call: id, name: ask.tool, status: 'refused', words: `${ask.tool} did not run: nobody decided on this page within ${waitWords}, so it was denied. Next time, answer the NEEDS YOU here, or run the turn in the REPL (timmy) or the Workbench, where the box waits.` });
+          told('answer', { id, turn: turnId ?? null, tool: ask.tool, choice: 'deny', by: 'nobody', words: `${ask.tool}: denied, nobody answered within ${waitWords}` });
           resolve('deny');
         }, timeoutMs);
-        pending.set(id, { user: user.id, resolve: (d) => { clearTimeout(timer); pending.delete(id); if (d === 'deny') denied.add(ask.tool); resolve(d); } });
+        pending.set(id, { user: user.id, resolve: (d) => { clearTimeout(timer); pending.delete(id); if (d === 'deny') denied.add(ask.tool); told('answer', { id, turn: turnId ?? null, tool: ask.tool, choice: d, by: 'person', words: `${ask.tool}: ${d === 'once' ? 'allowed once' : d === 'session' ? 'allowed for this session' : 'denied'}` }); resolve(d); } });
         sse.send('needs-you', { id, turn: turnId ?? null, tool: ask.tool, words: `${ask.summary} (${ask.reason})`, ...(ask.detail ? { detail: ask.detail } : {}), options });
       }),
     };

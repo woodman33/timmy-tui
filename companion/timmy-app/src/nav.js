@@ -81,6 +81,10 @@ export const PAGES = Object.freeze([
   { id: 'models', group: 'more', glyph: '◉', title: 'Models & accounts', kicker: 'WORKSPACE / WHERE MODELS RUN',
     lead: 'Choose where Timmy’s model runs: on this computer (asked first), or a cloud account you connect.',
     context: 'The chosen model' },
+  // round R24 (the operator's order of 2026-12-09, 15:15: "this has to have a logs page also … live logs"): the project's log, live
+  { id: 'logs', group: 'foot', glyph: '☲', title: 'Logs', kicker: 'PROOF / WHAT HAPPENED, AS IT HAPPENS',
+    lead: 'Every step as it happens: a turn’s tools and approvals, sessions, jobs and sealed receipts, with the record behind each line.',
+    context: 'The selected line' },
   { id: 'runs', group: 'foot', glyph: '☰', title: 'Runs & receipts', kicker: 'PROOF / RUNS & RECEIPTS',
     lead: 'What ran, with proof: each answer and job, the model or tool that did it, and its sealed receipt.',
     context: 'The selected run' },
@@ -94,3 +98,16 @@ export const PAGES = Object.freeze([
 
 export const pageOf = (id) => PAGES.find((p) => p.id === id) || PAGES[0];
 export const isPage = (id) => PAGES.some((p) => p.id === id);
+
+/**
+ * Round R24: the short menu (the operator's "small, vertical permanent menu"): the five pages the Master screen works
+ * with, each under the one word the menu shows. The page it opens keeps its own title.
+ */
+export const SHORT_MENU = Object.freeze([
+  { id: 'master', word: 'Master' },
+  { id: 'logs', word: 'Logs' },
+  { id: 'models', word: 'Providers' },
+  { id: 'settings', word: 'Options' },
+  { id: 'help', word: 'Help' },
+]);
+export const inShortMenu = (page) => SHORT_MENU.some((m) => m.id === page);

@@ -18,7 +18,8 @@ is a board kept per project (`master-run`, in the project's board storage), so i
 | OrcaRouter and Cloudflare Workers AI as a session's model route | **Written** from each one's OpenAI-compatible endpoint. **Never contacted:** no key was set where this was tested |
 | OrcaRouter or Cloudflare answering the chat itself | **Not built.** The chat answers through OpenRouter or Ollama, as before |
 | Engines other than tmux (zellij, rmux, herdr-core, ACP, ACPX, Cloudroom, pi-durable) | **Named only**, as in round R22 |
-| The Rive faces on the nodes | **Mounted** through the app's existing bindings. The compiled `.riv` is not in this repository, so no animation was observed in the tests |
+| The Rive faces on the nodes | **Drawn.** The agent node's face is the `AgentConsole` artboard of `timmy-ui.riv` (in this repository under `src/companion/assets/rive/timmy-ui/`), and the NEEDS YOU buttons are its `ActionButton`. Checked in a real page: the node holds a canvas the bindings mark `drawn`, and the file is served. An earlier version of this table said the file was not in the repository; that was wrong. New artboard shapes are compiled with the Rive CLI on the operator's machine, so new nodes reuse the three there are (AgentConsole, ProviderCard, ActionButton) |
+| The Logs page and the short menu (round R24) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-logs-browser.test.ts`), with a scripted FAKE model |
 | A workflow node (`+ workflow`): the Workspace's own operation node on this board | **Added by hand** where this was built. Running an operation from this board was **not exercised** in this round's tests |
 | A cloud backup of boards and records | **Not built** |
 | macOS | **Not run** |
@@ -102,6 +103,40 @@ The chat's agent has four more tools. Each is the session service called as an a
 
 A missing key or account id refuses the open and names the variable. Whether a given harness honours those variables is
 that program's own behaviour and was not tested here.
+
+## Logs (round R24)
+
+**Logs** on the menu (or `/logs` in the REPL) is the project's log, live: the newest line is last, and the page reads
+about once a second while it is shown. It asks for nothing again while the store has not changed.
+
+- **What is in it.** The same reading as the terminal Workbench's Logs tab (`src/workbench/logs-tab.ts`): the project's
+  sealed receipts, its operations, its jobs' events and the store's other events. Round R24 adds the steps of a chat
+  turn, which until now were said only to the page that started the turn: `chat.turn.start` (the model and where it
+  runs), `chat.tool` (asked, ran, refused, failed), `chat.needs_you`, `chat.answer` (allowed once, allowed for the
+  session, denied, and whether a person or nobody answered), `chat.turn.end` (with its receipt) and `chat.error`.
+- **What is not in it.** The answer's text, and what a NEEDS YOU asked (it can show text about to be typed into a
+  terminal). The log says that a tool waited on a person and what was decided.
+- **The record behind a line.** Select a line: the context column shows where it was read from and the raw line.
+- **Who may read it.** The page's user, for their own project. With an identity provider configured, a signed-in user
+  reads only their own project's log, and the launch token alone is refused (401). The page only reads: it runs and
+  changes nothing.
+- **The receipt chain** in the band is verified in that reading (`verifyChain`); the green mark is only for that.
+- **Show** narrows to chat steps, receipts, jobs or other events; **Find** to lines with those words; **Pause** stops
+  the reading until **Go live**.
+- A job's own events are in its own files, so they can show up to 15 seconds late. Up to 300 lines are listed; the band
+  says how many older ones are not.
+- **On a phone** a line is two rows of text (its time and its state, then its words, which wrap), the list still
+  follows its end, and the selected line's record is under the list and is brought into view.
+
+## The short menu (round R24)
+
+On Master and Logs the rail is five items, each a mark over one word: **Master**, **Logs**, **Providers** (the Models &
+accounts page), **Options** (Settings & options) and **Help**. It stays while a person moves among those five.
+**All pages** at its foot shows every page of the app; folding the rail on one of the five brings the short menu back.
+A phone's drawer keeps every page.
+
+**Help** (Help & find) says how the two pages are used: the message line's keys on Master (`/`, `@`, `+`, Tab) and the
+keys in Logs under THE KEYS, and where the log and the sessions are kept under WHERE THINGS ARE KEPT.
 
 ## Limits
 

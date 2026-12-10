@@ -166,6 +166,7 @@ const PAGE_COMMANDS = [
   { id: 'stop', title: '/stop', about: 'Stop the turn this page runs.' },
   { id: 'model', title: '/model', about: 'Choose the model the next turn uses (Models & accounts).' },
   { id: 'sessions', title: '/sessions', about: 'List this project’s sessions here.' },
+  { id: 'logs', title: '/logs', about: 'Open the live log: every step of this project as it happens.' },
   { id: 'fit', title: '/fit', about: 'Fit every node of the board in view.' },
   { id: 'help', title: '/help', about: 'What /, @ and + do.' },
 ];
@@ -270,6 +271,7 @@ function Repl({ editor, inject }) {
     if (id === 'new') { clearAttached(); await newConversation(); note('note', getState().note || 'A new conversation.'); }
     else if (id === 'stop') { if (running) await stop(); else note('note', 'No turn of this page is running.'); }
     else if (id === 'model') goTo('models');
+    else if (id === 'logs') goTo('logs');
     else if (id === 'fit') { if (editor) fitBoard(editor); }
     else if (id === 'help') note('note', HELP);
     else if (id === 'sessions') {

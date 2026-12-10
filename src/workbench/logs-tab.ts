@@ -47,6 +47,8 @@ const LOGS_NONE = 'No Timmy surface replays runs yet.';
 const LOGS_C = 'events and receipts in words';
 /** How many events the log lists (the newest). */
 export const LOG_MAX = 80;
+/** The most a caller may ask for (round R24: the app's Logs page). */
+export const LOG_MAX_ASKED = 600;
 /** How many of a run's last lines are read. */
 export const TAIL_LINES = 60;
 /** How many runs' logs one reading reads (the newest of those the listed events name). */
@@ -163,6 +165,8 @@ export interface LogsReadInput {
   /** the job records, when the caller has read them (else they are read from <home>/jobs) */
   records?: readonly JobRecord[];
   now?: number;
+  /** how many of the newest events are listed: LOG_MAX when absent (the tab's); the app's Logs page asks for more, up to LOG_MAX_ASKED */
+  max?: number;
 }
 
 const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -241,6 +245,19 @@ const opStatus = (s: OperationRecord['state']): LogEvent['status'] => (
 
 const compact = (o: unknown): string => { try { return JSON.stringify(o) ?? ''; } catch { return ''; } };
 
+/**
+ * How a bus event stands, in a word and a tone. Round R24: the companion's chat steps (src/companion/runlog.ts) say their
+ * own state, so a step that waits on a person, was denied or failed is not drawn as a quiet row.
+ */
+function busStatus(kind: string, p: Record<string, unknown>): LogEvent['status'] {
+  if (kind === 'approval.required' || kind === 'chat.needs_you') return { word: 'waits on you', tone: 'attention' };
+  const word = str(p.status) ? p.status : '';
+  if (kind === 'chat.error') return { word: 'error', tone: 'failure' };
+  if (kind === 'chat.answer') return { word: str(p.choice) ? (p.choice === 'deny' ? 'denied' : p.choice === 'session' ? 'allowed for the session' : 'allowed once') : '', tone: p.choice === 'deny' ? 'attention' : 'quiet' };
+  if (kind === 'chat.tool' || kind === 'chat.turn.end') return { word, tone: word === 'failed' ? 'failure' : word === 'refused' || word === 'cancelled' ? 'attention' : 'quiet' };
+  return { word, tone: 'quiet' };
+}
+
 /** A bus event's payload in a few words: its own words where it has them, else its fields. */
 function busWords(kind: string, payload: unknown): string {
   const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
@@ -259,6 +276,7 @@ export function readLogs(i: LogsReadInput): LogsData {
   const id = projectId(root);
   const scrub = scrubFor(root, env);
   const notes: string[] = [];
+  const max = Math.max(1, Math.min(Number.isInteger(i.max) ? (i.max as number) : LOG_MAX, LOG_MAX_ASKED));
   // the store this project's seals go to: TIMMY_STORE when it is set, else the project's own (state.ts chainOf)
   const dir = env.TIMMY_STORE ? undefined : root;
   const file = receiptsPath('runs', dir);
@@ -299,7 +317,7 @@ export function readLogs(i: LogsReadInput): LogsData {
   let foreign = 0;
   // the receipts, from the newest (a long chain: the newest LOG_MAX of this project's)
   let taken = 0;
-  for (let n = receipts.length - 1; n >= 0 && taken < LOG_MAX; n -= 1) {
+  for (let n = receipts.length - 1; n >= 0 && taken < max; n -= 1) {
     const r = receipts[n];
     if (!ours(r)) { foreign += 1; continue; }
     taken += 1;
@@ -345,7 +363,7 @@ export function readLogs(i: LogsReadInput): LogsData {
   // the store's other events (`timmy events`); a receipt's own "receipt.sealed" is its receipt row above. A shared store's events
   // are listed only when they name this project
   let busTaken = 0;
-  for (let n = busLines.length - 1; n >= 0 && busTaken < LOG_MAX; n -= 1) {
+  for (let n = busLines.length - 1; n >= 0 && busTaken < max; n -= 1) {
     const b = busLines[n];
     if (b.ev.kind === 'receipt.sealed') continue;
     const p = b.ev.payload && typeof b.ev.payload === 'object' ? b.ev.payload as Record<string, unknown> : {};
@@ -353,14 +371,14 @@ export function readLogs(i: LogsReadInput): LogsData {
     busTaken += 1;
     all.push({
       key: `bus:${b.n}`, source: 'bus', at: str(b.ev.ts) ? b.ev.ts : '', tag: b.ev.kind, summary: scrub(busWords(b.ev.kind, b.ev.payload)).slice(0, 400),
-      status: b.ev.kind === 'approval.required' ? { word: 'waits on you', tone: 'attention' } : { word: str(p.status) ? p.status : '', tone: 'quiet' },
+      status: busStatus(b.ev.kind, p),
       ...(str(p.operation) ? { operation: p.operation } : {}),
       raw: { where: `${shownPath(busFile, root, env)}:${b.n}`, text: scrub(b.text).slice(0, RAW_MAX) },
     });
   }
   const time = (e: LogEvent): number => { const t = Date.parse(e.at); return Number.isFinite(t) ? t : 0; };
   all.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0) || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
-  const events = all.slice(0, LOG_MAX);
+  const events = all.slice(0, max);
 
   // the operations and jobs the listed rows name
   const byOp = new Map<string, string[]>();

@@ -29,6 +29,12 @@ const KEYS = [
   { keys: ['⌘ / Ctrl', 'Z'], words: 'Undo', where: 'Canvas', page: 'canvas' },
   { keys: ['⌘ / Ctrl', 'Shift', 'Z'], words: 'Redo', where: 'Canvas', page: 'canvas' },
   { keys: ['Delete'], words: 'Delete what is selected on the desk', where: 'Canvas', page: 'canvas' },
+  // rounds R23 and R24: the Master page's message line and the Logs page
+  { keys: ['/'], words: 'List this project’s skills and the page’s commands; choosing a skill attaches it to the next message', where: 'Master · the message line', page: 'master' },
+  { keys: ['@'], words: 'List the integrations; choosing one names it in the next message', where: 'Master · the message line', page: 'master' },
+  { keys: ['+'], words: 'Open a harness or a shell as a terminal node, or add a workflow node', where: 'Master · the message line', page: 'master' },
+  { keys: ['Tab'], words: 'Complete the highlighted row of a list (Esc closes the list)', where: 'Master · the message line', page: 'master' },
+  { keys: ['↑', '↓'], words: 'Move along the lines (Enter shows the record behind a line)', where: 'Logs', page: 'logs' },
 ];
 
 /** Where Timmy keeps what it does (as this build keeps it; nothing here is a promise of more). */
@@ -37,6 +43,8 @@ const KEPT = [
   { title: 'The conversation', words: 'One conversation per project, shared by every surface of Timmy (the terminal, this app, the Workbench); New conversation starts another and keeps the last one.', page: 'chat' },
   { title: 'The desk', words: 'One desk per project, kept in Timmy’s project storage and saved as you work. Export canvas in the footer saves it as a file; Import opens one again.', page: 'canvas' },
   { title: 'MCP calls', words: 'Each call made from Tools & integrations is kept with its request, answer and wire trace under .timmy/mcp in the project.', page: 'tools' },
+  { title: 'The log', words: 'Each step is a line in the project’s event stream, beside its receipts (.timmy/receipts in the project, unless a shared store is set): a turn’s tools, what waited on you and what you decided, sessions and jobs. Logs shows it as it happens. An answer’s text and what a NEEDS YOU asked are not written there.', page: 'logs' },
+  { title: 'Sessions', words: 'A harness or a shell opened on Master is one program on a tmux server of its own; timmy session ls in a terminal lists the same ones. Each open, send and close is sealed; a send’s receipt holds the size and SHA-256 of what was typed, never the text.', page: 'master' },
   { title: 'This app’s choices', words: 'The theme, the page you were on and whether Timmy may ask this computer’s Ollama are kept in this browser only. The launch token is kept in this page’s memory, never stored.', page: 'settings' },
 ];
 
@@ -101,7 +109,7 @@ export default function HelpPage() {
         </Panel>
       ) : null}
       {keys.length ? (
-        <Panel id="keys" kicker="THE KEYS" title="In the composer and on the desk">
+        <Panel id="keys" kicker="THE KEYS" title="In the composer, on Master, in Logs and on the desk">
           <table className="ta-table">
             <thead><tr><th>Keys</th><th>What it does</th><th>Where</th></tr></thead>
             <tbody>
