@@ -13,10 +13,12 @@ import ControlPage from './control.jsx';
 import FilesPage from './files.jsx';
 import WorkflowsPage from './workflows.jsx';
 import MasterPage from './master.jsx';
+import LogsPage from './logs.jsx';
 import { AnimatePage, CardLabPage, FilmRoomPage, ModelStudioPage, StreamStudioPage } from './miniapp.jsx';
 
 export const PAGE_PARTS = {
   master: MasterPage,
+  logs: LogsPage,
   'card-lab': CardLabPage,
   'film-room': FilmRoomPage,
   'model-studio': ModelStudioPage,

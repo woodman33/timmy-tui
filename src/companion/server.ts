@@ -154,6 +154,7 @@ import { SpatialExecutor } from '../spatial/jobs.js';
 import { ControlRuns, mountControlRuns, type ControlDeps } from './control-runs.js';
 import { mountCatalog } from './catalog-route.js';
 import { mountMaster, type MasterContext } from './master.js';
+import { chatRecorder, mountRunLog } from './runlog.js';
 import { mountCanvasAgent } from './canvas-agent.js';
 import { ConnectorOps, mountConnectorOps, tregState, type ConnectorDeps } from './connector-ops.js';
 import { verifyHello } from './identity/middleware.js';
@@ -886,7 +887,8 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
   });
   // R11 round 4 (H169, contract C3): the page's chat is the real agent turn (POST /api/chat/turn SSE, /api/chat/answer,
   // /api/chat/stop { id }) in the user's own project under the user's env
-  mountChatRun(app, { withToken, withUser: withUserOrOperator, json: express.json({ limit: '80kb' }), userEnv: (u, base) => principalEnv(u, base), isOwnedRoot: principalOwns });
+  // (round R24: each turn's steps are written to the store's event stream, so the Logs page and the Workbench's Logs tab have them)
+  mountChatRun(app, { withToken, withUser: withUserOrOperator, json: express.json({ limit: '80kb' }), userEnv: (u, base) => principalEnv(u, base), isOwnedRoot: principalOwns, tap: chatRecorder() });
   // R11 round 5 (H174, contract 23:52): the Rive components' listing (GET /api/rive/assets: each component's .riv when it is
   // here, its editable source beside it) and their files (/assets/rive/<component>/<file>), for the page's Inspect animation view
   mountRiveAssets(app, { withToken, withUser: withUserOrOperator });
@@ -1020,6 +1022,18 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
       return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env: { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) } };
     },
     ...(options.master ? options.master : {}),
+  });
+  // round R24: the run log behind the app's Logs page (the Workbench's own reading, for the page's user and their project)
+  mountRunLog(app, {
+    withToken, withUser: withUserOrOperator,
+    scopeOf: (req) => {
+      const u = (req as express.Request & { user?: Principal }).user;
+      const own = Boolean(u && !u.operator);
+      const p = own ? userProjectOf(req) : projectFor(req);
+      if (!p || !u) return null;
+      const env = own ? identity.envOf(req) : { ...chatEnv() };
+      return { project: { name: p.name, root: p.root }, env: { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) } };
+    },
   });
   app.get('/', (_req, res) => { sendPage(res); });
   // R4 (H104, second part): the address another surface links a run detail with (the terminal Workbench's Activity, a Timmy

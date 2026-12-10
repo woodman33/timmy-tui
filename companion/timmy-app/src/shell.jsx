@@ -6,8 +6,8 @@
 // next action → work area → contextual tools and details → progress and evidence.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { onRequest, requestLog } from './api.js';
-import { GROUPS, PAGES, pageOf } from './nav.js';
-import { goTo, loadProjects, setDock, setDrawer, setRailSlim, setTheme, switchProject, useApp } from './store.js';
+import { GROUPS, PAGES, SHORT_MENU, inShortMenu, pageOf } from './nav.js';
+import { goTo, loadProjects, setDock, setDrawer, setMenuShort, setRailSlim, setTheme, switchProject, useApp } from './store.js';
 import { Button, clock } from './ui.jsx';
 
 // ── the rail ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -69,8 +69,21 @@ export const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => match
 export function useRailSlim() {
   const page = useApp((s) => s.page);
   const fold = useApp((s) => s.railFold);
-  // (round R23: the Master page's two panes are that page's work too, so the rail starts folded there as on the Canvas)
-  return fold === null || fold === undefined ? page === 'canvas' || page === 'master' : Boolean(fold[page] ?? fold.all);
+  const short = useApp((s) => s.menuShort);
+  // (round R23: the Master page's two panes are that page's work too, so the rail starts folded there as on the Canvas;
+  // round R24: and on the short menu's five pages while that menu is the one shown)
+  const byDefault = page === 'canvas' || page === 'master' || (short && inShortMenu(page));
+  if (fold === null || fold === undefined) return byDefault;
+  const chosen = fold[page] ?? fold.all;
+  return chosen === undefined ? byDefault : Boolean(chosen);
+}
+
+/** Round R24: whether the rail draws the short menu: it is folded, the short menu is on, and this page is one of its five. */
+export function useShortMenu() {
+  const page = useApp((s) => s.page);
+  const short = useApp((s) => s.menuShort);
+  const slim = useRailSlim();
+  return slim && short && inShortMenu(page);
 }
 
 export function Rail() {
@@ -90,6 +103,33 @@ export function Rail() {
   }, [narrow, drawer]);
   const hidden = narrow && !drawer;
   const slim = useRailSlim();
+  // round R24: the short menu, on a window wide enough for a rail (a phone's drawer keeps every page)
+  const shortMenu = useShortMenu() && !narrow;
+  if (shortMenu) {
+    return (
+      <nav ref={nav} className="ta-rail is-short" aria-label="Timmy">
+        <div className="ta-rail-brand">
+          <span className="ta-mark" aria-hidden="true">T</span>
+        </div>
+        <div className="ta-rail-group ta-rail-short" role="group" aria-label="Menu">
+          {SHORT_MENU.map((m) => {
+            const p = pageOf(m.id);
+            return (
+              <button key={m.id} type="button" className="ta-rail-item ta-rail-core" aria-current={page === m.id ? 'page' : undefined} onClick={() => goTo(m.id)} data-nav={m.id}
+                title={m.word === p.title ? p.title : `${m.word}: ${p.title}`}>
+                <span className="ta-rail-glyph" aria-hidden="true">{p.glyph}</span>
+                <span className="ta-rail-word">{m.word}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button type="button" className="ta-rail-item ta-rail-core ta-rail-all" onClick={() => setMenuShort(false)} title="Show every page of the app">
+          <span className="ta-rail-glyph" aria-hidden="true">⋯</span>
+          <span className="ta-rail-word">All pages</span>
+        </button>
+      </nav>
+    );
+  }
   return (
     <nav ref={nav} className={`ta-rail${drawer ? ' is-open' : ''}`} aria-label="Timmy" inert={hidden} aria-hidden={hidden ? 'true' : undefined}
       {...(narrow && drawer ? { role: 'dialog', 'aria-modal': 'true' } : {})}>

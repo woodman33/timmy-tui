@@ -582,6 +582,17 @@ html[data-theme="glacier"] {
 .ta-floatbar .ta-toolsrow-note { max-width: 220px; }
 .ta-stage-note { position: absolute; z-index: 401; top: 14px; left: 50%; transform: translateX(-50%); max-width: min(640px, calc(100% - 360px)); margin: 0; padding: 8px 14px; border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--ta-hl-cool) 30%, transparent); background: color-mix(in srgb, var(--timmy-ui-elev-surface, #111A23) 92%, transparent); font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+/* round R24: the short menu (Master, Logs, Providers, Options, Help): each page's mark over its one word, so the menu reads
+   without a hover; the page shown has the accent bar the full rail gives it */
+.ta-rail.is-short { gap: 10px; }
+.ta-rail.is-short .ta-rail-brand { justify-content: center; padding: 2px 0 6px; }
+.ta-rail-short { display: grid; gap: 4px; }
+.ta-app.is-slim .ta-rail-item.ta-rail-core { flex-direction: column; gap: 3px; min-height: 52px; padding: 8px 0 6px; }
+.ta-rail-word { font-size: 10px; line-height: 1.1; letter-spacing: .02em; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.ta-rail-core[aria-current="page"] .ta-rail-word, .ta-rail-core:hover .ta-rail-word { color: var(--timmy-ui-text, #ECF1F5); }
+.ta-app.is-slim .ta-rail-item.ta-rail-core[aria-current="page"]::before { left: -8px; top: 12px; bottom: 12px; }
+.ta-rail-all { margin-top: auto; }
+.ta-rail-all .ta-rail-word { color: var(--timmy-ui-text-muted, #9AAFC3); }
 @media (prefers-reduced-motion: reduce) { .ta-app, .ta-layer-fold, .ta-layer-body, .ta-rail-fold { transition: none; } }
 /* a phone: the stage, then its tools, then the inspector, one under the other */
 @media (max-width: 900px) {

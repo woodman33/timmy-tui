@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { call, getJson, postJson, postSse } from './api.js';
 import { riveFeed } from './rive.jsx';
-import { PAGES, isPage } from './nav.js';
+import { PAGES, inShortMenu, isPage } from './nav.js';
 
 /** Timmy's pages (./nav.js): the permanent rail's order and each page's purpose. */
 export { PAGES };
@@ -27,6 +27,10 @@ const initial = {
   drawer: false,
   // the rail folded to its icons, per page the person chose it on (null: folded on the Canvas only, the default)
   railFold: null,
+  // round R24: the short menu (Master, Logs, Providers, Options, Help) is the one shown on its five pages: on from the first
+  // time Master or Logs is opened, off once the person asks for all pages (menuAll), on again when they fold the rail there
+  menuShort: false,
+  menuAll: false,
   dock: read(DOCK, '') === 'open',
   projects: null, // GET /api/projects (accounts) — null until asked
   projectId: null,
@@ -47,6 +51,7 @@ const initial = {
   pull: null, // an Ollama download this page started
   note: '',
 };
+initial.menuShort = initial.page === 'master' || initial.page === 'logs';
 
 let state = initial;
 const subs = new Set();
@@ -105,14 +110,16 @@ export function setSearch(source, text) { set((s) => ({ search: { ...s.search, [
 // ── the person's choices ──
 
 // `from`: the page the person came from (a framed app's "Back" returns there)
-export function goTo(page) { if (isPage(page)) { set((s) => ({ page, drawer: false, from: s.page !== page ? s.page : s.from })); write(PAGE, page); try { window.scrollTo(0, 0); } catch { /* no window */ } } }
+export function goTo(page) { if (isPage(page)) { set((s) => ({ page, drawer: false, from: s.page !== page ? s.page : s.from, menuShort: s.menuShort || ((page === 'master' || page === 'logs') && !s.menuAll) })); write(PAGE, page); try { window.scrollTo(0, 0); } catch { /* no window */ } } }
 /** The page the person came from, else Chat (Timmy's home). */
 export function goBack() { const s = getState(); goTo(s.from && s.from !== s.page && isPage(s.from) ? s.from : 'chat'); }
 /** Open a mini-app at a place of its own (Files' "Open inspection": Card Lab at `/?run=<id>`): its page opens it there. */
 export function openApp(app, to) { set({ appTarget: { app, to: typeof to === 'string' ? to : null, at: Date.now() } }); goTo(app); }
 export function takeAppTarget(app) { const t = state.appTarget; if (!t || t.app !== app) return null; set({ appTarget: null }); return t.to; }
 export function setDrawer(open) { set({ drawer: !!open }); }
-export function setRailSlim(slim) { set((s) => ({ railFold: { ...(s.railFold || {}), [s.page]: !!slim } })); }
+export function setRailSlim(slim) { set((s) => ({ railFold: { ...(s.railFold || {}), [s.page]: !!slim }, ...(slim && inShortMenu(s.page) ? { menuShort: true, menuAll: false } : {}) })); }
+/** Round R24: shows the short menu (true) or every page (false). Showing every page also unfolds the rail on this page. */
+export function setMenuShort(short) { set((s) => ({ menuShort: !!short, menuAll: !short, railFold: { ...(s.railFold || {}), [s.page]: !!short } })); }
 export function setDock(open) { set({ dock: !!open }); write(DOCK, open ? 'open' : 'folded'); }
 
 /** The person's projects (GET /api/projects: only a companion with accounts answers it; else the one project the page shows). */
