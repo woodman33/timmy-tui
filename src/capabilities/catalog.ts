@@ -12,6 +12,9 @@
  *   connectors  src/companion/connector-ops.ts       Treg's five words (given by the companion, each from a record)
  *   workflows   src/workflows/upmd.ts                the workflow runner (upmd) found the Workflows page's way
  *   spatial     src/spatial/tools.ts                 Brush, KIRI (Blender) and gsplat in the prepared spatial tools folder
+ *   arsenal     src/capabilities/arsenal.ts          round R20: tools a Timmy command already launches, ships with or names
+ *                                                    that no registry above lists (code agents, MCP wire tools, exports)
+ *   runtimes    src/runtime/profiles.ts              round R20: the harness profiles `timmy runtimes list` prints
  *
  * Each entry keeps its source registry and namespaced id, its supported operations (with WHERE each can be started today),
  * the adapter that actually routes it, its setup blocker, and six facts kept apart:
@@ -26,8 +29,14 @@
  * A fact is true, false, or unknown (null: not read on this surface, with the words saying how it would be read). Nothing is
  * run or contacted to build the catalog. Similarly named entries with different execution contracts (OpenHands as a Control
  * Room harness, as the vision registry's bounded review, as an inventory agent row) stay separate entries.
+ *
+ * Round R20 adds two readings DERIVED from those facts (src/capabilities/purpose.ts), so a person can find a thing by what it
+ * is for and see first whether it can be used: `purpose` (one of ten groups, in the order work flows) and `status` (callable,
+ * setup, installed or listed). Neither is a seventh fact, and neither is ever true where the facts are not.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { LANE_RUNNERS } from '../agent/lanes.js';
 import { auditProviders, getProviderRegistry, type ProviderId } from '../agent/provider-registry.js';
 import { locateNative, NATIVE_APPS, type NativeApp } from '../native/index.js';
@@ -35,7 +44,10 @@ import { integrationCatalog } from '../vision/integrations/registry.js';
 import { findUpmd } from '../workflows/upmd.js';
 import { SPATIAL_TOOLS, spatialToolStates, type SpatialToolState } from '../spatial/tools.js';
 import { readChain } from '../utils/receipts.js';
+import { packagedPath, packageRoot } from '../utils/asset-dirs.js';
+import { ARSENAL_FILE, arsenalEntries, runtimeEntries, RUNTIMES_FILE, type ArsenalContext } from './arsenal.js';
 import { whichOnPath } from './live.js';
+import { PURPOSES, purposeOf, STATUSES, statusOf, type CatalogStatus, type PurposeId } from './purpose.js';
 import type { Inventory, InventoryRow } from './inventory.js';
 
 export const CATALOG_SCHEMA = 'timmy.integration-catalog/1' as const;
@@ -51,7 +63,7 @@ export const CATALOG_STATE_MEANS: Readonly<Record<CatalogState, string>> = {
 };
 
 export type CatalogKind = 'model' | 'tool' | 'mcp' | 'lane' | 'harness' | 'vision' | 'native' | 'provider' | 'app' | 'connector';
-export type CatalogRegistry = 'inventory' | 'lanes' | 'native' | 'vision' | 'providers' | 'apps' | 'connectors' | 'workflows' | 'spatial';
+export type CatalogRegistry = 'inventory' | 'lanes' | 'native' | 'vision' | 'providers' | 'apps' | 'connectors' | 'workflows' | 'spatial' | 'arsenal' | 'runtimes';
 /** Where an operation can be started today: on the Workspace canvas (a node), in the Control Room, in the terminal, on its page. */
 export type OperationWhere = 'canvas' | 'control-room' | 'terminal' | 'page';
 
@@ -74,6 +86,12 @@ export interface CatalogEntry {
   /** a registry entry with no runtime adapter in this Timmy (kept visible, never offered as an operation) */
   metadataOnly?: boolean;
   states: Record<CatalogState, CatalogFact>;
+  /** one plain line on what it is for in Timmy, where its registry gives one */
+  what?: string;
+  /** the group it belongs to, by what it is for (src/capabilities/purpose.ts): set on every entry the catalog returns */
+  purpose?: PurposeId;
+  /** the one word read from its facts (callable, setup, installed, listed): set on every entry the catalog returns */
+  status?: CatalogStatus;
 }
 
 export interface Catalog {
@@ -85,6 +103,10 @@ export interface Catalog {
   entries: CatalogEntry[];
   /** the registries read, each with how many entries it gave (a registry that failed to read says so) */
   registries: Array<{ registry: CatalogRegistry; file: string; entries: number; error?: string }>;
+  /** the ten groups, in order, each with how many entries it holds and how many of those are callable now */
+  purposes: Array<{ id: PurposeId; label: string; lead: string; entries: number; callable: number }>;
+  /** the four statuses, in order, each with what it means and how many entries have it */
+  statuses: Array<{ id: CatalogStatus; label: string; means: string; entries: number }>;
 }
 
 /** The hosted apps as the companion lists them for the request's principal and project (src/companion/miniapps/routes.ts). */
@@ -121,6 +143,8 @@ export interface CatalogParts {
   which?: (program: string) => string | null;
   /** the spatial tools' states (a test's seam; src/spatial/tools.ts spatialToolStates from env otherwise) */
   spatial?: () => SpatialToolState[];
+  /** the arsenal's readings (a test's seam; the PATH, files, this package and this project's receipts otherwise) */
+  arsenal?: Partial<ArsenalContext>;
   now?: number;
 }
 
@@ -128,7 +152,7 @@ const F = (ok: boolean | null, words: string, source: string): CatalogFact => ({
 const SRC = {
   inventory: 'src/capabilities/inventory.ts', lanes: 'src/agent/lanes.ts', native: 'src/native/index.ts', vision: 'src/vision/integrations/registry.ts',
   providers: 'src/agent/provider-registry.ts', apps: 'src/companion/miniapps/registry.ts', connectors: 'src/companion/connector-ops.ts',
-  workflows: 'src/workflows/upmd.ts', spatial: 'src/spatial/tools.ts',
+  workflows: 'src/workflows/upmd.ts', spatial: 'src/spatial/tools.ts', arsenal: ARSENAL_FILE, runtimes: RUNTIMES_FILE,
 } as const;
 const researched = (registry: CatalogRegistry): CatalogFact => F(true, `named in ${SRC[registry]}`, SRC[registry]);
 const notDiscovered = (how: string, source: string): CatalogFact => F(null, `not observed on this surface: ${how}`, source);
@@ -374,6 +398,40 @@ function spatialEntries(parts: CatalogParts): CatalogEntry[] {
   });
 }
 
+/**
+ * The version of a package this Timmy ships with, read from that package's own package.json, or null. It is looked for where
+ * npm puts a dependency: under this package's node_modules (a checkout, a global install), else beside this package when
+ * this package is itself inside a node_modules folder (a project install, where dependencies are hoisted). A scoped name is
+ * two folders; a name of any other shape is not read.
+ */
+export function shippedVersion(root: string | undefined, pkg: string, read: (file: string) => string | undefined): string | null {
+  if (!root || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg)) return null;
+  const parent = dirname(root);
+  const places = [join(root, 'node_modules'), ...(basename(parent) === 'node_modules' ? [parent] : [])];
+  for (const place of places) {
+    const text = read(join(place, ...pkg.split('/'), 'package.json'));
+    if (text === undefined) continue;
+    try { const v = (JSON.parse(text) as { version?: unknown } | null)?.version; if (typeof v === 'string') return v; } catch { /* not a manifest: look in the next place */ }
+  }
+  return null;
+}
+
+/** What the arsenal reads by default: the PATH, files, this Timmy's own package and this project's receipts (each a seam). */
+function arsenalContext(parts: CatalogParts): ArsenalContext {
+  const env = parts.env ?? process.env;
+  const root = packageRoot(import.meta.url);
+  return {
+    env,
+    home: env.HOME ?? homedir(),
+    which: parts.which ?? ((p) => whichOnPath(p, env as NodeJS.ProcessEnv)),
+    exists: (p) => existsSync(p),
+    packaged: (rel) => packagedPath(rel, import.meta.url, { kind: 'file' }) !== undefined,
+    version: (pkg) => shippedVersion(root, pkg, (file) => { try { return readFileSync(file, 'utf8'); } catch { return undefined; } }),
+    chain: () => (parts.cwd ? readChain('runs', parts.cwd) : []),
+    ...parts.arsenal,
+  };
+}
+
 /** The catalog: every registry's entries, each fact from its own source. Nothing is run or contacted. */
 export function buildCatalog(parts: CatalogParts): Catalog {
   const registries: Catalog['registries'] = [];
@@ -393,10 +451,17 @@ export function buildCatalog(parts: CatalogParts): Catalog {
   else registries.push({ registry: 'connectors', file: SRC.connectors, entries: 0, error: 'Treg’s state was not given (the operator’s connection)' });
   take('workflows', () => [upmdEntry(parts)]);
   take('spatial', () => spatialEntries(parts));
+  const arsenal = arsenalContext(parts);
+  take('arsenal', () => arsenalEntries(arsenal));
+  take('runtimes', () => runtimeEntries(arsenal));
+  // the two derived readings, on every entry (a registry that knows an entry's purpose has already said it)
+  for (const e of entries) { e.purpose = purposeOf(e); e.status = statusOf(e); }
   return {
     schema: CATALOG_SCHEMA, readAt: new Date(parts.now ?? Date.now()).toISOString(), states: CATALOG_STATES, means: CATALOG_STATE_MEANS,
     read: 'files, settings, this project’s receipts and the host’s own state; nothing run, nothing contacted',
     entries, registries,
+    purposes: PURPOSES.map((p) => { const mine = entries.filter((e) => e.purpose === p.id); return { ...p, entries: mine.length, callable: mine.filter((e) => e.status === 'callable').length }; }),
+    statuses: STATUSES.map((s) => ({ ...s, entries: entries.filter((e) => e.status === s.id).length })),
   };
 }
 
