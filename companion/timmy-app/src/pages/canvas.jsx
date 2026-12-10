@@ -20,6 +20,7 @@ import { timmyThemes } from '../../../studio-canvas/src/theme.js';
 import { chosenOf, providerName, whereOf } from '../models-parts.jsx';
 import { Page, Tool } from '../shell.jsx';
 import { getJson, postJson } from '../api.js';
+import { keepCameraFinite, zoomInside, zoomLimits } from '../camera-guard.js';
 import { activityOf, answerNeedsYou, checkProvider, getState, goTo, projectQuery, say, send, setCanvasIo, setCanvasSelection, setLicense, stop, takeCanvasNote, takeCanvasOperation, useApp } from '../store.js';
 import { ActionFace } from '../rive.jsx';
 import { ASSET_STORE, ImportMenu, placeOnBoard } from './canvas-import.jsx';
@@ -62,13 +63,35 @@ export function deskBounds(editor) {
   if (b) { x0 = Math.min(x0, b.x - 56); y0 = Math.min(y0, b.y - 56); x1 = Math.max(x1, b.x + b.w + 56); y1 = Math.max(y1, b.y + b.h + 56); }
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
-/** The camera held on the desk (tldraw's own constraints: contain, fit at most 100 %, the wheel pans). */
 /** A phone's stage (the page stacks at 900 px): there Fit is the Overview, the whole desk in view. */
 export const phoneStage = (editor) => editor.getViewportScreenBounds().w < 650;
+/** The desk's padding inside the stage, in screen pixels (a phone's is tighter). */
+export const deskPadding = (vp) => (vp.w < 650 ? { x: 12, y: 12 } : { x: 24, y: 24 });
+/**
+ * Whether the stage has room for the desk beyond its padding. A stage no wider or taller than twice the padding (hidden,
+ * collapsed, or not laid out yet: tldraw calls that 1 × 1) leaves nothing to fit into: tldraw's fit zoom is then 0, its camera
+ * arithmetic divides by it, and its store refuses the NaN camera with an uncaught error ("At camera.x: Expected a number,
+ * got NaN"; found 2026-12-10). So the desk is held only on a stage with room.
+ */
+export const stageHasRoom = (vp, padding = deskPadding(vp)) => Number.isFinite(vp.w) && Number.isFinite(vp.h) && vp.w - padding.x * 2 > 0 && vp.h - padding.y * 2 > 0;
+/** The boards whose first fit was asked for on a stage with no room: they are fitted when the room comes. */
+const owedFit = new WeakSet();
+/**
+ * The camera held on the desk (tldraw's own constraints: contain, fit at most 100 %, the wheel pans). On a stage with no
+ * room the camera is left exactly as it is, unconstrained and locked, until a resize brings the room back (the board's
+ * resize handler holds the desk again). Says whether the desk is held.
+ */
 export function holdDesk(editor) {
   const vp = editor.getViewportScreenBounds();
   const phone = vp.w < 650;
-  const padding = { x: phone ? 12 : 24, y: phone ? 12 : 24 };
+  const padding = deskPadding(vp);
+  if (!stageHasRoom(vp, padding)) {
+    // no constraints (nothing to fit into), and zoom steps that keep the zoom the camera has: nothing moves
+    const z = editor.getCamera().z;
+    const keep = Number.isFinite(z) && z > 0 ? z : 1;
+    editor.setCameraOptions({ isLocked: true, constraints: undefined, zoomSteps: [Math.min(keep, ZOOM_STEPS[0]), Math.max(keep, ZOOM_STEPS[ZOOM_STEPS.length - 1])] });
+    return false;
+  }
   editor.setCameraOptions({
     isLocked: false, panSpeed: 1, zoomSpeed: 0.8, wheelBehavior: 'pan', zoomSteps: phone ? [0.1, 0.25, ...ZOOM_STEPS.slice(1)] : [...ZOOM_STEPS],
     // wide: fit the rows' height (never closer than 100 %), start at the rows' left end; the rows run on to the right. A phone
@@ -77,6 +100,9 @@ export function holdDesk(editor) {
       ? { bounds: deskBounds(editor), padding, origin: { x: 0.5, y: 0.5 }, initialZoom: 'fit-max', baseZoom: 'fit-max', behavior: 'contain' }
       : { bounds: deskBounds(editor), padding, origin: { x: 0, y: 0.5 }, initialZoom: 'fit-y-100', baseZoom: 'fit-y-100', behavior: 'contain' },
   });
+  // a fit that was asked for while there was no room (the board mounted hidden) is made now
+  if (owedFit.has(editor)) { owedFit.delete(editor); editor.setCamera(editor.getCamera(), { reset: true }); }
+  return true;
 }
 
 /** The desk's cards and Rive components, in reading order (the rows, then left to right): what "Next card" steps through. */
@@ -90,11 +116,14 @@ export function focusShape(editor, id) {
   const b = editor.getShapePageBounds(id);
   if (!b) return;
   // after the inspector has opened under the stage (a resize re-holds the camera), the whole card fits the stage, clear of its floating tools and note (80 px above and below)
-  const go = () => { const vp = editor.getViewportScreenBounds(); editor.zoomToBounds(b, { inset: 16, targetZoom: Math.min(2, Math.max(0.25, Math.min((vp.w - 32) / b.w, (vp.h - 160) / b.h))), animation: { duration: quick() } }); };
+  // (the zoom is kept inside the camera's limits, never on one: a move that ends on a limit the camera is already on is where tldraw's arithmetic gives NaN, camera-guard.js)
+  const go = () => { const vp = editor.getViewportScreenBounds(); const zoom = Math.min(2, Math.max(0.25, Math.min((vp.w - 32) / b.w, (vp.h - 160) / b.h))); editor.zoomToBounds(b, { inset: 16, targetZoom: zoomInside(zoom, zoomLimits(editor)), animation: { duration: quick() } }); };
   requestAnimationFrame(() => requestAnimationFrame(go));
 }
 export function fitDesk(editor, animate = true) {
-  holdDesk(editor);
+  // on a stage with no room there is nothing to fit to: the fit is owed, and holdDesk makes it when the room comes
+  if (!holdDesk(editor)) { owedFit.add(editor); return; }
+  owedFit.delete(editor);
   editor.setCamera(editor.getCamera(), { reset: true, animation: { duration: animate ? quick() : 0 } });
 }
 
@@ -484,6 +513,8 @@ const Board = memo(function Board({ licenseKey, start, onKept, onEditor, board =
       onMount={(editor) => {
         current = editor;
         editor.user.updateUserPreferences({ colorScheme: 'dark' });
+        // a camera that is not a position is never stored (Zoom in at the limit can ask for one: camera-guard.js)
+        const stopFinite = keepCameraFinite(editor);
         // the project's desk as it was saved (only the document: the camera is the desk's own, Fit)
         let opened = true;
         if (start && start.ok && start.snapshot) {
@@ -511,7 +542,7 @@ const Board = memo(function Board({ licenseKey, start, onKept, onEditor, board =
         const pending = keeper ? takeCanvasNote() : null;
         if (pending) placeNote(editor, pending.text);
         const mine = keeper;
-        return () => { editor.off('resize', onResize); stopGrow(); if (growing) cancelAnimationFrame(growing); stopLicense(); if (mine) mine.stop(); if (keeper === mine) keeper = null; if (current === editor) current = null; onEditor(null); };
+        return () => { editor.off('resize', onResize); stopGrow(); if (growing) cancelAnimationFrame(growing); stopLicense(); stopFinite(); if (mine) mine.stop(); if (keeper === mine) keeper = null; if (current === editor) current = null; onEditor(null); };
       }}
     />
   );

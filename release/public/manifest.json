@@ -29,7 +29,9 @@
     "tests/timmy-app-master-*.test.ts",
     "tests/timmy-app-logs-browser.test.ts",
     "tests/privacy-scan-reads-the-tree.test.ts",
-    "tests/privacy-fixture-made-up.test.ts"
+    "tests/privacy-fixture-made-up.test.ts",
+    "tests/timmy-app-camera-guard.test.ts",
+    "tests/timmy-app-workspace-*-browser.test.ts"
   ],
   "exclude": [
     "**/dist/**",
