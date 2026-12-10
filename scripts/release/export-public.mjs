@@ -266,7 +266,7 @@ async function main(argv) {
   if (chosen.problems.length) { for (const p of chosen.problems) console.error(`export-public: ${p}`); return 2; }
 
   // copy, cutting the private regions out of text files
-  let regions = 0; let cutLines = 0; let bytes = 0;
+  let regions = 0; let cutLines = 0;
   const cutFiles = [];
   for (const p of [...chosen.files].sort()) {
     const to = join(outDir, p);
@@ -279,7 +279,6 @@ async function main(argv) {
       writeFileSync(to, cut.text);
     } else copyFileSync(join(root, p), to);
     chmodSync(to, statSync(join(root, p)).mode & 0o777);
-    bytes += statSync(to).size;
   }
   const inTree = (p) => existsSync(join(outDir, p));
 
@@ -297,6 +296,7 @@ async function main(argv) {
 
   // the tree's own ignore file must leave every file of the tree in
   const final = walk(outDir).sort();
+  const bytes = final.reduce((n, p) => n + statSync(join(outDir, p)).size, 0); // the tree as written: the overlay and the reduced files too
   const texts = final.filter((p) => !isBinary(readFileSync(join(outDir, p)))); // every file that is text, whatever its name
   const ignored = ignoredFiles(outDir, final);
   if (ignored.length) {
