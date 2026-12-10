@@ -45,6 +45,7 @@ const KEPT = [
   { title: 'MCP calls', words: 'Each call made from Tools & integrations is kept with its request, answer and wire trace under .timmy/mcp in the project.', page: 'tools' },
   { title: 'The log', words: 'Each step is a line in the project’s event stream, beside its receipts (.timmy/receipts in the project, unless a shared store is set): a turn’s tools, what waited on you and what you decided, sessions and jobs. Logs shows it as it happens. An answer’s text and what a NEEDS YOU asked are not written there.', page: 'logs' },
   { title: 'Sessions', words: 'A harness or a shell opened on Master is one program on a tmux server of its own; timmy session ls in a terminal lists the same ones. Each open, send and close is sealed; a send’s receipt holds the size and SHA-256 of what was typed, never the text.', page: 'master' },
+  { title: 'Nodes the run adds', words: 'On Master the board adds nodes by itself. A tool the agent called gets a node when the log lists the call. A harness the agent asks for gets an ASKED node: nothing has started, and it starts only when you press Open on that node (Dismiss answers no). The plan is kept in the project (.timmy/sessions/plans, for a day); timmy session pending lists the same plans. Every node has its own LOG: its lines of the project’s log.', page: 'master' },
   { title: 'This app’s choices', words: 'The theme, the page you were on and whether Timmy may ask this computer’s Ollama are kept in this browser only. The launch token is kept in this page’s memory, never stored.', page: 'settings' },
 ];
 

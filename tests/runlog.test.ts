@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RUN_LOG, RUN_LOG_ROW, chainWords, chatRecorder } from '../src/companion/runlog.js';
+import { RUN_LOG, RUN_LOG_ROW, chainWords, chatRecorder, refOf } from '../src/companion/runlog.js';
+import type { LogEvent } from '../src/workbench/logs-tab.js';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
 import { startFakeOllama, textChunks, toolCallChunks, type FakeOllama } from './fixtures/fake-ollama-chat.js';
 
@@ -130,6 +131,14 @@ describe('GET /api/master/log: a companion turn’s steps beside its sealed rece
     expect(row).toMatchObject({ ok: true, key: steps[1].key, where: steps[1].where });
     expect(JSON.parse(row.raw)).toMatchObject({ v: 1, kind: 'chat.tool', payload: { name: 'list_project_files', status: 'asked', surface: 'companion' } });
     expect((await fetch(`${origin}${RUN_LOG_ROW}?key=bus:999999`, { headers: auth() })).status).toBe(404);
+    // round R24 (slice 2): each step says what it is about, from its own record, so a node of the board lists its own lines
+    const turn = steps[0].ref.turn;
+    expect(turn).toMatch(/^[\w-]{6,80}$/);
+    expect(steps.map((e: any) => e.ref)).toEqual([
+      { turn }, { turn, tool: 'list_project_files', call: steps[1].ref.call, status: 'asked' }, { turn, tool: 'list_project_files', call: steps[1].ref.call, status: 'ran' }, { turn, status: 'answered' },
+    ]);
+    // (a receipt that is not a session's names no session: it carries no ref)
+    expect(receipt.ref).toBeUndefined();
     // nothing in the answer names this computer's home
     expect(JSON.stringify(l)).not.toContain(homedir());
     expect(JSON.stringify(l)).not.toContain(tmpdir());
@@ -152,6 +161,31 @@ describe('GET /api/master/log: a companion turn’s steps beside its sealed rece
     ]);
     expect(second[3].summary).toBe('write_project_file: allowed once');
     expect(l.chain).toMatchObject({ state: 'verified', count: 2 });
+  });
+});
+
+describe('what a row is about, from its own record (round R24, slice 2)', () => {
+  const event = (source: LogEvent['source'], tag: string, raw: unknown): LogEvent => ({ key: 'k', source, at: '2026-12-09T17:00:00Z', tag, summary: '', status: { word: '', tone: 'quiet' }, raw: { where: 'x', text: typeof raw === 'string' ? raw : JSON.stringify(raw) } });
+
+  it('a chat step names its turn, tool, call and state; a NEEDS YOU and its answer name the ask', () => {
+    expect(refOf(event('bus', 'chat.tool', { kind: 'chat.tool', payload: { turn: 't1', call: 'c1', name: 'session_send', status: 'ran', words: 'session_send ran' } }))).toEqual({ turn: 't1', tool: 'session_send', call: 'c1', status: 'ran' });
+    expect(refOf(event('bus', 'chat.needs_you', { kind: 'chat.needs_you', payload: { turn: 't1', ask: 'ask-1', tool: 'session_send' } }))).toEqual({ turn: 't1', tool: 'session_send', call: 'ask-1' });
+    expect(refOf(event('bus', 'chat.answer', { kind: 'chat.answer', payload: { turn: 't1', ask: 'ask-1', tool: 'session_send', choice: 'deny', by: 'nobody' } }))).toEqual({ turn: 't1', tool: 'session_send', call: 'ask-1', status: 'deny' });
+  });
+
+  it('a session receipt names its session, the event, who did it and its plan; any other receipt and any other event name nothing', () => {
+    const session = { kind: 'session', via: 'timmy-session@1', status: 'ok', plan_hash: 'a'.repeat(32), sources: [{ session: 's_abc12345', event: 'send', by: 'agent' }] };
+    expect(refOf(event('receipt', 'session', session))).toEqual({ session: 's_abc12345', event: 'send', by: 'agent', plan: 'a'.repeat(32), status: 'ok' });
+    expect(refOf(event('receipt', 'session', { ...session, status: 'denied', sources: [{ session: null, event: 'open', by: 'person' }] }))).toEqual({ event: 'open', by: 'person', plan: 'a'.repeat(32), status: 'denied' });
+    expect(refOf(event('receipt', 'chat', { kind: 'chat', via: 'timmy-chat@1', sources: [{ session: 's_abc12345' }] }))).toBeUndefined();
+    expect(refOf(event('bus', 'approval.required', { kind: 'approval.required', payload: { turn: 't1' } }))).toBeUndefined();
+    expect(refOf(event('job', 'job.start', { id: 'j1' }))).toBeUndefined();
+  });
+
+  it('a record that is not JSON, or whose fields are not plain short words, names nothing of them', () => {
+    expect(refOf(event('bus', 'chat.tool', '{"kind":"chat.tool","payload":{"turn":"t1"'))).toBeUndefined();
+    expect(refOf(event('bus', 'chat.tool', { payload: { turn: 'x'.repeat(200), name: 'a\u0007b', call: 7, status: ['ran'] } }))).toBeUndefined();
+    expect(refOf(event('bus', 'chat.tool', { payload: 'not an object' }))).toBeUndefined();
   });
 });
 

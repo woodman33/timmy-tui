@@ -29,6 +29,7 @@ import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { busPath, publish } from '../bus/index.js';
 import { projectId } from '../project/index.js';
+import { SESSION_VIA } from '../session/contract.js';
 import { timmyHome } from '../setup/home.js';
 import { scrubHomes } from '../utils/home-scrub.js';
 import { receiptsPath } from '../utils/receipts.js';
@@ -145,13 +146,50 @@ export interface LogRow {
   hash?: string;
   /** which record the row was read from (a file and a line, from the project or ~) */
   where: string;
+  /**
+   * Round R24 (slice 2): what the row is about, from its own record, so a node of the Master board lists its own lines: a
+   * chat step's turn, tool and call; a session receipt's session, event and who did it. Absent when the record names none.
+   */
+  ref?: LogRef;
 }
 
-const rowOf = (e: LogEvent): LogRow => ({
-  key: e.key, source: e.source, at: e.at, ...(e.seq !== undefined ? { seq: e.seq } : {}), tag: e.tag, summary: e.summary,
-  word: e.status.word, tone: e.status.tone, ...(e.operation ? { operation: e.operation } : {}), ...(e.job ? { job: e.job } : {}),
-  ...(e.hash ? { hash: e.hash.replace(/^sha256[:_]/, '').slice(0, 12) } : {}), where: e.raw.where,
-});
+export interface LogRef { turn?: string; tool?: string; call?: string; status?: string; session?: string; event?: string; by?: string; plan?: string }
+
+const idText = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined);
+
+/** What a row is about, read from the record it came from (the reader's own scrubbed line); nothing when it is not one of ours. */
+export function refOf(e: LogEvent): LogRef | undefined {
+  const chat = e.source === 'bus' && e.tag.startsWith('chat.');
+  if (!chat && e.source !== 'receipt') return undefined;
+  let o: Record<string, unknown>;
+  try { const parsed: unknown = JSON.parse(e.raw.text); if (!parsed || typeof parsed !== 'object') return undefined; o = parsed as Record<string, unknown>; } catch { return undefined; }
+  const ref: LogRef = {};
+  if (chat) {
+    const p = (o.payload && typeof o.payload === 'object' ? o.payload : {}) as Record<string, unknown>;
+    const turn = idText(p.turn, 80); if (turn) ref.turn = turn;
+    const tool = idText(p.name ?? p.tool, 64); if (tool) ref.tool = tool;
+    const call = idText(p.call ?? p.ask, 80); if (call) ref.call = call;
+    const status = idText(p.status ?? p.choice, 24); if (status) ref.status = status;
+  } else {
+    if (o.via !== SESSION_VIA) return undefined;
+    const src = (Array.isArray(o.sources) && o.sources[0] && typeof o.sources[0] === 'object' ? o.sources[0] : {}) as Record<string, unknown>;
+    const session = idText(src.session, 40); if (session) ref.session = session;
+    const event = idText(src.event, 24); if (event) ref.event = event;
+    const by = idText(src.by, 16); if (by) ref.by = by;
+    const plan = idText(o.plan_hash, 40); if (plan) ref.plan = plan;
+    const status = idText(o.status, 16); if (status) ref.status = status;
+  }
+  return Object.keys(ref).length ? ref : undefined;
+}
+
+const rowOf = (e: LogEvent): LogRow => {
+  const ref = refOf(e);
+  return {
+    key: e.key, source: e.source, at: e.at, ...(e.seq !== undefined ? { seq: e.seq } : {}), tag: e.tag, summary: e.summary,
+    word: e.status.word, tone: e.status.tone, ...(e.operation ? { operation: e.operation } : {}), ...(e.job ? { job: e.job } : {}),
+    ...(e.hash ? { hash: e.hash.replace(/^sha256[:_]/, '').slice(0, 12) } : {}), where: e.raw.where, ...(ref ? { ref } : {}),
+  };
+};
 
 /** The chain's state in the page's words: verified only when verifyChain verified it in this reading. */
 export function chainWords(ch: ChainCheck): { state: ChainCheck['state']; words: string; count: number } {

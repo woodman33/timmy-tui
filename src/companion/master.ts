@@ -17,6 +17,9 @@
  *   POST /api/master/sessions/:id/interrupt
  *   POST /api/master/sessions/:id/close
  *   GET  /api/master/skills/:id               one skill's text (cut at SKILL_TEXT_MAX), for the `/` palette to attach
+ *   POST /api/master/plans/:hash/open         round R24 (slice 2): a person opens the plan an agent asked for (the chat agent's
+ *                                             session_propose, or timmy_session_plan on Timmy's MCP), as their own act
+ *   POST /api/master/plans/:hash/dismiss      a person dismisses it: it is no longer kept, and the refusal is sealed
  *
  * Every session act goes through src/session/service.ts as a PERSON's (the CLI's own code, each act and each refusal sealed
  * there with the hash and size of what was typed, never the text). So what the page opens, `timmy session ls` lists, and an
@@ -40,8 +43,8 @@ import { TmuxEngine } from '../session/engines/tmux.js';
 import { harnessProfiles } from '../session/harnesses.js';
 import { programFound } from '../session/program.js';
 import {
-  closeSession, endpointRows, interruptSession, keysToSession, listSessions, openSession, pendingPlans, planLines, readSession,
-  sendToSession, showSession, type Said, type SessionOpts,
+  closeSession, dismissPlan, endpointRows, interruptSession, keysToSession, listSessions, openPlan, openSession, pendingPlans, planLines, readSession,
+  sendToSession, showSession, shown, type Said, type SessionOpts,
 } from '../session/service.js';
 import { scrubHomes } from '../utils/home-scrub.js';
 import { readChain, receiptsPath } from '../utils/receipts.js';
@@ -280,9 +283,16 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
       const shown = showSession(s.id, root, opts).json as Record<string, unknown>;
       const plan = (shown.plan ?? {}) as { ttl_minutes?: number; max_sends?: number; mode?: string };
       const at = seen.get(s.id);
-      return { ...s, ttl_minutes: plan.ttl_minutes ?? null, max_sends: plan.max_sends ?? null, mode: plan.mode ?? null, attach: shown.attach ?? null, receipts: shown.receipts ?? null, ...(at ? { changed_at: new Date(at.at).toISOString() } : {}) };
+      return { ...s, ttl_minutes: plan.ttl_minutes ?? null, max_sends: plan.max_sends ?? null, mode: plan.mode ?? null, plan_hash: typeof shown.plan_hash === 'string' ? shown.plan_hash : null, attach: shown.attach ?? null, receipts: shown.receipts ?? null, ...(at ? { changed_at: new Date(at.at).toISOString() } : {}) };
     });
-    const pending = pendingPlans(root).map((p) => ({ plan_hash: p.plan_hash, asked_at: p.asked_at, lines: planLines(p.plan, p.plan_hash), approve: `timmy approve ${p.plan_hash}` }));
+    // the plans agents asked for: each with the service's own lines (what a person reads before opening), the asker's own
+    // words beside them, and its parts for the board's node
+    const pending = pendingPlans(root).map((p) => ({
+      plan_hash: p.plan_hash, asked_at: p.asked_at, lines: planLines(p.plan, p.plan_hash), approve: `timmy approve ${p.plan_hash}`,
+      // (a plan nobody has approved yet: its program's name is given as a person reads it, every hidden character written out)
+      harness: p.plan.harness, program: shown(p.plan.program[0]!.split('/').pop() ?? ''), route: p.plan.route, folder: p.plan.cwd, mode: p.plan.mode,
+      ttl_minutes: p.plan.ttl_minutes, max_sends: p.plan.max_sends, ...(p.note ? { note: p.note } : {}),
+    }));
     send(res, scope, 200, {
       ok: true, project: { name: scope.project.name }, operator: true, here: here(req),
       engines, harnesses, endpoints: endpointRows(env), sessions, not_listed: listed.json.not_listed ?? 0, pending,
@@ -315,6 +325,28 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
       ...(harness !== undefined ? { harness } : {}), ...(program !== undefined ? { program } : {}), ...(route !== undefined ? { route } : {}),
       allowAgents: b.agents === true, ...(whole(b.ttl) !== undefined ? { ttl: whole(b.ttl)! } : {}), ...(whole(b.maxSends) !== undefined ? { maxSends: whole(b.maxSends)! } : {}),
     }, scope.project.root, optsOf(scope)));
+  });
+
+  // round R24 (slice 2): a plan an agent asked for. Opening starts a program, so it is the operator's, from a page on this
+  // computer, like every other open; dismissing is taken there too (it answers the agent's ask).
+  const hashOf = (req: express.Request, res: express.Response): string | null => {
+    const hash = String(req.params.hash ?? '');
+    if (!/^[0-9a-f]{32}$/.test(hash)) { res.status(400).json({ ok: false, error: 'A plan is named by its hash (32 hex characters).' }); return null; }
+    return hash;
+  };
+  app.post('/api/master/plans/:hash/open', ...guards, ctx.json, (req, res) => {
+    const scope = operator(req, res, true);
+    if (!scope) return;
+    const hash = hashOf(req, res);
+    if (!hash) return;
+    answer(res, scope, openPlan(hash, scope.project.root, optsOf(scope)));
+  });
+  app.post('/api/master/plans/:hash/dismiss', ...guards, ctx.json, (req, res) => {
+    const scope = operator(req, res, true);
+    if (!scope) return;
+    const hash = hashOf(req, res);
+    if (!hash) return;
+    answer(res, scope, dismissPlan(hash, scope.project.root, optsOf(scope)));
   });
 
   app.get('/api/master/sessions/:id/screen', ...guards, (req, res) => {

@@ -14,6 +14,8 @@ const initial = {
   screens: {}, // session id → the last /screen answer, with `at`
   log: [], // this page's own acts, newest last: { at, kind: 'ok' | 'failed' | 'note', words }
   attached: [], // what the next message carries: { kind: 'skill' | 'integration', id, title, … }
+  runlog: null, // round R24 (slice 2): GET /api/master/log's rows (the Logs page's own reading), for the nodes' log panes
+  runlogError: '',
 };
 
 let state = initial;
@@ -34,6 +36,42 @@ export async function refreshMaster() {
   const r = await getJson(`/api/master/state${projectQuery()}`);
   if (r.ok) set({ state: r, stateAt: new Date().toISOString(), error: '' });
   else set({ error: r.error || 'The companion did not answer the Master page’s state.' });
+  return r;
+}
+
+// ── the run log, for the nodes (round R24, slice 2) ─────────────────────────────────────────────────────────────────────────
+
+const RUNLOG_ROWS = 300;
+let runlogSig = '';
+/**
+ * The project's log, read for the board's nodes: the Logs page's own route and reading. While the store's files have not
+ * changed the companion answers "same" and nothing is read again, so the page may ask about once a second.
+ */
+export async function readRunLog(again = false) {
+  const r = await getJson(`/api/master/log?max=${RUNLOG_ROWS}${!again && runlogSig ? `&sig=${encodeURIComponent(runlogSig)}` : ''}${projectQuery('&')}`);
+  if (r && r.ok) {
+    if (!r.same) { runlogSig = r.sig; set({ runlog: Array.isArray(r.events) ? r.events : [], runlogError: '' }); }
+    else if (state.runlogError) set({ runlogError: '' });
+  } else if (!state.runlogError) set({ runlogError: (r && r.error) || 'The companion did not answer the log.' });
+  return r;
+}
+/** Another project's rows are never shown as this one's: the reading starts again. */
+export function forgetRunLog() { runlogSig = ''; set({ runlog: null, runlogError: '' }); }
+
+// ── a plan an agent asked for (round R24, slice 2) ──────────────────────────────────────────────────────────────────────────
+
+/** Opens the plan as the person's own act (POST /api/master/plans/<hash>/open); the companion's words are said. */
+export async function openPlan(hash) {
+  const r = await postJson(`/api/master/plans/${encodeURIComponent(hash)}/open${projectQuery()}`, {});
+  note(r.ok ? 'ok' : 'failed', wordsOf(r, 'Open'));
+  await refreshMaster();
+  return r;
+}
+/** Dismisses the plan: nothing starts, and the agent that asked is told. */
+export async function dismissPlan(hash) {
+  const r = await postJson(`/api/master/plans/${encodeURIComponent(hash)}/dismiss${projectQuery()}`, {});
+  note(r.ok ? 'ok' : 'failed', wordsOf(r, 'Dismiss'));
+  await refreshMaster();
   return r;
 }
 
@@ -91,5 +129,6 @@ export function detach(kind, id) { set((s) => ({ attached: s.attached.filter((x)
 export function clearAttached() { set({ attached: [] }); }
 
 export {
-  ATTACH_OPEN, agentRoom, composeMessage, openRequestOf, parsePlus, sessionName, sessionState, sessionWord, splitMessage, splitWords,
+  ATTACH_OPEN, agentLines, agentRoom, agentUsed, callWord, composeMessage, openRequestOf, parsePlus, planWords, receiptWords, sessionLines, sessionName,
+  sessionState, sessionWord, splitMessage, splitWords, toolCalls, toolKind,
 } from './master-words.js';

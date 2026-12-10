@@ -26,7 +26,7 @@ const callerOf = (root: string) => {
 };
 
 describe('the session tools ask before a screen leaves or a program is typed into (round R23)', () => {
-  it('the four tools, by name', () => {
+  it('the tools, by name (session_propose, round R24 slice 2, has its own file: tests/session-plans.test.ts)', () => {
     expect(createSessionTools({ root: () => os.tmpdir() }).map((t) => t.function.name)).toEqual([...SESSION_TOOL_NAMES]);
   });
 

@@ -7,6 +7,9 @@
 //   - An agent (a caller on Timmy's MCP) may open a session only with an approval token a person minted for that
 //     exact plan (`timmy approve <planHash>`): the engine, the program, the folder, the mode, the model route, how
 //     long it may drive the session and how many times it may send. It may use only sessions open to agents.
+//   - Round R24 (slice 2): an agent in the chat may ASK for a session (proposeSession): the plan is checked and kept, and
+//     nothing starts. A person opens that exact plan as their own act (openPlan: the Master page's node, or the same
+//     `timmy session open …`), or dismisses it (dismissPlan). So a model's words still never start a program.
 // Every open, send, keys, interrupt and close seals a receipt of what happened, and every refusal seals one too.
 // A receipt holds the hash and size of what was typed, never the text, and the names of the variables set for a
 // route, never a value.
@@ -196,18 +199,31 @@ function sealEvent(root: string, opts: SessionOpts, e: {
   return appendReceipt('runs', input, opts.storeDir ?? (process.env.TIMMY_STORE ? undefined : root)).hash.slice(7, 15);
 }
 
-export interface PendingPlan { schema: typeof SESSION_SCHEMA; plan: SessionPlan; plan_hash: string; asked_at: string }
+export interface PendingPlan {
+  schema: typeof SESSION_SCHEMA; plan: SessionPlan; plan_hash: string; asked_at: string;
+  /** the asker's own words for why (a model's, never checked): beside the plan, never part of what a person approves */
+  note?: string;
+}
+
+/** The most plans that may wait in one project: an agent that keeps asking is told so, and nothing more is kept. */
+export const PLANS_WAITING_MAX = 8;
+/** The most of the asker's own words a plan keeps. */
+export const PLAN_NOTE_MAX = 160;
+/** A model's reason as one plain line: no control character, no character that reorders or hides text. */
+export const planNote = (v: unknown): string => (typeof v === 'string'
+  ? v.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, PLAN_NOTE_MAX) : '');
 
 const plansDir = (root: string): string => join(sessionsDir(root), 'plans');
 const PLAN_WAITS_MS = 24 * 60 * 60 * 1000;
 
 /** Keeps a plan an agent asked for, so a person can read it (`timmy session pending`) before approving its hash. */
-export function rememberPlan(root: string, plan: SessionPlan, hash: string, opts: SessionOpts = {}): void {
+export function rememberPlan(root: string, plan: SessionPlan, hash: string, opts: SessionOpts = {}, note = ''): void {
   try {
     mkdirSync(plansDir(root), { recursive: true, mode: 0o700 });
     const file = join(plansDir(root), `${hash}.json`);
     const tmp = `${file}.${process.pid}.tmp`;
-    const kept: PendingPlan = { schema: SESSION_SCHEMA, plan, plan_hash: hash, asked_at: new Date((opts.now ?? Date.now)()).toISOString() };
+    const words = planNote(note);
+    const kept: PendingPlan = { schema: SESSION_SCHEMA, plan, plan_hash: hash, asked_at: new Date((opts.now ?? Date.now)()).toISOString(), ...(words ? { note: words } : {}) };
     writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: 0o600 });
     renameSync(tmp, file);
   } catch { /* the plan is still returned to its caller; only the person's list misses it */ }
@@ -232,7 +248,7 @@ export function pendingPlans(root: string, now: number = Date.now()): PendingPla
 }
 
 /** Opens a session. An agent needs an approval token minted for this exact plan. */
-export function openSession(req: PlanRequest & { approval?: string }, root: string, opts: SessionOpts = {}): Said {
+export function openSession(req: PlanRequest & { approval?: string; askedBy?: 'agent' }, root: string, opts: SessionOpts = {}): Said {
   const by = opts.by ?? 'person';
   const env = opts.env ?? process.env;
   const made = makePlan(req, root, opts);
@@ -310,8 +326,8 @@ export function openSession(req: PlanRequest & { approval?: string }, root: stri
     return said(1, [`not opened: its record could not be written (${why}); the terminal that had started was ended`, `receipt ${failed}`], { error: why, plan, plan_hash: hash, receipt: failed });
   }
   const receipt = sealEvent(root, opts, {
-    event: 'open', plan, hash, id, status: 'ok', more: { env_names: routeNames, engine_version: ready.version ?? null },
-    ...(by === 'agent' ? { reason: 'a person approved this exact plan' } : {}),
+    event: 'open', plan, hash, id, status: 'ok', more: { env_names: routeNames, engine_version: ready.version ?? null, ...(by === 'person' && req.askedBy === 'agent' ? { asked_by: 'agent' } : {}) },
+    ...(by === 'agent' ? { reason: 'a person approved this exact plan' } : req.askedBy === 'agent' ? { reason: 'a person opened the plan an agent asked for' } : {}),
   });
   rec.receipts.open = receipt;
   writeRecord(root, rec);
@@ -324,6 +340,132 @@ export function openSession(req: PlanRequest & { approval?: string }, root: stri
     `receipt ${receipt}`,
   ];
   return said(0, lines, { id, plan, plan_hash: hash, state: 'open', attach: engine.attachCommand(ref), env_names: routeNames, receipt });
+}
+
+// ── a plan an agent asked for (round R24, slice 2) ─────────────────────────────────────────────────────────────────────────
+
+const noPlan = (hash: string): Said => said(1, [`no plan ${shown(String(hash).slice(0, 40))} waits in this project (it was opened, dismissed, or asked more than a day ago): timmy session pending`], { error: 'no such plan' });
+const PLAN_HASH = /^[0-9a-f]{32}$/;
+
+/**
+ * An agent asks for a session. The plan is checked as an open would check it (the engine, the route's key, the program on
+ * this machine) and kept for a person to read: the Master page shows it as a node, `timmy session pending` lists it. Nothing
+ * starts, and nothing is sealed: an ask is not an act. Asking again for the same plan keeps one plan, asked now.
+ */
+export function proposeSession(req: PlanRequest & { note?: string }, root: string, opts: SessionOpts = {}): Said {
+  const o: SessionOpts = { ...opts, by: 'agent' };
+  const env = opts.env ?? process.env;
+  const made = makePlan(req, root, o);
+  if ('error' in made) return said(2, [`not asked: ${made.error}`], { error: made.error });
+  const { plan, hash } = made;
+  const info = engineInfo(plan.engine)!;
+  if (!info.implemented && !opts.engine) {
+    const words = `not asked: the ${info.label} engine is named in the contract and not built yet; this build opens sessions on tmux`;
+    return said(1, [words], { error: words, plan, plan_hash: hash, startable: false });
+  }
+  const engine = engineOf(plan.engine, opts)!;
+  const ready = engine.available();
+  if (!ready.ok) return said(1, [`not asked: ${ready.why ?? `${info.label} is not available here`}`], { error: ready.why ?? 'engine unavailable', plan, plan_hash: hash, startable: false });
+  let routeVars: Record<string, string> = {};
+  if (plan.route) {
+    const r = routeEnv(plan.route, env);
+    if (r.missingKey) {
+      const words = `not asked: the ${plan.route.endpoint} route needs ${r.missingKey} set in the environment Timmy runs in, so opening it would be refused`;
+      return said(1, [words], { error: words, plan, plan_hash: hash, startable: false, missing_env: r.missingKey });
+    }
+    routeVars = r.env;
+  }
+  const notThere = planNotStartable(plan, root, { ...o, env: { ...env, ...routeVars } });
+  if (notThere) return said(1, [`not asked: ${notThere}, so opening it would be refused`], { error: notThere, plan, plan_hash: hash, startable: false });
+  const now = (opts.now ?? Date.now)();
+  const waiting = pendingPlans(root, now);
+  if (!waiting.some((p) => p.plan_hash === hash) && waiting.length >= PLANS_WAITING_MAX) {
+    const words = `not asked: ${PLANS_WAITING_MAX} plans already wait for a person in this project; they open or dismiss one first (the Master page's nodes, or timmy session pending)`;
+    return said(SESSION_REFUSED_EXIT, [words], { error: words, plan, plan_hash: hash, waiting: waiting.length });
+  }
+  const note = planNote(req.note);
+  rememberPlan(root, plan, hash, opts, note);
+  const lines = [
+    `asked: nothing started. A person opens this plan from its node on the Master page, or dismisses it there (timmy session pending lists it)`,
+    ...planLines(plan, hash),
+  ];
+  return said(0, lines, { plan, plan_hash: hash, startable: true, asked_at: new Date(now).toISOString(), ...(note ? { note } : {}) });
+}
+
+/** The request that stands for a kept plan, as a person would give it. */
+const requestOf = (p: SessionPlan): PlanRequest => ({
+  engine: p.engine, ...(p.harness ? { harness: p.harness } : { program: [...p.program] }), cwd: p.cwd, mode: p.mode,
+  ...(p.route ? { route: `${p.route.endpoint}:${p.route.model}` } : {}), ttl: p.ttl_minutes, maxSends: p.max_sends, allowAgents: p.agents,
+});
+
+/**
+ * A person opens a plan an agent asked for, as their own act. The plan is made again from what was kept and must come to
+ * the same hash (what would start now is what was asked); the open is the person's, sealed as theirs, and its receipt says
+ * an agent asked for it.
+ */
+export function openPlan(hash: string, root: string, opts: SessionOpts = {}): Said {
+  if ((opts.by ?? 'person') !== 'person') {
+    const words = 'not opened: a plan an agent asked for is opened by a person (the Master page, or timmy session open …), or with an approval a person minted (timmy approve)';
+    return said(SESSION_REFUSED_EXIT, [words], { error: words });
+  }
+  if (!PLAN_HASH.test(hash)) return noPlan(hash);
+  const kept = pendingPlans(root, (opts.now ?? Date.now)()).find((p) => p.plan_hash === hash);
+  if (!kept) return noPlan(hash);
+  const req = requestOf(kept.plan);
+  const again = makePlan(req, root, { ...opts, by: 'person' });
+  if ('error' in again) return said(1, [`not opened: the plan no longer stands (${again.error}); nothing was started`], { error: again.error, plan_hash: hash });
+  if (again.hash !== hash) {
+    const words = 'not opened: what would start now is not what was asked (the harness table or the folder changed since); nothing was started. Dismiss the plan and have it asked again';
+    return said(1, [words], { error: words, plan_hash: hash, now_hash: again.hash });
+  }
+  const r = openSession({ ...req, askedBy: 'agent' }, root, { ...opts, by: 'person' });
+  // (said right under the first line: a surface that shows only the first lines still says whose ask it was)
+  return r.code === 0 ? said(0, [r.lines[0]!, `  an agent asked for this plan (${hash}); you opened it`, ...r.lines.slice(1)], { ...r.json, asked_by: 'agent' }) : r;
+}
+
+/** A person dismisses a plan an agent asked for: it is no longer kept, and the refusal is sealed. */
+export function dismissPlan(hash: string, root: string, opts: SessionOpts = {}): Said {
+  if ((opts.by ?? 'person') !== 'person') {
+    const words = 'not dismissed: a plan is dismissed by a person';
+    return said(SESSION_REFUSED_EXIT, [words], { error: words });
+  }
+  if (!PLAN_HASH.test(hash)) return noPlan(hash);
+  const kept = pendingPlans(root, (opts.now ?? Date.now)()).find((p) => p.plan_hash === hash);
+  if (!kept) return noPlan(hash);
+  forgetPlan(root, hash);
+  const receipt = sealEvent(root, opts, { event: 'open', plan: kept.plan, hash, status: 'denied', errorClass: 'approval', reason: 'a person dismissed the plan an agent asked for', more: { asked_by: 'agent' } });
+  return said(0, [`dismissed plan ${hash} · ${shown(programWords(kept.plan))} · nothing was started · receipt ${receipt}`], { plan_hash: hash, state: 'dismissed', receipt });
+}
+
+export type PlanOutcome = { state: 'opened'; id: string } | { state: 'dismissed' } | { state: 'waiting' };
+
+/**
+ * What became of a plan asked at `since`: a session opened for that exact plan after it was asked (its id), no longer kept
+ * (dismissed, or too old), or still waiting. Read from the project's own records: nothing is probed or started.
+ */
+export function planOutcome(hash: string, since: number, root: string, opts: SessionOpts = {}): PlanOutcome {
+  let ids: string[] = [];
+  try { ids = existsSync(sessionsDir(root)) ? readdirSync(sessionsDir(root)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : []; } catch { ids = []; }
+  let found: SessionRecord | undefined;
+  for (const id of ids) {
+    const rec = readRecord(root, id);
+    // (the same plan opened BEFORE it was asked is another session, a person's own: the agent finds that one with session_list)
+    if (rec && rec.plan_hash === hash && Date.parse(rec.opened_at) >= since && (!found || rec.opened_at > found.opened_at)) found = rec;
+  }
+  if (found) return { state: 'opened', id: found.id };
+  return pendingPlans(root, (opts.now ?? Date.now)()).some((p) => p.plan_hash === hash) ? { state: 'waiting' } : { state: 'dismissed' };
+}
+
+/** Waits (at most `timeoutS` seconds) for a person to open or dismiss a plan; answers what it is then. */
+export async function waitForPlan(hash: string, since: number, timeoutS: number, root: string, opts: SessionOpts = {}): Promise<PlanOutcome> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
+  const until = now() + Math.max(0, timeoutS) * 1000;
+  for (;;) {
+    const o = planOutcome(hash, since, root, opts);
+    if (o.state !== 'waiting' || now() >= until) return o;
+    await sleep(400);
+  }
 }
 
 interface Live { rec: SessionRecord; engine: SessionEngine }

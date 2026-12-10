@@ -20,6 +20,7 @@ is a board kept per project (`master-run`, in the project's board storage), so i
 | Engines other than tmux (zellij, rmux, herdr-core, ACP, ACPX, Cloudroom, pi-durable) | **Named only**, as in round R22 |
 | The Rive faces on the nodes | **Drawn.** The agent node's face is the `AgentConsole` artboard of `timmy-ui.riv` (in this repository under `src/companion/assets/rive/timmy-ui/`), and the NEEDS YOU buttons are its `ActionButton`. Checked in a real page: the node holds a canvas the bindings mark `drawn`, and the file is served. An earlier version of this table said the file was not in the repository; that was wrong. New artboard shapes are compiled with the Rive CLI on the operator's machine, so new nodes reuse the three there are (AgentConsole, ProviderCard, ActionButton) |
 | The Logs page and the short menu (round R24) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-logs-browser.test.ts`), with a scripted FAKE model |
+| Nodes the run adds, and each node's own log (round R24, slice 2) | **Exercised** in a headless Chromium against the real companion (`tests/timmy-app-master-autonodes-browser.test.ts`) with real tmux, on Linux. **Scripted demonstration:** the model is a FAKE (a script), and the harness it asks for is a FAKE too: a shell script named `rig` on the test's PATH. No real harness and no real model ran |
 | A workflow node (`+ workflow`): the Workspace's own operation node on this board | **Added by hand** where this was built. Running an operation from this board was **not exercised** in this round's tests |
 | A cloud backup of boards and records | **Not built** |
 | macOS | **Not run** |
@@ -61,7 +62,7 @@ to type into it, and Enter, Interrupt and Close. tmux cannot say what a program 
 
 ## What the agent can do
 
-The chat's agent has four more tools. Each is the session service called as an agent, so the rules are the service's:
+The chat's agent has five more tools. Each is the session service called as an agent, so the rules are the service's:
 
 | Tool | Does | Asks first |
 |---|---|---|
@@ -69,12 +70,53 @@ The chat's agent has four more tools. Each is the session service called as an a
 | `session_wait` | Waits until a screen is quiet or its program ends. Takes no pattern, so it cannot be used to ask what a screen says | No |
 | `session_read` | Sends a session's screen to the model | **Yes** |
 | `session_send` | Types into the session, with Enter | **Yes** (the whole text is shown) |
+| `session_propose` (round R24, slice 2) | **Asks** for a harness session. Starts nothing: the plan appears as a node on the board, and the call waits (up to 120 seconds) for what a person does with it | No box: your press on the node is the decision |
 
 - The agent sees and uses **only** sessions a person opened to agents (`agents` after `+`, or
   `timmy session open --allow-agents`), for that session's minutes and up to its sends.
-- There is no tool to open a session from the chat. A model's words never start a program.
+- There is no tool to open a session from the chat. A model's words never start a program: `session_propose` only asks.
 - Every send, and every refusal, is sealed by the service with the size and hash of what was typed, never the text.
   The board's log node shows those receipts.
+
+## Nodes the run adds by itself (round R24, slice 2)
+
+As the chat runs, the board adds nodes from what the companion recorded, never from a guess:
+
+| Node | Appears when | Shows |
+|---|---|---|
+| **TOOL** / **PLUGIN** | The project's log first lists a call of that tool by the agent (PLUGIN: a call out through MCP) | How many times it was called and how each call ended (ran, failed, denied). One node per tool, in a row above the agent, at most 12 |
+| **ASKED** | The agent asks for a harness session (`session_propose`), or an agent on Timmy's MCP planned one (`timmy_session_plan`) | The plan exactly as the session service reads it (engine, program, folder, mode, model route, minutes and sends), the agent's own words for why beside it, and two buttons |
+
+**An ASKED node starts nothing.** The harness starts only when you press **Open** on that node (the Rive button). That
+press is your own act: the session is opened as yours, to agents, for the plan's minutes and sends, and its receipt
+says an agent asked for it. **Dismiss** answers no: nothing starts, the plan is no longer kept, and the refusal is
+sealed. Either way the agent is told in the same turn (or, if nobody answers within its wait, that the plan still
+waits on the board). A plan waits for a day; `timmy session pending` lists the same plans.
+
+- Only a harness of Timmy's table can be asked for (`+` lists them), never a program by its words.
+- A plan that could not start is refused at the ask and makes no node: the harness's program is not on this computer,
+  or its model route needs a key that is not set (the variable is named, never a value).
+- At most 8 plans wait at once in a project; an agent that asks for a ninth is told so.
+- Both buttons work only from a page on the computer Timmy runs on, like every other open.
+- A session opened from a plan takes the plan's place on the board. A plan's node you delete comes back while the plan
+  waits (answer it with Open or Dismiss). A tool's node you delete stays off the board while the page is open.
+
+**The arrows.** A dashed arrow says "may": agents may use that session, or the agent asked for that plan. A solid arrow
+says a call was **observed**: the log lists the agent's call of that tool, or the receipt chain holds an agent's own
+send into that session.
+
+## Every node has its own log (round R24, slice 2)
+
+Each node lists **its own lines** of the project's log (the same reading as the Logs page, read about once a second):
+
+| Node | Its lines |
+|---|---|
+| The agent | Each turn's start and end (with its receipt), each tool call as one line with how it ended, each NEEDS YOU and its answer, each error |
+| A session | Its receipts: opened, typed into, keys, interrupted, closed, and whether a person or an agent did it. It starts folded to its last line, under the terminal; `▸ LOG` opens it |
+| A tool | Its calls: when, how each ended, and in which turn |
+
+`all ↗` on a pane opens the whole log (the Logs page). A pane lists what the log's reading lists (the newest 300
+lines of the project): a node whose lines are older says so instead of showing nothing.
 
 ## Who may do what
 

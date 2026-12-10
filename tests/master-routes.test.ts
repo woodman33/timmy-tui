@@ -19,8 +19,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   MASTER_STATE, NOT_HERE, NOT_OPERATOR, SKILL_TEXT_MAX, fromThisComputer, mountMaster, projectSkills, readSkill, sessionReceipts, skillWords,
 } from '../src/companion/master.js';
-import { closeSession, listSessions } from '../src/session/service.js';
+import { closeSession, listSessions, pendingPlans, proposeSession } from '../src/session/service.js';
 import { readChain } from '../src/utils/receipts.js';
+import { FakeSessionEngine } from './helpers/fake-session-engine.js';
 
 const hasTmux = spawnSync('tmux', ['-V'], { encoding: 'utf8' }).status === 0;
 const roots: string[] = [];
@@ -39,13 +40,14 @@ function project(): string {
 
 interface Served { origin: string; close: () => Promise<void> }
 /** The routes on a server of their own: the guards pass everyone (the token and the session are the companion's to check). */
-async function serve(root: string, o: { operator?: boolean; here?: boolean; env?: Record<string, string | undefined> } = {}): Promise<Served> {
+async function serve(root: string, o: { operator?: boolean; here?: boolean; env?: Record<string, string | undefined>; engine?: FakeSessionEngine } = {}): Promise<Served> {
   const app = express();
   const pass: express.RequestHandler = (_req, _res, next) => next();
   mountMaster(app, {
     withToken: pass, withUser: pass, json: express.json({ limit: '64kb' }),
     scopeOf: () => ({ principal: o.operator === false ? 'user:u1' : 'operator', operator: o.operator !== false, project: { name: path.basename(root), root }, env: { PATH: process.env.PATH, HOME: os.homedir(), ...(o.env ?? {}) } }),
     ...(o.here === undefined ? {} : { here: () => o.here! }),
+    ...(o.engine ? { sessionOpts: { engine: o.engine } } : {}),
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((ok) => server.once('listening', ok));
@@ -297,5 +299,104 @@ describe.skipIf(!hasTmux)('the Master page’s routes, with real tmux (round R23
     const r = await fetch(`${served.origin}/api/master/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.9' }, body: JSON.stringify({ program: ['/bin/sh'] }) });
     expect([r.status, (await r.json()).error]).toEqual([403, NOT_HERE]);
     expect(listSessions(root, { by: 'person' }).json.sessions).toEqual([]);
+  });
+});
+
+describe('a plan an agent asked for, on the Master page’s routes (round R24, slice 2; a FAKE engine: no terminal, no program)', () => {
+  let served: Served;
+  afterEach(async () => { await served?.close(); });
+  const ask = (root: string, engine: FakeSessionEngine, req: Record<string, unknown> = {}): string => {
+    const said = proposeSession({ harness: 'pi', ttl: 12, maxSends: 3, note: 'to run the tests', ...req }, root, { by: 'agent', engine, env: {} });
+    expect(said.code, said.lines.join('\n')).toBe(0);
+    return String(said.json.plan_hash);
+  };
+
+  it('the state lists it with the service’s own lines, the asker’s words beside them and its parts; never a path of this computer', async () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const hash = ask(root, engine, { route: 'ollama:qwen3' });
+    served = await serve(root, { engine });
+    const state = await get(served, MASTER_STATE);
+    expect(state.body.pending).toHaveLength(1);
+    expect(state.body.pending[0]).toMatchObject({
+      plan_hash: hash, harness: 'pi', program: 'pi', route: { endpoint: 'ollama', model: 'qwen3' }, folder: '.', mode: 'write', ttl_minutes: 12, max_sends: 3,
+      note: 'to run the tests', approve: `timmy approve ${hash}`,
+    });
+    expect(state.body.pending[0].lines).toEqual([
+      `plan ${hash}`, '  engine   tmux', '  program  pi (pi)', '  folder   .', '  mode     write', '  route    ollama:qwen3', '  agents   may use it for 12 minutes, up to 3 sends',
+    ]);
+    expect(state.text).not.toContain(root);
+    expect(state.body.sessions).toEqual([]);
+    expect(engine.opened).toHaveLength(0);
+  });
+
+  it('a plan for a program by its words (an agent on Timmy’s MCP planned it) names the program with every hidden character written out', async () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const said = proposeSession({ program: ['/opt/tools/ev\u202Eil\u0007name', '--flag'] }, root, { by: 'agent', engine, env: {} });
+    expect(said.code, said.lines.join('\n')).toBe(0);
+    served = await serve(root, { engine });
+    const state = await get(served, MASTER_STATE);
+    expect(state.body.pending[0]).toMatchObject({ harness: null, program: '"ev\\u202eil\\u0007name"' });
+    expect(state.text).not.toMatch(/[\u202e\u0007]/);
+  });
+
+  it('Open is the operator’s own act: the session starts once, its row carries the plan’s hash, and the plan no longer waits', async () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const hash = ask(root, engine);
+    served = await serve(root, { engine });
+    const opened = await post(served, `/api/master/plans/${hash}/open`);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body).toMatchObject({ ok: true, state: 'open', plan_hash: hash, asked_by: 'agent' });
+    expect(opened.body.words).toMatch(/opened s_\w+ · tmux · pi/);
+    expect(engine.opened).toHaveLength(1);
+    const state = (await get(served, MASTER_STATE)).body;
+    expect(state.pending).toEqual([]);
+    expect(state.sessions).toHaveLength(1);
+    expect(state.sessions[0]).toMatchObject({ id: opened.body.id, harness: 'pi', agents: true, plan_hash: hash, opened_by: 'person', ttl_minutes: 12, max_sends: 3 });
+    // the plan is gone: a second press opens nothing more
+    const again = await post(served, `/api/master/plans/${hash}/open`);
+    expect([again.status, again.body.ok]).toEqual([409, false]);
+    expect(engine.opened).toHaveLength(1);
+  });
+
+  it('Dismiss answers no: nothing starts, the plan no longer waits, and the log node’s receipts list the refusal', async () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const hash = ask(root, engine);
+    served = await serve(root, { engine });
+    const gone = await post(served, `/api/master/plans/${hash}/dismiss`);
+    expect([gone.status, gone.body.state]).toEqual([200, 'dismissed']);
+    expect(gone.body.words).toMatch(new RegExp(`^dismissed plan ${hash} · pi · nothing was started · receipt \\w{8}$`));
+    expect(engine.opened).toHaveLength(0);
+    const state = (await get(served, MASTER_STATE)).body;
+    expect(state.pending).toEqual([]);
+    expect(state.receipts.at(-1)).toMatchObject({ event: 'open', by: 'person', status: 'denied', session: null });
+  });
+
+  it('a plan is opened and dismissed only by the operator, from a page on this computer; a name that is no hash is refused', async () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const hash = ask(root, engine);
+    served = await serve(root, { engine, here: false });
+    for (const verb of ['open', 'dismiss']) {
+      const r = await post(served, `/api/master/plans/${hash}/${verb}`);
+      expect([verb, r.status, r.body.error]).toEqual([verb, 403, NOT_HERE]);
+    }
+    await served.close();
+    served = await serve(root, { engine, operator: false });
+    for (const verb of ['open', 'dismiss']) {
+      const r = await post(served, `/api/master/plans/${hash}/${verb}`);
+      expect([verb, r.status, r.body.error]).toEqual([verb, 403, NOT_OPERATOR]);
+    }
+    // (an account that is not the operator is told nothing of the plans either)
+    expect((await get(served, MASTER_STATE)).body.pending).toEqual([]);
+    await served.close();
+    served = await serve(root, { engine });
+    for (const bad of ['nope', 'F'.repeat(32), `${hash}0`]) expect((await post(served, `/api/master/plans/${bad}/open`)).status).toBe(400);
+    expect((await post(served, `/api/master/plans/${'0'.repeat(32)}/open`)).status).toBe(409);
+    expect(engine.opened).toHaveLength(0);
+    expect(pendingPlans(root)).toHaveLength(1);
   });
 });

@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  agentRoom, composeMessage, openRequestOf, parsePlus, sessionName, sessionWord, splitMessage, splitWords,
+  agentLines, agentRoom, agentUsed, callWord, composeMessage, openRequestOf, parsePlus, planWords, receiptWords, sessionLines, sessionName, sessionWord,
+  splitMessage, splitWords, toolCalls, toolKind,
 } from '../companion/timmy-app/src/master-words.js';
 
 describe('the + line (round R23)', () => {
@@ -95,5 +96,71 @@ describe('a session’s word is what was observed (round R23)', () => {
     expect(agentRoom(row, opened + 18 * 60_000)).toBe('2 of 5 sends used · 42 min left');
     expect(agentRoom(row, opened + 61 * 60_000)).toBe('2 of 5 sends used · its minutes are over');
     expect(agentRoom({ ...row, agents: false })).toBe('');
+  });
+});
+
+describe('a node’s own lines of the project’s log (round R24, slice 2)', () => {
+  const bus = (n: number, tag: string, ref: Record<string, string>, more: Record<string, unknown> = {}) => ({ key: `bus:${n}`, source: 'bus', at: `2026-12-09T17:00:${String(n).padStart(2, '0')}Z`, tag, summary: `${tag} words`, word: ref.status || '', tone: 'quiet', where: 'bus.jsonl', ref, ...more });
+  const receipt = (n: number, ref: Record<string, string>) => ({ key: `rc:${n}`, source: 'receipt', at: `2026-12-09T17:01:${String(n).padStart(2, '0')}Z`, tag: 'session', summary: 'session receipt', word: 'done', tone: 'text', hash: `hash${n}`, where: 'runs.jsonl', ref });
+  const rows = [
+    bus(1, 'chat.turn.start', { turn: 't1' }),
+    bus(2, 'chat.tool', { turn: 't1', tool: 'get_current_time', call: 'c1', status: 'asked' }),
+    bus(3, 'chat.tool', { turn: 't1', tool: 'get_current_time', call: 'c1', status: 'ran' }),
+    bus(4, 'chat.tool', { turn: 't1', tool: 'session_send', call: 'c2', status: 'asked' }),
+    bus(5, 'chat.needs_you', { turn: 't1', tool: 'session_send', call: 'ask-1' }, { tone: 'attention' }),
+    bus(6, 'chat.answer', { turn: 't1', tool: 'session_send', call: 'ask-1', status: 'once' }),
+    bus(7, 'chat.tool', { turn: 't1', tool: 'session_send', call: 'c2', status: 'ran' }),
+    bus(8, 'chat.turn.end', { turn: 't1', status: 'answered' }),
+    receipt(1, { session: 's_abc12345', event: 'open', by: 'person', status: 'ok' }),
+    receipt(2, { session: 's_abc12345', event: 'send', by: 'agent', status: 'ok' }),
+    receipt(3, { session: 's_other000', event: 'send', by: 'agent', status: 'denied' }),
+    { key: 'job:1', source: 'job', at: '2026-12-09T17:02:00Z', tag: 'job.start', summary: 'a job', word: 'started', tone: 'quiet', where: 'x' },
+    bus(9, 'chat.turn.start', { turn: 't2' }),
+    bus(10, 'chat.tool', { turn: 't2', tool: 'call_mcp_tool', call: 'c3', status: 'asked' }),
+    bus(11, 'chat.tool', { turn: 't2', tool: 'call_mcp_tool', call: 'c3', status: 'failed' }, { tone: 'failure' }),
+    bus(12, 'chat.tool', { turn: 't2', tool: 'get_current_time', call: 'c4', status: 'asked' }),
+  ];
+
+  it('the agent’s lines: a turn’s start and end, a NEEDS YOU and its answer, and each tool call as one line with its latest state', () => {
+    const lines = agentLines(rows);
+    expect(lines.map((l: any) => (l.kind === 'tool' ? `${l.status} ${l.tool}` : l.kind))).toEqual([
+      'turn.start', 'ran get_current_time', 'ran session_send', 'needs_you', 'answer', 'turn.end', 'turn.start', 'failed call_mcp_tool', 'asked get_current_time',
+    ]);
+    expect(lines[1]).toMatchObject({ call: 'c1', turn: 't1', at: '2026-12-09T17:00:03Z' });
+    expect(lines.every((l: any) => typeof l.key === 'string' && l.key)).toBe(true);
+    expect(agentLines(null)).toEqual([]);
+  });
+
+  it('a call of this page’s turn the log has not listed yet is a line too, and one the log lists as asked takes the stream’s later state', () => {
+    const live = [{ call: 'c4', name: 'get_current_time', status: 'ran' }, { call: 'c9', name: 'write_project_file', status: 'asked' }];
+    const lines = agentLines(rows, live);
+    expect(lines.at(-2)).toMatchObject({ call: 'c4', status: 'ran' });
+    expect(lines.at(-1)).toMatchObject({ key: 'live:c9', tool: 'write_project_file', status: 'asked', live: true, at: '' });
+    expect(lines).toHaveLength(10);
+  });
+
+  it('a session’s lines are its own receipts, and an agent’s act counts as used only when it was sealed as done in that session', () => {
+    expect(sessionLines(rows, 's_abc12345').map((l: any) => receiptWords(l))).toEqual(['opened by a person', 'typed into by an agent']);
+    expect(sessionLines(rows, 's_abc12345')[1]).toMatchObject({ event: 'send', by: 'agent', status: 'ok', hash: 'hash2' });
+    expect(receiptWords(sessionLines(rows, 's_other000')[0])).toBe('typed into by an agent · refused');
+    expect(sessionLines(rows, '')).toEqual([]);
+    expect([agentUsed(rows, 's_abc12345'), agentUsed(rows, 's_other000'), agentUsed(rows, 's_none'), agentUsed(null, 's_abc12345')]).toEqual([true, false, false, false]);
+  });
+
+  it('the tools the agent called, besides the session tools: one entry each in the order first called, their calls with how each ended', () => {
+    const tools = toolCalls(rows);
+    expect(tools.map((t: any) => [t.name, t.calls.map((c: any) => `${c.call}:${c.status}`)])).toEqual([
+      ['get_current_time', ['c1:ran', 'c4:asked']],
+      ['call_mcp_tool', ['c3:failed']],
+    ]);
+    expect(tools[0].calls[0]).toMatchObject({ turn: 't1', at: '2026-12-09T17:00:03Z' });
+    expect(toolCalls([])).toEqual([]);
+  });
+
+  it('a tool’s kind by its name, a call’s state and a plan in words', () => {
+    expect([toolKind('call_mcp_tool'), toolKind('list_mcp_tools'), toolKind('mcp_search'), toolKind('write_project_file'), toolKind('')]).toEqual(['PLUGIN', 'PLUGIN', 'PLUGIN', 'TOOL', 'TOOL']);
+    expect(['asked', 'ran', 'failed', 'refused', '', 'odd'].map(callWord)).toEqual(['asked', 'ran', 'failed', 'denied', '—', 'odd']);
+    expect(planWords({ harness: 'pi', route: { endpoint: 'ollama', model: 'qwen3' }, ttl_minutes: 20, max_sends: 5 })).toBe('pi · ollama:qwen3 · 20 minutes, up to 5 sends');
+    expect(planWords({ harness: null, program: 'sh', route: null, ttl_minutes: 60, max_sends: 50 })).toBe('sh · 60 minutes, up to 50 sends');
   });
 });
