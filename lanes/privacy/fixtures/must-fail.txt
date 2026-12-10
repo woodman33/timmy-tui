@@ -6,6 +6,6 @@ someone.private@gmail.com
 (555) 201-4242
 /Users/someuser/Desktop/private-notes.md
 user login: planted-identity-term   (hashed-term path: identity.fixture)
-tailnet 100.101.232.55 fd7a:115c:a1e0::4f38:e837 host spark-3090 spark-2509.tailabcdef.ts.net
-lan 192.168.1.110 mac 4c:bb:47:80:30:90
+tailnet 100.64.0.1 fd7a:115c:a1e0::1 host spark-0000 spark-ffff.tailabcdef.ts.net
+lan 192.168.0.1 mac 4c:bb:47:00:00:00
 Discovery Land pitch draft (not on the public site)   @private-line (a site's own name: this line is not in the public source's fixture)

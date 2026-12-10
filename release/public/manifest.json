@@ -28,7 +28,8 @@
     "tests/master-*.test.ts",
     "tests/timmy-app-master-*.test.ts",
     "tests/timmy-app-logs-browser.test.ts",
-    "tests/privacy-scan-reads-the-tree.test.ts"
+    "tests/privacy-scan-reads-the-tree.test.ts",
+    "tests/privacy-fixture-made-up.test.ts"
   ],
   "exclude": [
     "**/dist/**",
