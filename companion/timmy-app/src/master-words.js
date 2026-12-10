@@ -140,3 +140,97 @@ export function splitMessage(text) {
   }
   return { attached, message: rest.replace(/^\n+/, '') };
 }
+
+// ── the run log, per node (round R24, slice 2) ──────────────────────────────────────────────────────────────────────────────
+// The rows are the Logs page's own (GET /api/master/log); each carries `ref`: what its record says it is about (a chat step's
+// turn, tool and call; a session receipt's session, event and who did it). A node lists the rows that are its own.
+
+const isChat = (r) => !!r && r.source === 'bus' && typeof r.tag === 'string' && r.tag.startsWith('chat.');
+/** The session tools' calls show on the sessions (their receipts) and on the plans they asked for, never as a tool node. */
+const SESSION_TOOL = /^session_/;
+
+/**
+ * The agent's own lines, oldest first: a turn's start and end, a NEEDS YOU and its answer, an error, and each tool call as
+ * ONE line that holds its latest state (asked, then ran, failed or refused). `live`: the tool calls of the turn this page
+ * runs (its stream), for the ones the log has not listed yet (the log is read about once a second).
+ */
+export function agentLines(rows, live = []) {
+  const lines = [];
+  const byCall = new Map();
+  for (const r of rows || []) {
+    if (!isChat(r)) continue;
+    const ref = r.ref || {};
+    if (r.tag === 'chat.tool' && ref.call) {
+      const had = byCall.get(ref.call);
+      if (had) { had.at = r.at; had.status = ref.status || had.status; had.tone = r.tone; continue; }
+      const line = { key: r.key, at: r.at, kind: 'tool', tool: ref.tool || '', status: ref.status || '', tone: r.tone, turn: ref.turn || '', call: ref.call };
+      byCall.set(ref.call, line);
+      lines.push(line);
+      continue;
+    }
+    lines.push({ key: r.key, at: r.at, kind: r.tag.slice(5), words: r.summary, word: r.word, tone: r.tone, turn: ref.turn || '', ...(ref.tool ? { tool: ref.tool } : {}) });
+  }
+  for (const t of live || []) {
+    if (!t || !t.call) continue;
+    const had = byCall.get(t.call);
+    // (the stream is ahead of the log: a call the log lists as asked may already have run)
+    if (had) { if (had.status === 'asked' && t.status && t.status !== 'asked') had.status = t.status; continue; }
+    lines.push({ key: `live:${t.call}`, at: '', kind: 'tool', tool: t.name || '', status: t.status || '', tone: 'quiet', turn: '', call: t.call, live: true });
+  }
+  return lines;
+}
+
+/** A session's own lines, oldest first: its receipts in the reading (opened, typed into, keys, interrupt, closed), and by whom. */
+export function sessionLines(rows, id) {
+  const out = [];
+  for (const r of rows || []) {
+    const ref = r && r.ref;
+    if (!ref || !id || ref.session !== id) continue;
+    out.push({ key: r.key, at: r.at, event: ref.event || r.tag, by: ref.by || '', status: ref.status || '', tone: r.tone, hash: r.hash || '' });
+  }
+  return out;
+}
+
+/** Whether the reading holds an agent's own act in a session, sealed as done (a send, keys or an interrupt it made). */
+export const agentUsed = (rows, id) => (rows || []).some((r) => r && r.ref && r.ref.session === id && r.ref.by === 'agent' && r.ref.status === 'ok' && ['send', 'keys', 'interrupt'].includes(r.ref.event));
+
+/**
+ * The tools the agent called in the reading, besides the session tools: one entry per tool in the order each was first
+ * called, with its calls oldest first (each call's latest state). These are the nodes the run adds to the board by itself.
+ */
+export function toolCalls(rows) {
+  const tools = new Map();
+  const byCall = new Map();
+  for (const r of rows || []) {
+    if (!isChat(r) || r.tag !== 'chat.tool') continue;
+    const ref = r.ref || {};
+    if (!ref.tool || !ref.call || SESSION_TOOL.test(ref.tool)) continue;
+    const had = byCall.get(ref.call);
+    if (had) { had.at = r.at; had.status = ref.status || had.status; had.tone = r.tone; continue; }
+    const call = { key: r.key, call: ref.call, at: r.at, status: ref.status || '', tone: r.tone, turn: ref.turn || '' };
+    byCall.set(ref.call, call);
+    if (!tools.has(ref.tool)) tools.set(ref.tool, { name: ref.tool, calls: [] });
+    tools.get(ref.tool).calls.push(call);
+  }
+  return [...tools.values()];
+}
+
+/** What kind of thing a tool is, by its name: a call out through MCP (a plugin of the agent's), or one of Timmy's own tools. */
+export const toolKind = (name) => (/(^|_)mcp(_|$)/.test(String(name || '')) ? 'PLUGIN' : 'TOOL');
+
+/** A tool call's state as the node says it. */
+export const callWord = (status) => ({ asked: 'asked', ran: 'ran', failed: 'failed', refused: 'denied' })[status] || status || '—';
+
+/** A session receipt's event as a line says it. */
+export function receiptWords(line) {
+  const what = ({ open: 'opened', send: 'typed into', keys: 'keys pressed', interrupt: 'interrupted', close: 'closed' })[line.event] || line.event;
+  const how = line.status === 'ok' ? '' : line.status === 'denied' ? ' · refused' : line.status ? ` · ${line.status}` : '';
+  return `${what}${line.by ? ` by ${line.by === 'agent' ? 'an agent' : 'a person'}` : ''}${how}`;
+}
+
+/** A plan an agent asked for, in one line for the conversation. */
+export function planWords(p) {
+  const name = p.harness || p.program || 'a program';
+  const route = p.route ? ` · ${p.route.endpoint}:${p.route.model}` : '';
+  return `${name}${route} · ${p.ttl_minutes} minutes, up to ${p.max_sends} sends`;
+}

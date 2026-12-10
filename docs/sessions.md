@@ -80,6 +80,24 @@ Anything else is refused with exit code 20 and sealed as denied: no token, a tok
 A plan is kept in the project it names (`timmy session pending --project <folder>` when a tool was given `project`);
 an approval is always minted in the folder the server runs in.
 
+## From the chat's agent: it asks, a person opens (round R24, slice 2)
+
+The chat's agent has `session_propose` (`src/agent/session-tools.ts`). It asks for a harness session and starts
+nothing:
+
+1. The agent calls `session_propose` with a harness of Timmy's table, and optionally a model route, minutes, sends and
+   one line of why. The service checks the plan as an open would (the engine, the route's key, the program on this
+   machine) and keeps it, exactly as `timmy_session_plan` does. A plan that could not start is refused there.
+2. The plan is a node on the Master page's board (`docs/master-screen.md`), and `timmy session pending` lists it.
+3. A person presses **Open** on the node. The plan is made again from what was kept and must come to the same hash;
+   then it is opened as the **person's** own session, to agents, for the plan's minutes and sends. The open's receipt
+   is the person's, and records that an agent asked for it. Or the person presses **Dismiss**: the plan is forgotten,
+   and the refusal is sealed as denied.
+4. The tool waits up to 120 seconds for that and answers opened (with the session's id), dismissed, or still waiting.
+
+The tool has no code path that starts a program. An agent cannot open or dismiss a plan, its own included
+(`openPlan` and `dismissPlan` refuse an agent with exit code 20). At most 8 plans wait at once in a project.
+
 ## Who may do what
 
 - A person at the CLI opens and uses sessions freely. `--allow-agents` at open lets agents use that session too.

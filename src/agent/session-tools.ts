@@ -1,39 +1,50 @@
 /**
  * Round R23 (the operator's order of 2026-12-09: the chat "controlling the many harnesses"): the chat agent's session
  * tools. A session is one long-lived program (a harness, a shell) the session service holds (src/session/service.ts,
- * round R22); these four tools are that service called as an AGENT, so every rule is the service's own and nothing is
+ * round R22); these tools are that service called as an AGENT, so every rule is the service's own and nothing is
  * decided here:
  *
  *   - the agent sees and uses only sessions a person opened to agents (the Master page's + with "agents may use it",
  *     or `timmy session open --allow-agents`), for that plan's minutes and up to that plan's sends;
  *   - it cannot open one: that takes a person, or an approval a person minted for the exact plan on Timmy's MCP
  *     (timmy_session_open), so a model's own words never start a program;
+ *   - round R24 (slice 2): it may ASK for one (session_propose). The service checks the plan and keeps it; the Master page
+ *     shows it as a node a person opens or dismisses. The tool has no code path that starts a program: it waits for what
+ *     the person does and answers that. Only a harness of Timmy's table can be asked for, never a program by its words;
  *   - every send, and every refusal, is sealed by the service with the hash and size of what was typed, never the text.
  *
  * NEEDS YOU (src/repl/approvals.ts): session_list and session_wait return facts and nothing of a screen (the wait takes no
- * pattern, so it cannot be asked what a screen says), so they do not ask;
+ * pattern, so it cannot be asked what a screen says), so they do not ask; session_propose starts nothing and sends nothing
+ * (the person's own press on the plan's node is the decision), so it does not ask either;
  * session_read sends a terminal's screen to the model and session_send types into a running program, so each asks, and a
  * person may allow it for the rest of the session.
  */
 import { tool } from '@openrouter/sdk/lib/tool.js';
 import { z } from 'zod/v4';
-import { listSessions, readSession, sendToSession, waitSession, type Said } from '../session/service.js';
+import { SENDS_MAX, TTL_MAX } from '../session/contract.js';
+import { PLAN_NOTE_MAX, listSessions, proposeSession, readSession, sendToSession, waitForPlan, waitSession, type Said } from '../session/service.js';
 
 export interface SessionToolOptions {
   root: () => string;
   /** where the service seals instead of the project's store (tests) */
   storeDir?: string;
+  /** the service's options instead of its own (a test's engine, clock and sleep) */
+  service?: Pick<import('../session/service.js').SessionOpts, 'engine' | 'env' | 'now' | 'sleep'>;
 }
+
+/** How long session_propose waits for the person when it is not told (seconds), and the most it may be told. */
+export const PROPOSE_WAIT_S = 90;
+export const PROPOSE_WAIT_MAX_S = 120;
 
 /** The most of a screen a tool hands the model. */
 export const SCREEN_CHARS_MAX = 12_000;
 
 const answer = z.record(z.string(), z.unknown());
-const HOW_TO_OPEN = 'A person opens a session to agents on the Master page (+, with "agents may use it"), or with `timmy session open --allow-agents …` in a terminal. An agent cannot open one from the chat.';
+const HOW_TO_OPEN = 'A person opens a session to agents on the Master page (+, with "agents may use it"), or with `timmy session open --allow-agents …` in a terminal. An agent cannot open one from the chat: it can ask for a harness session with session_propose, and the person opens or dismisses that plan on the Master page.';
 const said = (r: Said): Record<string, unknown> => ({ ...r.json, words: r.lines.join('\n').slice(0, 2000) });
 
 export function createSessionTools(o: SessionToolOptions) {
-  const opts = () => ({ by: 'agent' as const, ...(o.storeDir ? { storeDir: o.storeDir } : {}) });
+  const opts = () => ({ by: 'agent' as const, ...(o.storeDir ? { storeDir: o.storeDir } : {}), ...(o.service ?? {}) });
 
   const list = tool({
     name: 'session_list',
@@ -92,8 +103,37 @@ export function createSessionTools(o: SessionToolOptions) {
       said(await waitSession(id, { ...(quiet_ms !== undefined ? { quietMs: quiet_ms } : {}), ...(exit ? { exit: true } : {}), timeoutS: timeout_s ?? 30 }, o.root(), opts())),
   });
 
-  return [list, read, send, wait];
+  // Asks, never opens: proposeSession keeps the plan, and this waits for what a person does with it (planOutcome reads the
+  // project's own records). A harness id only: a program by its words is a person's to give (the Master page's + -- …).
+  const propose = tool({
+    name: 'session_propose',
+    description: `Ask the operator to open a harness session for you: a coding agent of Timmy's table (for example opencode, pi, hermes, rig, qwen, kimi), in a terminal of its own, that you may then use with session_send, session_wait and session_read. Nothing starts when you call this: the plan appears as a node on the operator's Master page, and only their own press opens it. The call waits for that (up to ${PROPOSE_WAIT_MAX_S} seconds) and answers in state: opened (with the session id), dismissed, or waiting; opened is true only when a session is open. Check session_list first: use a session that is already open to you instead of asking for another. Ask for the fewest minutes and sends the task needs.`,
+    inputSchema: z.object({
+      harness: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).describe('The harness id, for example pi or opencode (session_list names how sessions are opened; the Master page lists the harnesses of this build)'),
+      route: z.string().max(260).optional().describe('The model route the harness should use, as <endpoint>:<model> (for example ollama:qwen3). Leave it out to let the harness use its own model settings'),
+      minutes: z.number().int().min(1).max(TTL_MAX).optional().describe('How many minutes you may drive it (default 60)'),
+      sends: z.number().int().min(1).max(SENDS_MAX).optional().describe('How many times you may type into it (default 50)'),
+      why: z.string().max(PLAN_NOTE_MAX).optional().describe('One short line the operator reads beside the plan: what you want it for'),
+      wait_s: z.number().int().min(0).max(PROPOSE_WAIT_MAX_S).optional().describe(`How long to wait for the operator, in seconds (default ${PROPOSE_WAIT_S}; 0 asks and returns at once)`),
+    }),
+    outputSchema: answer,
+    execute: async ({ harness, route, minutes, sends, why, wait_s }: { harness: string; route?: string; minutes?: number; sends?: number; why?: string; wait_s?: number }) => {
+      const asked = proposeSession({ harness, ...(route ? { route } : {}), ...(minutes !== undefined ? { ttl: minutes } : {}), ...(sends !== undefined ? { maxSends: sends } : {}), ...(why ? { note: why } : {}) }, o.root(), opts());
+      if (asked.code !== 0) return said(asked);
+      const hash = String(asked.json.plan_hash);
+      const since = Date.parse(String(asked.json.asked_at));
+      const out = await waitForPlan(hash, since, wait_s ?? PROPOSE_WAIT_S, o.root(), opts());
+      const plan = { plan_hash: hash, harness, ...(route ? { route } : {}) };
+      // (ok: the ASK was made and answered. Whether a session is open is `opened`: a person's no is an answer, not a failed call,
+      // and the surfaces that say how a call ended read `ok`.)
+      if (out.state === 'opened') return { ok: true, opened: true, state: 'opened', id: out.id, ...plan, words: `The operator opened it: session ${out.id}. Give it its task with session_send, then session_wait and session_read.` };
+      if (out.state === 'dismissed') return { ok: true, opened: false, state: 'dismissed', ...plan, words: 'The operator dismissed the plan: nothing was started. Do not ask for the same session again in this turn; say what you would have used it for, or go on without it.' };
+      return { ok: true, opened: false, state: 'waiting', ...plan, words: 'Nobody has opened it yet: nothing was started. The plan stays on the Master page for a day. Tell the operator it waits there (the node has Open and Dismiss); after they open it, session_list shows the session.' };
+    },
+  });
+
+  return [list, read, send, wait, propose];
 }
 
 /** The names, for the surfaces that list the agent's tools. */
-export const SESSION_TOOL_NAMES = ['session_list', 'session_read', 'session_send', 'session_wait'] as const;
+export const SESSION_TOOL_NAMES = ['session_list', 'session_read', 'session_send', 'session_wait', 'session_propose'] as const;

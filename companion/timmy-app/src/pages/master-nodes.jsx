@@ -10,17 +10,30 @@
 //                  text), refused and closed, by a person or an agent
 //   timmy-tag      a skill or an integration attached to a message from the composer (`/`, `@`)
 //
-// An arrow from the agent to a session says agents may use that session; nothing here draws an arrow for a call that was
-// not observed. A person's own arrows, notes and drawings stay drawings. The board is saved in the project's own storage
-// (the companion's /api/app/desk, at a revision), like the Workspace's boards.
-import { useEffect, useRef, useState } from 'react';
+// Round R24, slice 2 (the operator's order of 2026-12-09, 15:15: "autonodes that pop up as you chat … the nodes will have a
+// visual log pane"): every node lists its OWN lines of the project's log (the Logs page's reading, GET /api/master/log: a row
+// says in its record which turn, tool or session it is about), and the run adds two kinds of node by itself:
+//
+//   timmy-tool     a tool the agent called (a plugin through MCP, or one of Timmy's own tools): added when the log first
+//                  lists a call of it, with its calls and how each ended
+//   timmy-plan     a harness session the agent ASKED for (its session_propose, or timmy_session_plan on Timmy's MCP): the
+//                  service's own plan lines, the asker's words beside them, and two buttons. Open is the person's own act
+//                  (POST /api/master/plans/<hash>/open) on the native Rive ActionButton; Dismiss answers the agent no.
+//                  Nothing starts until a person presses Open: the agent has no way to open one.
+//
+// A dashed arrow says "may": agents may use that session, the agent asked for that plan. A solid arrow says a call was
+// OBSERVED: the log lists the agent's call of that tool, or the chain holds an agent's send into that session. A person's
+// own arrows, notes and drawings stay drawings. The board is saved in the project's own storage (the companion's
+// /api/app/desk, at a revision), like the Workspace's boards.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BaseBoxShapeUtil, HTMLContainer, T, createShapeId, resizeBox } from 'tldraw';
 import { keepOut } from '../menu.jsx';
-import { activityOf, useApp } from '../store.js';
+import { activityOf, goTo, useApp } from '../store.js';
 import {
-  agentRoom, closeSession, interruptSession, pressKeys, readScreen, sendTo, sessionName, sessionOf, sessionState, sessionWord, useMaster,
+  agentLines, agentRoom, callWord, closeSession, dismissPlan, interruptSession, openPlan, pressKeys, readScreen, receiptWords, sendTo, sessionLines,
+  sessionName, sessionOf, sessionState, sessionWord, toolCalls, toolKind, useMaster,
 } from '../master-store.js';
-import { ConsoleFace } from '../rive.jsx';
+import { ActionFace, ConsoleFace } from '../rive.jsx';
 import { StateWord, clock } from '../ui.jsx';
 import { whereOf } from '../models-parts.jsx';
 
@@ -28,12 +41,46 @@ export const AGENT_SHAPE = 'timmy-agent';
 export const SESSION_SHAPE = 'timmy-session';
 export const LOG_SHAPE = 'timmy-log';
 export const TAG_SHAPE = 'timmy-tag';
+export const TOOL_SHAPE = 'timmy-tool';
+export const PLAN_SHAPE = 'timmy-plan';
 /** The meta every arrow this page makes carries, so it is told apart from an arrow a person drew. */
 export const MASTER_EDGE = 'timmy-master';
 
 const stopAll = { ...keepOut, onKeyDown: (e) => e.stopPropagation() };
 const R = () => (typeof window !== 'undefined' ? window.TimmyRive : null);
 const SCREEN_EVERY_MS = 1200;
+
+// ── a node's own log (round R24, slice 2) ──────────────────────────────────────────────────────────────────────────────────
+
+/** A line's time to the second, in this computer's time; a line the log has not listed yet has none. */
+const hms = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleTimeString('en-US', { hour12: false }) : 'now'; };
+
+/**
+ * The pane: the node's own lines of the project's log, oldest first, kept at its end while it is read at its end. `fold`:
+ * a pane that starts as its last line alone (a session's, under its terminal) and opens on its head.
+ */
+function NodePane({ count, last, none, about, fold = false, className = '', children }) {
+  const list = useRef(null);
+  const pinned = useRef(true);
+  const [open, setOpen] = useState(!fold);
+  useEffect(() => { const el = list.current; if (el && pinned.current) el.scrollTop = el.scrollHeight; });
+  return (
+    <div className={`tx-master-pane${open ? ' is-open' : ''}${fold ? ' is-fold' : ''}`} data-pane="log" data-lines={count} {...stopAll}>
+      <p className="tx-master-pane-head">
+        {fold ? <button type="button" className="tx-master-pane-fold" aria-expanded={open} onClick={() => setOpen((v) => !v)} title={open ? 'Fold this node’s log' : 'Show this node’s log'}>{open ? '▾' : '▸'} LOG</button> : <span className="tx-master-pane-k">LOG</span>}
+        <span className="tx-master-pane-n">{count} {count === 1 ? 'line' : 'lines'}</span>
+        {!open && last ? <span className="tx-master-pane-last">{last}</span> : <span className="tx-master-pane-last" />}
+        <button type="button" className="tx-master-pane-all" onClick={() => goTo('logs')} title="Open the project’s whole log" aria-label="Open the project’s whole log">all ↗</button>
+      </p>
+      {open ? (
+        <ol ref={list} className={`tx-master-pane-rows ${className}`} tabIndex={0} aria-label={about}
+          onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20; }}>
+          {count ? children : <li className="tx-master-pane-none">{none}</li>}
+        </ol>
+      ) : null}
+    </div>
+  );
+}
 
 // ── the session's face: the native AgentConsole bound to this session alone, fed what was observed of it ────────────────────
 
@@ -64,6 +111,8 @@ function SessionNode({ shape }) {
   const row = useMaster((s) => (s.state && Array.isArray(s.state.sessions) ? s.state.sessions.find((x) => x.id === id) || null : null));
   const screen = useMaster((s) => s.screens[id] || null);
   const here = useMaster((s) => !!(s.state && s.state.here));
+  const rows = useMaster((s) => s.runlog);
+  const lines = useMemo(() => sessionLines(rows, id), [rows, id]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState('');
   const [, tick] = useState(0);
@@ -132,6 +181,16 @@ function SessionNode({ shape }) {
         onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
         {refusal ? <span className="tx-master-term-note">{refusal}</span> : text || <span className="tx-master-term-note">{empty}</span>}
       </pre>
+      <NodePane fold count={lines.length} about={`The log of ${name}`} last={lines.length ? `${hms(lines[lines.length - 1].at)} ${receiptWords(lines[lines.length - 1])}` : ''}
+        none={rows ? 'No receipt of this session is among the lines the log lists now.' : 'Reading the log…'}>
+        {lines.slice(-40).map((l) => (
+          <li key={l.key} data-event={l.event} data-by={l.by} data-status={l.status}>
+            <span className="tx-master-pane-when">{hms(l.at)}</span>
+            <span className={`tx-master-pane-what${l.status && l.status !== 'ok' ? ' is-not' : ''}`}>{receiptWords(l)}</span>
+            {l.hash ? <code className="tx-master-pane-id">{l.hash}</code> : null}
+          </li>
+        ))}
+      </NodePane>
       {open ? (
         <form className="tx-master-type" onSubmit={type} {...stopAll}>
           <span className="tx-master-prompt" aria-hidden="true">›</span>
@@ -161,6 +220,9 @@ function AgentNode() {
   const shared = useMaster((s) => (s.state && Array.isArray(s.state.sessions) ? s.state.sessions.filter((x) => x.agents && x.state === 'open').length : 0));
   const word = activityOf(turn);
   const tools = turn && Array.isArray(turn.tools) ? turn.tools : [];
+  const rows = useMaster((s) => s.runlog);
+  // the log's own lines, and the calls of this page's turn that the log has not listed yet (it is read about once a second)
+  const lines = useMemo(() => agentLines(rows, tools), [rows, tools]);
   return (
     <div className="ta-node tx-master-node tx-master-agent" data-activity={word}>
       <div className="ta-node-head">
@@ -175,12 +237,89 @@ function AgentNode() {
         <div><dt>turn</dt><dd>{turn && turn.id ? <code>{turn.id}</code> : <span className="ta-muted">none running on this page</span>}</dd></div>
         <div><dt>open to it</dt><dd>{shared} {shared === 1 ? 'session' : 'sessions'}</dd></div>
       </dl>
-      {tools.length ? (
-        <ul className="tx-master-agent-tools" aria-label="This turn’s tool calls">
-          {tools.slice(-8).map((x) => <li key={x.call} data-status={x.status}><StateWord word={x.status} /> <code>{x.name}</code></li>)}
-        </ul>
-      ) : <p className="tx-master-agent-none">{turn && turn.phase === 'running' ? 'No tool asked for yet in this turn.' : 'The turn’s tool calls show here as the model asks for them.'}</p>}
+      <NodePane count={lines.length} about="The agent’s log: each turn’s steps" className="tx-master-agent-tools"
+        none={rows ? 'No step of the agent is in the project’s log yet. A turn’s steps are listed here as they happen: its start, each tool it asks for, each NEEDS YOU, its end.' : 'Reading the log…'}>
+        {lines.slice(-80).map((l) => (l.kind === 'tool' ? (
+          <li key={l.key} data-kind="tool" data-status={l.status} data-tool={l.tool}>
+            <span className="tx-master-pane-when">{hms(l.at)}</span>
+            <span className="tx-master-pane-what"><StateWord word={l.status} /> <code>{l.tool}</code></span>
+          </li>
+        ) : (
+          <li key={l.key} data-kind={l.kind} className={l.kind === 'turn.start' ? 'is-turn' : ''}>
+            <span className="tx-master-pane-when">{hms(l.at)}</span>
+            <span className={`tx-master-pane-what${l.tone === 'failure' ? ' is-not' : l.tone === 'attention' ? ' is-wait' : ''}`}>{l.words}</span>
+          </li>
+        )))}
+      </NodePane>
       {turn && turn.done && turn.done.receipt ? <p className="tx-master-agent-receipt">last turn · {turn.done.status} · receipt <code>{String(turn.done.receipt).slice(0, 15)}</code></p> : null}
+    </div>
+  );
+}
+
+// ── a tool the agent called: a node the run adds by itself ────────────────────────────────────────────────────────────────
+
+function ToolNode({ shape }) {
+  const name = shape.props.tool;
+  const rows = useMaster((s) => s.runlog);
+  const calls = useMemo(() => { const t = toolCalls(rows).find((x) => x.name === name); return t ? t.calls : []; }, [rows, name]);
+  const last = calls.length ? calls[calls.length - 1] : null;
+  const failed = calls.filter((c) => c.status === 'failed').length;
+  const denied = calls.filter((c) => c.status === 'refused').length;
+  return (
+    <div className="ta-node tx-master-node tx-master-tool" data-tool={name} data-calls={calls.length} data-last={last ? last.status : 'none'}>
+      <div className="ta-node-head">
+        <span className="ta-node-kind">{toolKind(name)}</span>
+        <span className="ta-node-title" title={name}>{name}</span>
+        <span className={`tx-master-dot${last && last.status === 'asked' ? ' is-live' : ''}${last && last.status === 'failed' ? ' is-failed' : ''}`} aria-hidden="true" />
+        <span className="ta-node-status" role="status">{last ? callWord(last.status) : 'no call listed'}</span>
+      </div>
+      <p className="tx-master-tool-facts">
+        {calls.length ? <>called {calls.length} {calls.length === 1 ? 'time' : 'times'} by the agent{failed ? ` · ${failed} failed` : ''}{denied ? ` · ${denied} denied` : ''}</> : 'The agent called this tool; the call is older than the lines the log lists now.'}
+      </p>
+      <NodePane count={calls.length} about={`The calls of ${name}`} none={rows ? 'No call of it is among the lines the log lists now.' : 'Reading the log…'}>
+        {calls.slice(-40).map((c) => (
+          <li key={c.key} data-status={c.status}>
+            <span className="tx-master-pane-when">{hms(c.at)}</span>
+            <span className={`tx-master-pane-what${c.status === 'failed' ? ' is-not' : c.status === 'refused' ? ' is-wait' : ''}`}>{callWord(c.status)}</span>
+            {c.turn ? <code className="tx-master-pane-id" title={`turn ${c.turn}`}>{c.turn.slice(0, 10)}</code> : null}
+          </li>
+        ))}
+      </NodePane>
+    </div>
+  );
+}
+
+// ── a session the agent asked for: nothing starts until a person opens it ──────────────────────────────────────────────────
+
+function PlanNode({ shape }) {
+  const hash = shape.props.plan;
+  const theme = useApp((s) => s.theme);
+  const listed = useMaster((s) => !!s.state);
+  const p = useMaster((s) => (s.state && Array.isArray(s.state.pending) ? s.state.pending.find((x) => x.plan_hash === hash) || null : null));
+  const here = useMaster((s) => !!(s.state && s.state.here));
+  const [busy, setBusy] = useState('');
+  const name = shape.props.title || (p ? p.harness || p.program : '') || 'a session';
+  const run = (what, fn) => async () => { if (busy || !p) return; setBusy(what); await fn(hash); setBusy(''); };
+  return (
+    <div className="ta-node tx-master-node tx-master-plan" data-plan={hash} data-state={p ? 'waiting' : listed ? 'gone' : 'reading'}>
+      <div className="ta-node-head">
+        <span className="ta-node-kind">ASKED</span>
+        <span className="ta-node-title" title={hash}>{name}</span>
+        <span className="tx-master-dot is-wait" aria-hidden="true" />
+        <span className="ta-node-status" role="status">{p ? 'waits for you' : listed ? 'no longer waits' : 'reading…'}</span>
+      </div>
+      {p ? (
+        <>
+          <p className="tx-master-plan-lead">The agent asks for this session. Nothing has started: it starts only when you open it.</p>
+          <pre className="tx-master-plan-lines" {...stopAll} tabIndex={0} aria-label="The plan, as the session service reads it">{p.lines.slice(1).map((l) => l.replace(/^ {2}/, '')).join('\n')}</pre>
+          {p.note ? <p className="tx-master-plan-note"><span className="tx-master-plan-note-k">the agent’s own words</span> {p.note}</p> : null}
+          <div className="tx-master-plan-acts" {...stopAll}>
+            <ActionFace theme={theme} name={`plan-open:${hash}`} label={`Open ${name}`} disabled={!here || !!busy} onPress={run('open', openPlan)} />
+            <button type="button" className="tx-master-btn is-close" onClick={run('dismiss', dismissPlan)} disabled={!here || !!busy} title="Answer no: nothing starts, and the agent is told">Dismiss</button>
+          </div>
+          <p className="tx-master-plan-foot">{here ? <>asked {clock(p.asked_at)} · plan <code>{hash.slice(0, 12)}</code> · open to agents once opened</> : 'Opened only from a page on the computer Timmy runs on.'}</p>
+        </>
+      ) : <p className="tx-master-plan-lead">{listed ? 'This plan no longer waits: it was opened, dismissed, or asked more than a day ago.' : 'Reading the project’s plans…'}</p>}
     </div>
   );
 }
@@ -245,15 +384,20 @@ const boxUtil = (type, props, defaults, min, Component, radius = 14) => class ex
 };
 
 export const SESSION_SIZE = Object.freeze({ w: 520, h: 420 });
-export const AGENT_SIZE = Object.freeze({ w: 340, h: 420 });
+// (round R24, slice 2: taller than R23's 420, for the agent's own log under its facts; a saved board keeps the size it has)
+export const AGENT_SIZE = Object.freeze({ w: 340, h: 500 });
 export const LOG_SIZE = Object.freeze({ w: 520, h: 220 });
 export const TAG_SIZE = Object.freeze({ w: 300, h: 96 });
+export const TOOL_SIZE = Object.freeze({ w: 280, h: 190 });
+export const PLAN_SIZE = Object.freeze({ w: 440, h: 330 });
 
 export const SessionUtil = boxUtil(SESSION_SHAPE, { session: T.string, title: T.string }, { ...SESSION_SIZE, session: '', title: '' }, { w: 360, h: 280 }, SessionNode);
 export const AgentUtil = boxUtil(AGENT_SHAPE, { title: T.string }, { ...AGENT_SIZE, title: 'Timmy' }, { w: 280, h: 300 }, AgentNode);
 export const LogUtil = boxUtil(LOG_SHAPE, { title: T.string }, { ...LOG_SIZE, title: 'Session receipts' }, { w: 320, h: 160 }, LogNode);
 export const TagUtil = boxUtil(TAG_SHAPE, { kind: T.string, ref: T.string, title: T.string, note: T.string }, { ...TAG_SIZE, kind: 'skill', ref: '', title: '', note: '' }, { w: 200, h: 72 }, TagNode, 12);
-export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil];
+export const ToolUtil = boxUtil(TOOL_SHAPE, { tool: T.string, title: T.string }, { ...TOOL_SIZE, tool: '', title: '' }, { w: 220, h: 130 }, ToolNode, 12);
+export const PlanUtil = boxUtil(PLAN_SHAPE, { plan: T.string, title: T.string }, { ...PLAN_SIZE, plan: '', title: '' }, { w: 340, h: 260 }, PlanNode);
+export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil];
 
 // ── the graph: what the page itself puts on the board (a person's presses and the composer's commands go through these) ─────
 
@@ -276,17 +420,21 @@ const shapesOf = (editor, type) => editor.getCurrentPageShapes().filter((s) => s
 export const agentNodeOf = (editor) => shapesOf(editor, AGENT_SHAPE)[0] || null;
 export const sessionNodeOf = (editor, id) => shapesOf(editor, SESSION_SHAPE).find((s) => s.props.session === id) || null;
 
-/** The page's own arrow between two nodes (dashed: allowed, not observed), bound at both ends; one per pair and kind. */
-export function link(editor, from, to, kind, color = 'light-green') {
+/**
+ * The page's own arrow between two nodes, bound at both ends; one per pair and kind. Dashed says "may" (allowed, asked for);
+ * solid says the call was observed (the log or the chain holds it). An arrow that is there is set to the dash asked.
+ */
+export function link(editor, from, to, kind, color = 'light-green', dash = null) {
   const have = editor.getCurrentPageShapes().find((s) => s.type === 'arrow' && s.meta && s.meta.edge === MASTER_EDGE && s.meta.from === from && s.meta.to === to && s.meta.kind === kind);
-  if (have) return have.id;
+  // (an arrow that is there keeps its dash unless one is asked: an observed call stays observed after its lines left the reading)
+  if (have) { if (dash && have.props.dash !== dash) editor.updateShape({ id: have.id, type: 'arrow', props: { dash } }); return have.id; }
   const a = editor.getShapePageBounds(from);
   const b = editor.getShapePageBounds(to);
   if (!a || !b) return null;
   const id = createShapeId();
   const start = { x: a.x + a.w, y: a.y + a.h / 2 };
   const end = { x: b.x, y: b.y + b.h / 2 };
-  editor.createShape({ id, type: 'arrow', x: start.x, y: start.y, meta: { edge: MASTER_EDGE, from, to, kind }, props: { start: { x: 0, y: 0 }, end: { x: end.x - start.x, y: end.y - start.y }, dash: 'dashed', size: 's', color } });
+  editor.createShape({ id, type: 'arrow', x: start.x, y: start.y, meta: { edge: MASTER_EDGE, from, to, kind }, props: { start: { x: 0, y: 0 }, end: { x: end.x - start.x, y: end.y - start.y }, dash: dash || 'dashed', size: 's', color } });
   const at = (terminal, toId) => ({ type: 'arrow', fromId: id, toId, props: { terminal, normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: false, isPrecise: false } });
   editor.createBindings([at('start', from), at('end', to)]);
   return id;
@@ -304,23 +452,86 @@ export function firstNodes(editor) {
   }, { history: 'ignore' });
 }
 
-/** A session's node, made when the board has none for it (right of the agent); the arrow from the agent follows `agents`. */
-export function ensureSessionNode(editor, row, select = false) {
+export const toolNodeOf = (editor, name) => shapesOf(editor, TOOL_SHAPE).find((s) => s.props.tool === name) || null;
+export const planNodeOf = (editor, hash) => shapesOf(editor, PLAN_SHAPE).find((s) => s.props.plan === hash) || null;
+export const planNodes = (editor) => shapesOf(editor, PLAN_SHAPE);
+
+/**
+ * A session's node, made when the board has none for it (right of the agent; in the place of the plan it was asked for
+ * with, when the board has that plan's node). The arrow from the agent follows `agents`: dashed while agents only may use
+ * it, solid once `used` (the chain holds an agent's own send into it).
+ */
+export function ensureSessionNode(editor, row, select = false, used = false) {
   let node = sessionNodeOf(editor, row.id);
   editor.run(() => {
     if (!node) {
+      const asked = row.plan_hash ? planNodeOf(editor, row.plan_hash) : null;
       const agent = agentNodeOf(editor);
       const origin = agent ? editor.getShapePageBounds(agent.id) : null;
-      const at = placeNear(editor, SESSION_SIZE.w, SESSION_SIZE.h, origin ? { x: origin.x + origin.w + GAP * 2, y: origin.y } : { x: AGENT_SIZE.w + GAP * 2, y: 0 }, 2);
+      let at;
+      if (asked) { at = { x: asked.x, y: asked.y }; if (agent) unlink(editor, agent.id, asked.id, 'asked'); editor.deleteShape(asked.id); }
+      else at = placeNear(editor, SESSION_SIZE.w, SESSION_SIZE.h, origin ? { x: origin.x + origin.w + GAP * 2, y: origin.y } : { x: AGENT_SIZE.w + GAP * 2, y: 0 }, 2);
       const id = createShapeId();
       editor.createShape({ id, type: SESSION_SHAPE, x: at.x, y: at.y, props: { ...SESSION_SIZE, session: row.id, title: sessionName(row) } });
       node = editor.getShape(id);
     }
     const agent = agentNodeOf(editor);
-    if (agent && node) { if (row.agents) link(editor, agent.id, node.id, 'may-use'); else unlink(editor, agent.id, node.id, 'may-use'); }
+    if (agent && node) { if (row.agents) link(editor, agent.id, node.id, 'may-use', 'light-green', used ? 'solid' : null); else unlink(editor, agent.id, node.id, 'may-use'); }
     if (select && node) editor.select(node.id);
   }, { history: 'ignore' });
   return node;
+}
+
+/** The most tool nodes the run adds by itself (the board stays readable; the Logs page lists every call). */
+export const TOOL_NODES_MAX = 12;
+
+/**
+ * A tool the agent called: its node (one per tool), in a row above the agent, with a solid arrow from the agent (the call
+ * was observed: the log lists it). Answers the node, or null when the board already holds TOOL_NODES_MAX of them.
+ */
+export function ensureToolNode(editor, name) {
+  let node = toolNodeOf(editor, name);
+  if (!node && shapesOf(editor, TOOL_SHAPE).length >= TOOL_NODES_MAX) return null;
+  editor.run(() => {
+    if (!node) {
+      const agent = agentNodeOf(editor);
+      const origin = agent ? editor.getShapePageBounds(agent.id) : { x: 0, y: 0, w: AGENT_SIZE.w, h: AGENT_SIZE.h };
+      const at = placeNear(editor, TOOL_SIZE.w, TOOL_SIZE.h, { x: origin.x, y: origin.y - TOOL_SIZE.h - GAP * 2 }, 1);
+      const id = createShapeId();
+      editor.createShape({ id, type: TOOL_SHAPE, x: at.x, y: at.y, props: { ...TOOL_SIZE, tool: name, title: String(name).slice(0, 80) } });
+      node = editor.getShape(id);
+    }
+    const agent = agentNodeOf(editor);
+    if (agent && node) link(editor, agent.id, node.id, 'called', 'light-blue', 'solid');
+  }, { history: 'ignore' });
+  return node;
+}
+
+/** A session the agent asked for: its node (one per plan), where a session's would go, with a dashed arrow from the agent. */
+export function ensurePlanNode(editor, p) {
+  let node = planNodeOf(editor, p.plan_hash);
+  editor.run(() => {
+    if (!node) {
+      const agent = agentNodeOf(editor);
+      const origin = agent ? editor.getShapePageBounds(agent.id) : null;
+      const at = placeNear(editor, PLAN_SIZE.w, PLAN_SIZE.h, origin ? { x: origin.x + origin.w + GAP * 2, y: origin.y } : { x: AGENT_SIZE.w + GAP * 2, y: 0 }, 2);
+      const id = createShapeId();
+      editor.createShape({ id, type: PLAN_SHAPE, x: at.x, y: at.y, props: { ...PLAN_SIZE, plan: p.plan_hash, title: String(p.harness || p.program || 'a session').slice(0, 80) } });
+      node = editor.getShape(id);
+    }
+    const agent = agentNodeOf(editor);
+    if (agent && node) link(editor, agent.id, node.id, 'asked', 'orange', 'dashed');
+  }, { history: 'ignore' });
+  return node;
+}
+
+/** A plan's node, taken off the board with its arrow (the plan no longer waits). */
+export function removePlanNode(editor, node) {
+  editor.run(() => {
+    const agent = agentNodeOf(editor);
+    if (agent) unlink(editor, agent.id, node.id, 'asked');
+    editor.deleteShape(node.id);
+  }, { history: 'ignore' });
 }
 
 /** A skill or an integration attached from the composer: its tag node (one per kind and id), linked to the agent. */

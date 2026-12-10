@@ -51,6 +51,9 @@ const READ_ONLY = new Set([
   'list_mcp_tools', 'observe_image',
   // Round R23: the sessions agents may use, by their facts (never a screen), and a wait that answers which thing happened
   'session_list', 'session_wait',
+  // Round R24 (slice 2): asks for a harness session and starts nothing (src/session/service.ts proposeSession keeps the plan,
+  // a person opens or dismisses it from its node on the Master page): the person's own press there is the decision
+  'session_propose',
 ]);
 
 const ALWAYS: Record<string, { reason: string; keys: string[]; session?: false }> = {

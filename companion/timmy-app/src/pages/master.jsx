@@ -11,9 +11,15 @@
 //   +   adds a node: + <harness> [<endpoint>:<model>] [agents] opens a session on that harness; + shell; + -- <program> for
 //       any program as its argv; + workflow adds an executable operation node (the Workspace's own)
 //
+// Round R24, slice 2: the board also adds nodes BY ITSELF as the chat runs, from what the companion recorded (never from a
+// guess): a node for each tool the agent called (the project's log lists the call), and a node for each session the agent
+// asks for (the session service keeps the plan; nothing starts until a person presses Open on that node). Every node lists
+// its own lines of the project's log (master-nodes.jsx).
+//
 // A session is opened as the person's own, through the companion (src/companion/master.ts), only from a page on the
 // computer Timmy runs on. The agent may read and type into a session only when it was opened with "agents": its tools
-// (session_list / session_read / session_send / session_wait) are the session service called as an agent.
+// (session_list / session_read / session_send / session_wait) are the session service called as an agent, and its
+// session_propose (round R24, slice 2) only asks for one: the plan is a node here, and a person's press on it opens it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_THEME, DefaultStylePanel, Tldraw, loadSnapshot, react, useEditor, useValue } from 'tldraw';
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
@@ -28,21 +34,26 @@ import { whereOf } from '../models-parts.jsx';
 import { Page, Tool } from '../shell.jsx';
 import { activityOf, getState, goTo, newConversation, projectQuery, say, send, setLicense, stop, useApp } from '../store.js';
 import {
-  attach, clearAttached, composeMessage, detach, getMaster, loadSkill, note, openRequestOf, openSession, parsePlus, refreshMaster, sessionName,
-  sessionWord, splitMessage, useMaster,
+  agentUsed, attach, clearAttached, composeMessage, detach, forgetRunLog, getMaster, loadSkill, note, openRequestOf, openSession, parsePlus, planWords,
+  readRunLog, refreshMaster, sessionName, sessionWord, splitMessage, toolCalls, useMaster,
 } from '../master-store.js';
 import { Button, StateWord, clock } from '../ui.jsx';
 import { deskQuery, keepDesk } from './canvas.jsx';
 import { LiveTurn, Turn } from './chat.jsx';
 import { DISPLAY_SHAPE, createDisplayUtil } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, createOpUtil, operations } from './op-node.jsx';
-import { AGENT_SHAPE, LOG_SHAPE, MASTER_UTILS, SESSION_SHAPE, TAG_SHAPE, ensureSessionNode, ensureTagNode, firstNodes, placeNear, sessionNodeOf } from './master-nodes.jsx';
+import {
+  AGENT_SHAPE, LOG_SHAPE, MASTER_UTILS, PLAN_SHAPE, SESSION_SHAPE, TAG_SHAPE, TOOL_SHAPE, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
+  firstNodes, placeNear, planNodeOf, planNodes, removePlanNode, sessionNodeOf, toolNodeOf,
+} from './master-nodes.jsx';
 import './master.css';
 
 /** The board this page keeps in the project's storage (one of the project's boards, made the first time the page opens). */
 export const MASTER_BOARD = 'master-run';
 export const MASTER_BOARD_NAME = 'Master run';
 const STATE_EVERY_MS = 3000;
+/** How often the nodes' log is asked for (the companion answers "same" while the store has not changed). */
+const LOG_EVERY_MS = 1200;
 const TURN_MAX = 64_000;
 const CATALOG_ORDER = ['researched', 'installed', 'configured', 'discovered', 'callable', 'verified'];
 
@@ -55,7 +66,7 @@ const OpUtil = createOpUtil(() => current, () => MASTER_BOARD, (editor, id) => {
 const SHAPE_UTILS = [...MASTER_UTILS, DisplayUtil, OpUtil];
 const OVERRIDES = { actions: (_e, actions) => { const { 'toggle-dark-mode': _d, ...kept } = actions; return kept; } };
 const cssVar = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
-const OWN_SHAPES = new Set([AGENT_SHAPE, SESSION_SHAPE, LOG_SHAPE, TAG_SHAPE, OP_SHAPE, DISPLAY_SHAPE]);
+const OWN_SHAPES = new Set([AGENT_SHAPE, SESSION_SHAPE, LOG_SHAPE, TAG_SHAPE, TOOL_SHAPE, PLAN_SHAPE, OP_SHAPE, DISPLAY_SHAPE]);
 /** tldraw's style panel only while the person draws (a Timmy node has no style of its own). */
 function StylePanel(props) {
   const editor = useEditor();
@@ -176,6 +187,8 @@ const HELP = [
   '@  attaches an integration from the catalog to the next message, with its state.',
   '+  adds a node: + <harness> [<endpoint>:<model>] [agents] [sends=<n>] [minutes=<n>] · + shell · + workflow · + -- <program> [words…]',
   'A session is typed into from its node. The agent may use a session only when it was opened with "agents".',
+  'The board adds nodes by itself: a tool the agent called, and a session the agent asks for (Open or Dismiss on its node: nothing starts before you open it).',
+  'Every node has its own LOG: its lines of the project’s log. /logs opens all of it.',
 ].join('\n');
 
 const catalogState = (e) => { let top = null; for (const s of CATALOG_ORDER) if (e.states && e.states[s] && e.states[s].ok === true) top = s; return top || 'named only'; };
@@ -253,6 +266,11 @@ function Repl({ editor, inject }) {
   const savedAt = (kind, text) => turn && saved.some((x) => x.kind === kind && (text === undefined || x.text === text) && Date.parse(x.at) >= Date.parse(turn.startedAt) - 5000);
   const messageSaved = !!(turn && savedAt('you', turn.message));
   const live = turn && !(turn.phase === 'done' && messageSaved && savedAt('timmy'));
+  // a line this page said while its turn runs (a session the agent asks for, what a press on a node answered) is shown under
+  // the message that started the turn, which is listed last until the conversation is saved with it
+  const started = live && !messageSaved && turn.startedAt ? Date.parse(turn.startedAt) : NaN;
+  const during = Number.isFinite(started) ? lines.filter((x) => x.n && x.at >= started) : [];
+  const earlier = during.length ? lines.filter((x) => !during.includes(x)) : lines;
 
   const plus = async (line) => {
     const p = parsePlus(line);
@@ -356,8 +374,9 @@ function Repl({ editor, inject }) {
             </div>
           </li>
         ) : null}
-        {lines.map((x) => (x.n ? <NoteLine key={`n${x.i}`} n={x.n} /> : x.t.kind === 'you' ? <YouLine key={`t${x.i}-${x.t.at}`} t={x.t} /> : <Turn key={`t${x.i}-${x.t.at}`} t={x.t} />))}
+        {earlier.map((x) => (x.n ? <NoteLine key={`n${x.i}`} n={x.n} /> : x.t.kind === 'you' ? <YouLine key={`t${x.i}-${x.t.at}`} t={x.t} /> : <Turn key={`t${x.i}-${x.t.at}`} t={x.t} />))}
         {live && !messageSaved ? <YouLine t={{ text: turn.message }} live /> : null}
+        {during.map((x) => <NoteLine key={`n${x.i}`} n={x.n} />)}
         {live ? <LiveTurn turn={turn} theme={theme} saved /> : null}
       </ol>
       <form className="tx-master-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
@@ -413,8 +432,12 @@ export default function MasterPage() {
   const [kept, setKept] = useState(null);
   const [split, setSplit] = useState(readSplit);
   const [inject, setInject] = useState({ text: '', n: 0 });
+  const runlog = useMaster((s) => s.runlog);
   const wrap = useRef(null);
   const dismissed = useRef(new Set());
+  /** the nodes the run added that a person took off the board: not put back while the page is open */
+  const dismissedTools = useRef(new Set());
+  const notedPlans = useRef(new Set());
   const project = config && config.project;
   const built = !!(config && config.ok);
 
@@ -438,18 +461,77 @@ export default function MasterPage() {
     openBoard().then((d) => { if (!gone) setDesk(d); });
     return () => { gone = true; };
   }, [built, project && project.root]);
-  // every session that is not closed has a node (one a person removed from the board is not put back while the page is open)
+  // the project's log, for the nodes' own panes and for the nodes the run adds: about once a second while the page is shown
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    forgetRunLog();
+    const loop = async () => {
+      if (stopped) return;
+      if (document.visibilityState === 'visible') await readRunLog();
+      if (!stopped) timer = setTimeout(loop, LOG_EVERY_MS);
+    };
+    loop();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [project && project.root]);
+  // a node the run adds is brought into view only while nobody is working inside the board (typing into a session, drawing)
+  const calm = () => { const el = document.activeElement; return !el || !el.closest || !el.closest('.tx-master-board'); };
+  // every session that is not closed has a node (one a person removed from the board is not put back while the page is open);
+  // its arrow from the agent is solid once the chain holds an agent's own send into it. (This runs before the plans below,
+  // so a session opened from a plan takes that plan's place on the board.)
   useEffect(() => {
     if (!editor || !master || !Array.isArray(master.sessions)) return;
     for (const row of master.sessions) {
       const node = sessionNodeOf(editor, row.id);
-      if (node) ensureSessionNode(editor, row);
-      else if (row.state !== 'closed' && !dismissed.current.has(row.id)) ensureSessionNode(editor, row);
+      const used = agentUsed(runlog, row.id);
+      if (node) ensureSessionNode(editor, row, false, used);
+      else if (row.state !== 'closed' && !dismissed.current.has(row.id)) ensureSessionNode(editor, row, false, used);
+    }
+  }, [editor, master, runlog]);
+  // round R24 (slice 2): a session the agent asked for is a node while its plan waits, and is taken off when it no longer does
+  useEffect(() => {
+    if (!editor || !master || !master.operator || !Array.isArray(master.pending)) return;
+    const waiting = new Set(master.pending.map((p) => p.plan_hash));
+    let gone = false;
+    for (const node of planNodes(editor)) if (!waiting.has(node.props.plan)) { removePlanNode(editor, node); gone = true; }
+    // (the board was shown whole with the plan on it: without it, it is shown whole again)
+    if (gone && calm()) fitBoard(editor);
+    for (const p of master.pending) {
+      // (a plan's node taken off the board is put back while the plan waits: the ask is answered with Open or Dismiss)
+      const had = planNodeOf(editor, p.plan_hash);
+      const node = ensurePlanNode(editor, p);
+      if (!notedPlans.current.has(p.plan_hash)) {
+        notedPlans.current.add(p.plan_hash);
+        note('note', `The agent asks for a session: ${planWords(p)}. Nothing has started. Open it from its node on the board, or dismiss it there.`);
+        if (node && !had && calm()) showNode(editor, node.id);
+      }
     }
   }, [editor, master]);
+  // … and each tool the agent called is a node, added when the log first lists a call of it
+  useEffect(() => {
+    if (!editor || !runlog) return;
+    let added = false;
+    for (const t of toolCalls(runlog)) {
+      if (toolNodeOf(editor, t.name) || dismissedTools.current.has(t.name)) continue;
+      if (ensureToolNode(editor, t.name)) added = true;
+    }
+    if (added && calm()) fitBoard(editor);
+  }, [editor, runlog]);
+  // the turn this page runs asked for a session: the plan is read at once (the state is otherwise read every few seconds)
+  const proposing = turn && Array.isArray(turn.tools) ? turn.tools.filter((x) => x.name === 'session_propose').map((x) => `${x.call}:${x.status}`).join(',') : '';
+  useEffect(() => {
+    if (!proposing) return undefined;
+    refreshMaster();
+    const t = setTimeout(refreshMaster, 700);
+    return () => clearTimeout(t);
+  }, [proposing]);
   useEffect(() => {
     if (!editor) return undefined;
-    return editor.sideEffects.registerAfterDeleteHandler('shape', (shape, source) => { if (source === 'user' && shape.type === SESSION_SHAPE && shape.props.session) dismissed.current.add(shape.props.session); });
+    return editor.sideEffects.registerAfterDeleteHandler('shape', (shape, source) => {
+      if (source !== 'user') return;
+      if (shape.type === SESSION_SHAPE && shape.props.session) dismissed.current.add(shape.props.session);
+      else if (shape.type === TOOL_SHAPE && shape.props.tool) dismissedTools.current.add(shape.props.tool);
+    });
   }, [editor]);
 
   const drag = useCallback((e) => {
