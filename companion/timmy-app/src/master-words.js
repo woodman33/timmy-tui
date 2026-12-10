@@ -97,6 +97,21 @@ export function parsePlus(line) {
 }
 
 /** The request the companion takes for a parsed `+` line that opens a session. */
+/**
+ * Whether a session can be opened from this page, and when it cannot, why, in the companion's own words where it gave them
+ * (the state of GET /api/master/state): the page belongs to the operator, it is on the computer Timmy runs on, and that
+ * computer has tmux.
+ */
+export function openable(master) {
+  if (!master) return { ok: false, why: 'Reading…' };
+  if (!master.operator) return { ok: false, why: master.sessionsRefused || 'Sessions are opened only by the operator of this Timmy.' };
+  if (!master.here) return { ok: false, why: 'Sessions are opened only from a page on the computer Timmy runs on.' };
+  const tmux = Array.isArray(master.engines) ? master.engines.find((e) => e.id === 'tmux') : null;
+  if (!tmux) return { ok: false, why: 'This Timmy did not list its tmux engine.' };
+  if (!tmux.available) return { ok: false, why: tmux.why || 'tmux is not on this computer.' };
+  return { ok: true, why: '' };
+}
+
 export const openRequestOf = (p) => ({
   ...(p.kind === 'harness' ? { harness: p.harness } : { program: p.program }),
   ...(p.route ? { route: p.route } : {}), agents: !!p.agents, ...(p.maxSends !== undefined ? { maxSends: p.maxSends } : {}), ...(p.ttl !== undefined ? { ttl: p.ttl } : {}),

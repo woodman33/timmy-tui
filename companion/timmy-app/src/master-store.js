@@ -16,6 +16,7 @@ const initial = {
   attached: [], // what the next message carries: { kind: 'skill' | 'integration', id, title, … }
   runlog: null, // round R24 (slice 2): GET /api/master/log's rows (the Logs page's own reading), for the nodes' log panes
   runlogError: '',
+  inject: { text: '', n: 0 }, // round R24 (slice 3): a line put in the message line from the board (never sent by itself)
 };
 
 let state = initial;
@@ -30,6 +31,11 @@ const LOG_MAX = 60;
 /** One line of this page's own record (what was asked of the companion and what it answered). */
 export function note(kind, words) { set((s) => ({ log: [...s.log, { at: new Date().toISOString(), kind, words: String(words || '').slice(0, 600) }].slice(-LOG_MAX) })); }
 const wordsOf = (r, what) => r.words || r.error || `${what}: the companion answered ${r.status ?? 'nothing'}.`;
+/**
+ * Puts a line in the message line, shown and focused, for the person to finish and send: the board's Ask (the picked nodes),
+ * a note's Ask, "another program…". Nothing is sent by it.
+ */
+export function fillComposer(text) { set((s) => ({ inject: { text: String(text ?? ''), n: s.inject.n + 1 } })); }
 
 /** The project's master state, read again. */
 export async function refreshMaster() {
@@ -129,6 +135,6 @@ export function detach(kind, id) { set((s) => ({ attached: s.attached.filter((x)
 export function clearAttached() { set({ attached: [] }); }
 
 export {
-  ATTACH_OPEN, agentLines, agentRoom, agentUsed, callWord, composeMessage, openRequestOf, parsePlus, planWords, receiptWords, sessionLines, sessionName,
+  ATTACH_OPEN, agentLines, agentRoom, agentUsed, callWord, composeMessage, openRequestOf, openable, parsePlus, planWords, receiptWords, sessionLines, sessionName,
   sessionState, sessionWord, splitMessage, splitWords, toolCalls, toolKind,
 } from './master-words.js';

@@ -20,6 +20,10 @@
 // computer Timmy runs on. The agent may read and type into a session only when it was opened with "agents": its tools
 // (session_list / session_read / session_send / session_wait) are the session service called as an agent, and its
 // session_propose (round R24, slice 2) only asks for one: the plan is a node here, and a person's press on it opens it.
+//
+// Round R24, slice 3: the board's toolbar is Timmy's own (master-dock.jsx: the dock), in place of tldraw's generic one: Pick,
+// Move, Harness, Workflow, Wire, Note, Ask, Tidy and Fit, with Timmy's cursors, drag box and selection frame, all through the
+// SDK's own customization API. The dock adds what the `+` command adds, at the place the person clicks.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_THEME, DefaultStylePanel, Tldraw, loadSnapshot, react, useEditor, useValue } from 'tldraw';
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
@@ -29,7 +33,6 @@ import { timmyThemes } from '../../../studio-canvas/src/theme.js';
 import { getJson, postJson } from '../api.js';
 import { useCatalog } from '../catalog.jsx';
 import { Markdown } from '../md.jsx';
-import { MenuButton, MenuGroup, MenuItem } from '../menu.jsx';
 import { whereOf } from '../models-parts.jsx';
 import { Page, Tool } from '../shell.jsx';
 import { activityOf, getState, goTo, newConversation, projectQuery, say, send, setLicense, stop, useApp } from '../store.js';
@@ -42,9 +45,10 @@ import { deskQuery, keepDesk } from './canvas.jsx';
 import { LiveTurn, Turn } from './chat.jsx';
 import { DISPLAY_SHAPE, createDisplayUtil } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, createOpUtil, operations } from './op-node.jsx';
+import { DOCK_OPTIONS, DOCK_OVERLAYS, DOCK_OVERRIDES, DOCK_TOOLS, MasterDock, isOwn, watchBoard } from './master-dock.jsx';
 import {
-  AGENT_SHAPE, LOG_SHAPE, MASTER_UTILS, PLAN_SHAPE, SESSION_SHAPE, TAG_SHAPE, TOOL_SHAPE, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
-  firstNodes, placeNear, planNodeOf, planNodes, removePlanNode, sessionNodeOf, toolNodeOf,
+  MASTER_UTILS, SESSION_SHAPE, TOOL_SHAPE, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
+  firstNodes, fitBoard, placeNear, planNodeOf, planNodes, removePlanNode, sessionNodeOf, showNode, toolNodeOf,
 } from './master-nodes.jsx';
 import './master.css';
 
@@ -64,40 +68,23 @@ const license = createLicenseReadout({ react });
 const DisplayUtil = createDisplayUtil(() => current);
 const OpUtil = createOpUtil(() => current, () => MASTER_BOARD, (editor, id) => { try { editor.select(id); editor.zoomToSelection({ animation: { duration: 160 } }); } catch { /* the node is gone */ } });
 const SHAPE_UTILS = [...MASTER_UTILS, DisplayUtil, OpUtil];
-const OVERRIDES = { actions: (_e, actions) => { const { 'toggle-dark-mode': _d, ...kept } = actions; return kept; } };
 const cssVar = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
-const OWN_SHAPES = new Set([AGENT_SHAPE, SESSION_SHAPE, LOG_SHAPE, TAG_SHAPE, TOOL_SHAPE, PLAN_SHAPE, OP_SHAPE, DISPLAY_SHAPE]);
-/** tldraw's style panel only while the person draws (a Timmy node has no style of its own). */
+/**
+ * tldraw's style panel only for a drawing an older board holds (a shape made with the generic tools this board no longer
+ * offers): a Timmy node and a wire have no style of their own to change.
+ */
 function StylePanel(props) {
   const editor = useEditor();
-  const shown = useValue('timmy master: style panel', () => !['select', 'hand'].includes(editor.getCurrentToolId()) || editor.getSelectedShapes().some((x) => !OWN_SHAPES.has(x.type)), [editor]);
+  const shown = useValue('timmy master: style panel', () => editor.getSelectedShapes().some((x) => !isOwn(x)), [editor]);
   return shown ? <DefaultStylePanel {...props} /> : null;
 }
-// tldraw's own tools and navigation stay (the board is a canvas to draw on); the menus of a document app do not
-const COMPONENTS = { StylePanel, PageMenu: null, MainMenu: null, HelpMenu: null, ActionsMenu: null, QuickActions: null, DebugMenu: null, DebugPanel: null, MenuPanel: null, SharePanel: null, TopPanel: null };
+// (round R24, slice 3) the board's toolbar is Timmy's own dock, and its Fit and 100 % stand in for tldraw's zoom menu; the
+// menus of a document app are not on this board
+const COMPONENTS = { Toolbar: MasterDock, NavigationPanel: null, StylePanel, PageMenu: null, MainMenu: null, HelpMenu: null, ActionsMenu: null, QuickActions: null, DebugMenu: null, DebugPanel: null, MenuPanel: null, SharePanel: null, TopPanel: null };
 let assetUrls = null;
 let themes = null;
 
-/** Every node in view, never closer than 100 %. */
-export function fitBoard(editor, animate = true) {
-  try {
-    const b = editor.getCurrentPageBounds();
-    if (!b) return;
-    editor.zoomToBounds(b, { inset: 48, targetZoom: 1, ...(animate ? { animation: { duration: 180 } } : {}) });
-    if (editor.getZoomLevel() > 1) editor.setCamera({ ...editor.getCamera(), z: 1 });
-  } catch { /* the camera stays */ }
-}
-
-/** A node just added, shown: the whole board when it still reads at that size, else the node itself. */
-export function showNode(editor, id) {
-  fitBoard(editor);
-  try {
-    if (editor.getZoomLevel() >= 0.5) return;
-    editor.select(id);
-    editor.zoomToSelection({ animation: { duration: 180 } });
-    if (editor.getZoomLevel() > 1) editor.setCamera({ ...editor.getCamera(), z: 1 });
-  } catch { /* the camera stays */ }
-}
+export { fitBoard, showNode };
 
 const Board = memo(function Board({ licenseKey, start, onKept, onEditor }) {
   return (
@@ -107,8 +94,11 @@ const Board = memo(function Board({ licenseKey, start, onKept, onEditor }) {
       assetUrls={assetUrls || (assetUrls = getAssetUrls({ baseUrl: `${location.origin}/app/dist/assets/` }))}
       themes={themes || (themes = timmyThemes(DEFAULT_THEME, cssVar))}
       colorScheme="dark"
-      overrides={OVERRIDES}
+      overrides={DOCK_OVERRIDES}
       components={COMPONENTS}
+      tools={DOCK_TOOLS}
+      overlayUtils={DOCK_OVERLAYS}
+      options={DOCK_OPTIONS}
       onMount={(editor) => {
         current = editor;
         editor.user.updateUserPreferences({ colorScheme: 'dark' });
@@ -125,8 +115,9 @@ const Board = memo(function Board({ licenseKey, start, onKept, onEditor }) {
         if (keeper && !start.revision) keeper.now();
         if (start && !start.ok) onKept({ phase: 'failed', words: start.error || 'the companion did not answer.' });
         const stopLicense = license.watch(editor, (r) => setLicense(r));
+        const stopDock = watchBoard(editor);
         onEditor(editor);
-        return () => { stopLicense(); if (keeper) keeper.stop(); if (current === editor) current = null; onEditor(null); };
+        return () => { stopDock(); stopLicense(); if (keeper) keeper.stop(); if (current === editor) current = null; onEditor(null); };
       }}
     />
   );
@@ -188,6 +179,8 @@ const HELP = [
   '+  adds a node: + <harness> [<endpoint>:<model>] [agents] [sends=<n>] [minutes=<n>] · + shell · + workflow · + -- <program> [words…]',
   'A session is typed into from its node. The agent may use a session only when it was opened with "agents".',
   'The board adds nodes by itself: a tool the agent called, and a session the agent asks for (Open or Dismiss on its node: nothing starts before you open it).',
+  'Under the board, its own tools: Pick (V) · Move (H) · Harness · Workflow · Wire (W) · Note (N) · Ask (A) · Tidy · Fit (⇧1). Harness, Workflow and Note go where you click next.',
+  'Ask puts the picked nodes and notes in this line, one line each; nothing is sent until you press Enter.',
   'Every node has its own LOG: its lines of the project’s log. /logs opens all of it.',
 ].join('\n');
 
@@ -255,8 +248,14 @@ function Repl({ editor, inject }) {
   const sel = palette ? (chosen.key === paletteKey ? Math.min(chosen.index, palette.rows.length - 1) : palette.start) : -1;
   const move = (by) => { if (palette) setChosen({ key: paletteKey, index: Math.max(palette.start, Math.min(palette.rows.length - 1, sel + by)) }); };
   useEffect(() => { if (draft.startsWith('+') && ops === null) operations().then((x) => setOps(Array.isArray(x) ? x : [])); }, [draft, ops]);
-  // a line the page's tools row put in the composer (+ Harness, + Shell, + Workflow node): shown, focused, never sent by itself
-  useEffect(() => { if (inject && inject.n) { setDraft(inject.text); if (input.current) input.current.focus(); } }, [inject && inject.n]);
+  // a line the board put in the composer (the dock's Ask, a note's Ask, "another program…"): shown, focused with the caret at
+  // its end, never sent by itself
+  useEffect(() => {
+    if (!inject || !inject.n) return;
+    setDraft(inject.text);
+    const el = input.current;
+    if (el) { el.focus(); requestAnimationFrame(() => { try { el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; } catch { /* the caret stays */ } }); }
+  }, [inject && inject.n]);
   // the conversation and this page's own lines, in the order they happened
   const lines = useMemo(() => {
     const merged = [...saved.slice(-60).map((t, i) => ({ at: Date.parse(t.at) || 0, i, t })), ...log.map((n, i) => ({ at: Date.parse(n.at) || 0, i: 1000 + i, n }))];
@@ -431,7 +430,7 @@ export default function MasterPage() {
   const [desk, setDesk] = useState(null);
   const [kept, setKept] = useState(null);
   const [split, setSplit] = useState(readSplit);
-  const [inject, setInject] = useState({ text: '', n: 0 });
+  const inject = useMaster((s) => s.inject);
   const runlog = useMaster((s) => s.runlog);
   const wrap = useRef(null);
   const dismissed = useRef(new Set());
@@ -547,10 +546,13 @@ export default function MasterPage() {
   const sessions = master && Array.isArray(master.sessions) ? master.sessions : [];
   const open = sessions.filter((s) => s.state === 'open');
   const tmux = master && Array.isArray(master.engines) ? master.engines.find((e) => e.id === 'tmux') : null;
-  const canOpen = !!(master && master.operator && master.here && tmux && tmux.available);
-  const whyNot = !master ? 'Reading…' : !master.operator ? master.sessionsRefused : !master.here ? 'Sessions are opened only from a page on the computer Timmy runs on.' : tmux && !tmux.available ? (tmux.why || 'tmux is not on this computer.') : '';
   const choice = view && view.choice;
-  const fill = (text) => setInject((v) => ({ text, n: v.n + 1 }));
+  const keptWords = kept ? (kept.phase === 'saved' ? `board saved · revision ${kept.revision}` : kept.phase === 'saving' || kept.phase === 'pending' ? 'saving the board…' : `board not saved: ${kept.words || kept.phase}`) : desk && !desk.ok ? `board not opened: ${desk.error}` : '';
+  // tldraw's own verdict, in words; and, while it is not "licensed", whether Timmy had a key to hand it at all (round R24,
+  // slice 3: the page never shows the key, only whether one reached it, so a person can tell a missing key from a refused one)
+  const unlicensed = !!licenseState && /^(unlicensed|expired)/.test(String(licenseState.state || ''));
+  const keyWords = !unlicensed ? '' : config && config.licenseKey ? 'a tldraw key was given to Timmy, and the SDK does not accept it here' : 'no tldraw key was given to Timmy (TLDRAW_LICENSE_KEY is not set where it was started)';
+  const licenseWords = licenseState && licenseState.words ? `${keyWords ? `${keyWords} · ` : ''}tldraw: ${licenseState.words}` : '';
   return (
     <Page id="master" fill head={false} note={noteWords}
       band={[
@@ -562,18 +564,9 @@ export default function MasterPage() {
       ]}
       tools={<>
         <span className="ta-toolsrow-k">MASTER</span>
-        <MenuButton glyph="+" label="Harness" title={canOpen ? 'Open a session on a harness' : whyNot} disabled={!canOpen} menuLabel="Harnesses" data={{ 'data-master': 'add-harness' }}>
-          {(close) => (
-            <MenuGroup label="Harnesses in this build">
-              {(master ? master.harnesses : []).map((h) => <MenuItem key={h.id} close={close} onSelect={() => fill(`+ ${h.id} `)} hint={h.found ? `${h.label} · on this computer` : `${h.label} · ${h.program} not found on the PATH`} data={{ 'data-harness': h.id }}>{h.id}</MenuItem>)}
-            </MenuGroup>
-          )}
-        </MenuButton>
-        <Tool glyph="›" label="Shell" onClick={canOpen ? () => fill('+ shell') : undefined} why={canOpen ? undefined : whyNot} />
-        <Tool glyph="⇶" label="Workflow node" onClick={() => fill('+ workflow ')} />
-        <Tool glyph="⤢" label="Fit" onClick={editor ? () => fitBoard(editor) : undefined} why={editor ? undefined : 'the board is not open'} />
+        {/* (round R24, slice 3) Harness, Shell, Workflow node and Fit moved to the board's own dock, where they act on the board */}
         <Tool glyph="☰" label="Receipts" onClick={() => goTo('runs')} />
-        <span className="tx-master-kept" role="status">{kept ? (kept.phase === 'saved' ? `board saved · revision ${kept.revision}` : kept.phase === 'saving' || kept.phase === 'pending' ? 'saving the board…' : `board not saved: ${kept.words || kept.phase}`) : desk && !desk.ok ? `board not opened: ${desk.error}` : ''}{licenseState && licenseState.words ? ` · tldraw: ${licenseState.words}` : ''}</span>
+        <span className="tx-master-kept" role="status" title={`${keptWords}${licenseWords ? ` · ${licenseWords}` : ''}`}>{keptWords}{licenseWords ? ` · ${licenseWords}` : ''}</span>
       </>}>
       <div className="tx-master-split" ref={wrap} style={{ gridTemplateColumns: `minmax(320px, ${split}%) 10px minmax(0, 1fr)` }}>
         <Repl editor={editor} inject={inject} />
