@@ -7,6 +7,8 @@
 //
 // What it does to the copy is decided by the task's own words, so one companion can show two ends:
 //   a task that holds WAIT   waits for SIGTERM, then ends stopped (exit 3), as act does when the Control Room stops it
+//   a task that holds VANISH is gone without printing its end (exit 0, no result left): the Control Room reads the run as
+//                            interrupted, and its Recover runs `act /recover` in the copy
 //   any other task           adds one line to notes.txt in the copy (and writes made-by-the-test.txt), then ends, exit 0
 // `act /recover` answers, exit 0.
 import { createHash } from 'node:crypto';
@@ -35,6 +37,12 @@ writeFileSync(join(work, '.timmy', 'operations', 'o5a5a5a5a.json'), '{}');
 // (what reached it: the test reads this to see that the task and the model came through, and no key did)
 writeFileSync(join(work, 'fake-act-seen.json'), JSON.stringify({ argv, agent, task, model: process.env.TIMMY_AGENT_MODEL ?? null, wall: process.env.TIMMY_AGENT_WALL_TIME ?? null, keys: Object.keys(process.env).filter((k) => /(API_KEY|_TOKEN|_SECRET)$/i.test(k)) }));
 say(`▶ ${agent} (FAKE act: no harness, no container, no model): started on its copy (job j5a5a5a)`);
+
+if (/\bVANISH\b/.test(task)) {
+  // (an act that is gone without its end: no end's JSON on stdout, and no result in the copy)
+  say(`▶ ${agent} (FAKE act): gone without its end`);
+  process.exit(0);
+}
 
 if (/\bWAIT\b/.test(task)) {
   say(`▶ ${agent} (FAKE act): waiting to be stopped`);

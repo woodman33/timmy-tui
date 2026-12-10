@@ -10,10 +10,12 @@
  *      to its end (what it changed on the copy, the agent's own words, the receipt), and the project is not changed;
  *   5. Harvest brings the test's result back as a note, joined to the test;
  *   6. a running test is stopped through the run's own stop path;
- *   7. opened again, the nodes read their runs from the Control Room again;
- *   8. without the person's answer that Timmy may look for models on this computer, the Control Room's harnesses (and through
+ *   7. a run gone without its end reads as interrupted (nothing sealed, what it changed not known), and Recover on the node
+ *      settles what it left: the Control Room's own Recover, its words and its receipt on the node;
+ *   8. opened again, the nodes read their runs from the Control Room again;
+ *   9. without the person's answer that Timmy may look for models on this computer, the Control Room's harnesses (and through
  *      them this computer's Ollama) are not asked, and no test is offered;
- *   9. Tidy stands a test beyond its note; nothing was asked of another origin.
+ *  10. Tidy stands a test beyond its note; nothing was asked of another origin.
  *
  * Real: the companion, its /api/control/* routes and the Control Room's engine (src/companion/control-runs.ts: the proposal,
  * the approval, the copy of the project, the run's record, its settling and its receipt in the project's chain), the app's
@@ -55,6 +57,7 @@ describe.skipIf(!browserPath)('the Master board: a TEST node (the Control Roomâ€
   let harnessReads = 0;
   const TASK = 'add a line to notes.txt';
   const WAIT_TASK = 'WAIT until you are stopped';
+  const GONE_TASK = 'VANISH before the end';
 
   beforeAll(async () => {
     if (!existsSync(join(appRoot(), 'dist', 'app.js'))) await buildApp();
@@ -152,6 +155,7 @@ describe.skipIf(!browserPath)('the Master board: a TEST node (the Control Roomâ€
   const runDir = (id: string) => join(home, 'control-runs', projectId(root), id);
 
   let firstNote = ''; let firstTest = ''; let firstRun = ''; let planHash = ''; let waitNote = ''; let waitTest = ''; let waitRun = '';
+  let goneNote = ''; let goneTest = ''; let goneRun = '';
 
   it('the Branch menu lists the Control Roomâ€™s harnesses as test hands: OpenHands found here, Qwen Code with what it needs; none ticked by itself', async () => {
     await fit();
@@ -310,14 +314,55 @@ describe.skipIf(!browserPath)('the Master board: a TEST node (the Control Roomâ€
     await shot('54-test-stopped');
   }, 150_000);
 
+  it('a run gone without its end reads as interrupted, and Recover on the node settles what it left', async () => {
+    await fit();
+    const a = await boxOf(note(waitNote));
+    goneNote = await placeNote({ x: a.x + a.width / 2, y: a.y + a.height + 170 }, GONE_TASK);
+    const before = new Set(await testIds());
+    await page.locator(`${note(goneNote)} [data-note-act="branch"]`).click();
+    await page.waitForFunction(([sel, n]) => document.querySelectorAll(`${sel} .tx-master-test`).length === n, [board, before.size + 1] as const, { timeout: 30_000 });
+    goneTest = (await testIds()).find((x) => !before.has(x))!;
+    await stateIs(goneTest, 'proposed');
+    await fit();
+    const node = page.locator(test(goneTest));
+    const words = (sel: string) => node.locator(sel).evaluate((el) => (el.textContent || '').replace(/\s+/g, ' ').trim());
+    await node.locator('button[aria-label="Start OpenHands"]').click();
+    // (the FAKE act ends without printing its end: the Control Room does not guess how the run ended)
+    await stateIs(goneTest, 'interrupted', 40_000);
+    goneRun = (await node.getAttribute('data-run'))!;
+    expect(await node.locator('.ta-node-status').innerText()).toBe('interrupted');
+    expect(await words('[data-test-files]')).toBe('what it changed on its copy is not known (no result was left)');
+    expect(await words('.tx-master-test-why')).toMatch(/timmy act ended \(exit 0\) without printing its end, so how the run ended is not known: Recover settles what it left/);
+    expect(await words('.tx-master-foot-note')).toBe(`run ${goneRun} Â· no receipt yet`);
+    // nothing is sealed for a run whose end is not known, until Recover
+    expect((await api(`/api/control/runs/${goneRun}`)).run).toMatchObject({ state: 'interrupted', receipt: null });
+    await shot('55-test-interrupted');
+    await node.locator('[data-test-act="recover"]').click();
+    await page.waitForFunction((sel) => /recovered \(timmy act \/recover exited 0\)/.test(document.querySelector(`${sel} .tx-master-test-why`)?.textContent || ''), test(goneTest), { timeout: 30_000 });
+    const run = (await api(`/api/control/runs/${goneRun}`)).run;
+    // (how it ended was never known: it stays interrupted, now with what Recover said and one receipt, sealed as failed)
+    expect(run.state).toBe('interrupted');
+    expect(run.why).toBe('recovered (timmy act /recover exited 0): recovered 1 run: interrupted');
+    expect(typeof run.receipt).toBe('string');
+    expect(await words('.tx-master-foot-note')).toBe(`run ${goneRun} Â· receipt ${String(run.receipt).slice(0, 12)}`);
+    expect(await node.locator('.ta-node-status').innerText()).toBe('interrupted');
+    // the FAKE act was asked to recover in the run's copy, and the project is as it was
+    expect(readFileSync(join(root, 'notes.txt'), 'utf8')).toBe('one\n');
+    await page.waitForFunction((sel) => /^branched: test OpenHands interrupted$/.test(document.querySelector(`${sel} [data-note-state]`)?.textContent || ''), note(goneNote), { timeout: 15_000 });
+    await shot('56-test-recovered');
+  }, 150_000);
+
   it('opened again, the nodes read their runs from the Control Room again', async () => {
-    await saved((all) => all.filter((x) => x.type === 'timmy-test' && x.props.run).length === 2);
+    await saved((all) => all.filter((x) => x.type === 'timmy-test' && x.props.run).length === 3);
     await page.goto('about:blank');
     await page.goto(`${origin}/app?page=master#t=${token}`);
     await page.waitForSelector('.tx-master-board .tx-dock', { timeout: 60_000 });
-    await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .tx-master-test`).length === 2, board, { timeout: 60_000 });
+    await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .tx-master-test`).length === 3, board, { timeout: 60_000 });
     await stateIs(firstTest, 'succeeded', 40_000);
     await stateIs(waitTest, 'stopped', 40_000);
+    // (a recovered run: still interrupted, with what Recover said)
+    await stateIs(goneTest, 'interrupted', 40_000);
+    await page.waitForFunction((sel) => /recovered \(timmy act \/recover exited 0\)/.test(document.querySelector(`${sel} .tx-master-test-why`)?.textContent || ''), test(goneTest), { timeout: 20_000 });
     expect(await page.locator(test(firstTest)).getAttribute('data-files')).toBe('2');
     expect(await page.locator(test(firstTest)).getAttribute('data-run')).toBe(firstRun);
     await page.waitForFunction((sel) => /^branched: test OpenHands stopped$/.test(document.querySelector(`${sel} [data-note-state]`)?.textContent || ''), note(waitNote), { timeout: 20_000 });
