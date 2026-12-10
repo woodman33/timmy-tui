@@ -221,7 +221,11 @@ export async function send(message) {
   if (!root) { set({ turn: { phase: 'failed', message: text, text: '', tools: [], error: 'Not sent: the companion named no project for this page.' } }); return; }
   const controller = new AbortController();
   set({ turn: { phase: 'running', message: text, text: '', tools: [], startedAt: new Date().toISOString(), controller } });
-  const patch = (fn) => set((s) => ({ turn: s.turn ? { ...s.turn, ...fn(s.turn) } : s.turn }));
+  // (this send's OWN turn only. A turn sent the moment this one said how it ended, as an order that waited on the Master
+  // board is, is another turn with a stream of its own: before R24 slice 4 the last lines of this function marked THAT turn
+  // failed, "the stream ended … before the turn said how it ended", while it was still being answered)
+  const mine = (t) => !!t && t.controller === controller;
+  const patch = (fn) => set((s) => (mine(s.turn) ? { turn: { ...s.turn, ...fn(s.turn) } } : {}));
   try {
     await postSse(`/api/chat/turn${projectQuery()}`, { message: text, key: keyOf(), project: { root } }, (name, d) => {
       // the AgentConsole faces move with the turn's own events (rive-bindings.js fromSse), never on their own
@@ -230,7 +234,7 @@ export async function send(message) {
       else if (name === 'turn') {
         patch(() => ({ id: d.id, startedAt: d.startedAt }));
         // Stop was pressed before the turn had its id: it is asked now
-        if (state.turn && state.turn.stopWanted) sendStop();
+        if (mine(state.turn) && state.turn.stopWanted) sendStop();
       }
       else if (name === 'delta') patch((t) => ({ text: d.reset ? String(d.text || '') : t.text + String(d.text || '') }));
       else if (name === 'tool') patch((t) => ({ tools: [...t.tools.filter((x) => x.call !== d.call), d] }));

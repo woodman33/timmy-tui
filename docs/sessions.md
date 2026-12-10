@@ -13,6 +13,9 @@ Round R23 added to that table the programs Timmy's code-agent table (`src/code-a
 profiles (`src/runtime/profiles.ts`: kimi, kilo, cursor, crush) already name, each with where it comes from
 (`timmy session harnesses`), and a page that opens and shows sessions (`docs/master-screen.md`).
 
+Round R24, slice 4 added **one-task sessions** (`--task`, below) and one entry to the table: `pydantic-deep`, Pydantic
+AI's deep agent (the `pydantic-deep` package), read from its repository. The table has 17 entries.
+
 The contract is `src/session/session.cue`. `src/session/contract.ts` mirrors it and a test fails when they differ.
 
 ## What is built and what is only named
@@ -59,6 +62,45 @@ same holds for text after `--` in `send`.
 
 `On PATH` in `timmy session harnesses` means the program was found. It does not mean it works: that command starts
 nothing.
+
+## One task, then it ends (round R24, slice 4)
+
+```sh
+timmy session open --harness rig --task "fix the failing test"                 # rig -p "fix the failing test"
+timmy session open --task 'npm test 2>&1 | tail -5' -- /bin/sh -c '{task}'       # any program that holds {task} once
+timmy session wait <id> --exit                                                   # until it has ended
+timmy session read <id>                                                          # what it printed
+```
+
+`--task` starts a program with one task and lets it end, instead of opening it to be typed into. With `--harness`, the
+harness's own one-task form is used; `timmy session harnesses` shows it for each:
+
+| Harness | One-task form | Where the form is from |
+|---|---|---|
+| `opencode` | `opencode run {task}` | the lane table |
+| `hermes` | `hermes -z {task}` | the lane table |
+| `pi` | `pi -p {task}` | the lane table |
+| `jcode` | `jcode run {task}` | the lane table |
+| `aichat` | `aichat {task}` | the lane table |
+| `deepagents` | `deepagents-code {task}` | the lane table |
+| `rig` | `rig -p {task}` | its repository's README |
+| `pydantic-deep` | `pydantic-deep run {task}` | its own `--help` (version 0.4.2) |
+| `minds`, `openhands`, `qwen`, `claude`, `codex`, `kimi`, `kilo`, `cursor`, `crush` | none in Timmy's tables | `--task` is refused for these, with the words to open it and type the task in |
+
+A harness with no form here may well have one of its own. It is not in the table because nobody read its
+documentation for this build; adding it is one line in `src/session/harnesses.ts`.
+
+After `--`, the program's own words must hold the word `{task}` exactly once, and not as the first word: that is where
+the task goes. No shell reads the task: it is one word of the program's argv, whatever it holds. (With
+`/bin/sh -c '{task}'` the shell you named runs it, which is the point of that form.)
+
+**What is kept.** The task's text is handed to the program when it starts and written nowhere by Timmy: the plan, the
+session's record and the receipts hold the form with the word `{task}` in it, the task's size, and its SHA-256. The
+program's screen shows whatever the program prints, and a harness may keep its own files (see Limits).
+
+**Who may give one.** A person. A caller on Timmy's MCP (an agent) that asks for a session with a task is refused: an
+agent asks for a session with no task, and types into it once a person has opened it to agents. A task is at most
+4,000 characters.
 
 ## From an agent (Timmy's MCP)
 
@@ -144,8 +186,9 @@ model apart: the program in its facts, the model in `model_requested`.
 
 Open, send, keys, interrupt and close each seal one receipt on `runs` (kind `session`), and so does every refusal.
 A send's receipt holds the size and SHA-256 of the text, never the text. An open's receipt holds the program's name
-and the SHA-256 of its argv, never the argv. Reads and waits seal nothing. A close holds the SHA-256 of the last
-screen and the program's exit status.
+and the SHA-256 of its argv, never the argv; for a one-task session the argv hashed is the form with the word `{task}`
+in it, and the receipt adds the task's own size and SHA-256 (`task_chars`, `task_sha256`), never the task. Reads and
+waits seal nothing. A close holds the SHA-256 of the last screen and the program's exit status.
 
 Session records are in `<project>/.timmy/sessions/<id>.json` (mode 0600); plans waiting for approval are in
 `<project>/.timmy/sessions/plans/`.
@@ -157,10 +200,15 @@ Session records are in `<project>/.timmy/sessions/<id>.json` (mode 0600); plans 
 - **Reading.** A long line the terminal wrapped is read as one line. Spaces at a line's end and empty rows below the
   last line are not kept, so match a prompt as `ready>$`, not `ready> $`. After a program ends, tmux writes a closing
   line of its own on the bottom row; it is not part of what is read.
-- **A program that ends at once can lose its last output.** tmux can close a terminal before reading what the program
-  printed in its last instant (seen with tmux 3.4: a program that printed and exited in one breath showed an empty
-  screen in 2 of 3 runs). So a program that is not there is refused before anything starts, with the reason, instead
-  of being started to fail with status 127 and no message.
+- **A program that ends at once could lose its output; it is now started a moment late.** tmux can close a terminal
+  before reading what the program printed in its last instant. Round R22 saw it with a program that was not there
+  (an empty screen in 2 of 3 runs), so such a program is refused before anything starts. Round R24, slice 4 met it
+  again with one-task sessions: `/bin/sh -c 'echo …'` left an empty screen for good in 4 of 40 runs, with the exit
+  status right. Every session's program is now started through a fixed line that waits a twentieth of a second and
+  then becomes the program (`/bin/sh -c 'sleep 0.05; exec "$@"'`): the program is still the terminal's own process,
+  with its own status and signals, and its words reach it unread by any shell. Measured with tmux 3.4 on Linux: no
+  output lost in 60 runs of the engine, and none in 80 through the session service. Not measured on macOS. It costs
+  every session that twentieth of a second.
 - **Exit status.** tmux 3.4 on Linux, in a build that links libutempter, can miss its child's end: the pane is dead
   and the status never arrives (21 of 80 runs in the sandbox). The engine then signals that session's own tmux server
   to look again, which recovered the status in all 21. When a status still does not come, it is reported as unknown,
@@ -169,6 +217,17 @@ Session records are in `<project>/.timmy/sessions/<id>.json` (mode 0600); plans 
   Several lines go in as one paste.
 - **Closing.** tmux 3.4 leaves an ended server's socket file in its socket folder. `close` removes the session's own
   (a socket, named for the session, that no server answers on) and nothing else.
+- **A one-task program writes where it runs.** The folder is the project (mode `write`). The one real harness run
+  below left its own `.pydantic-deep/` and `.deep/` in the project folder and `.pydantic-deep` in the home folder; on
+  the test model it also wrote a file named `a`, because that model calls each tool with placeholder arguments.
 - **What was exercised.** The engine and the whole path (MCP over stdio, `timmy approve`, the CLI, receipts) ran
-  against real tmux 3.4 on Linux with `/bin/sh` programs. No harness and no model was started through a session here,
-  and nothing was run on macOS.
+  against real tmux 3.4 on Linux with `/bin/sh` programs, one-task sessions included (`tests/session-task.test.ts`).
+  **One real harness was started through a session, once, by hand** (2026-12-09, not part of the test suite):
+  `pydantic-deep` 0.4.2 with `timmy session open --harness pydantic-deep --task "<40 characters>"` in a scratch
+  project. It ran on pydantic-ai's built-in **test model**: a wrapper script named `pydantic-deep` on the PATH added
+  `--model test --no-web-search --no-web-fetch --no-subagents --no-memory --no-browser --no-liteparse --timeout 60`,
+  so no model was asked and nothing left the machine. It ended with status 0 after about 1.7 s; its screen held two
+  warnings of its own and the test model's canned output. Timmy's files held the task's size and SHA-256 and not its
+  words. That run shows the one-task path starts and ends a real harness program; it shows nothing about the quality
+  of its answers. No other harness and no real model was started through a session, `rig` is not installed here (it
+  needs Rust 1.97.1; this sandbox has 1.97.0), and nothing was run on macOS.

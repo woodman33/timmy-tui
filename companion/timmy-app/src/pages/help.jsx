@@ -40,6 +40,11 @@ const KEYS = [
   { keys: ['W'], words: 'Wire: connect two nodes with a wire of your own', where: 'Master · the board', page: 'master' },
   { keys: ['N'], words: 'Note: a note where you click next (Enter: in the middle of the view; Esc cancels)', where: 'Master · the board', page: 'master' },
   { keys: ['A'], words: 'Ask: put the picked nodes, notes and wires in the message line', where: 'Master · the board', page: 'master' },
+  // round R24, slice 4: what a note grows
+  { keys: ['B'], words: 'Branch: fork the picked notes to the hands ticked in the Branch menu, each in a terminal of its own', where: 'Master · the board', page: 'master' },
+  { keys: ['G'], words: 'Add: send the picked notes into the main workflow as orders, one turn each, in the order added', where: 'Master · the board', page: 'master' },
+  { keys: ['R'], words: 'Harvest: bring the picked terminals’ last screens back to the board as notes', where: 'Master · the board', page: 'master' },
+  { keys: ['T'], words: 'Trace: light only the lineage of what is picked (T or Esc ends it)', where: 'Master · the board', page: 'master' },
   { keys: ['Shift', '1'], words: 'Fit: every node in view', where: 'Master · the board', page: 'master' },
   { keys: ['↑', '↓'], words: 'Move along the lines (Enter shows the record behind a line)', where: 'Logs', page: 'logs' },
 ];
@@ -53,7 +58,8 @@ const KEPT = [
   { title: 'The log', words: 'Each step is a line in the project’s event stream, beside its receipts (.timmy/receipts in the project, unless a shared store is set): a turn’s tools, what waited on you and what you decided, sessions and jobs. Logs shows it as it happens. An answer’s text and what a NEEDS YOU asked are not written there.', page: 'logs' },
   { title: 'Sessions', words: 'A harness or a shell opened on Master is one program on a tmux server of its own; timmy session ls in a terminal lists the same ones. Each open, send and close is sealed; a send’s receipt holds the size and SHA-256 of what was typed, never the text.', page: 'master' },
   { title: 'Nodes the run adds', words: 'On Master the board adds nodes by itself. A tool the agent called gets a node when the log lists the call. A harness the agent asks for gets an ASKED node: nothing has started, and it starts only when you press Open on that node (Dismiss answers no). The plan is kept in the project (.timmy/sessions/plans, for a day); timmy session pending lists the same plans. Every node has its own LOG: its lines of the project’s log.', page: 'master' },
-  { title: 'Notes and wires', words: 'A note you write on Master’s board and a wire you make between two nodes are yours: they are saved with the board in the project’s board storage, and a wire starts nothing. The agent is sent a note or a wire only when you put it in a message with Ask.', page: 'master' },
+  { title: 'Notes and wires', words: 'A note you write on Master’s board and a wire you make between two nodes are yours: they are saved with the board in the project’s board storage, and a wire starts nothing. A note goes nowhere until you Add it, Branch it or Ask with it.', page: 'master' },
+  { title: 'What a note grows', words: 'Branch starts a real session beside the note for each hand you ticked: a harness with a one-task form (rig -p, pydantic-deep run, pi -p …) gets the note as its one task and ends when it has answered; any other harness is opened and the note is typed in; the shell runs the note’s first shell block as one command. The note’s text is given to the program and kept in no session plan, record or receipt: those hold its size and SHA-256. Add sends the note to the agent as a turn of the conversation, where it is kept like any message; while a turn runs the order waits on the board. Harvest copies a terminal’s last screen into a new note. The limbs are saved with the board.', page: 'master' },
   { title: 'This app’s choices', words: 'The theme, the page you were on and whether Timmy may ask this computer’s Ollama are kept in this browser only. The launch token is kept in this page’s memory, never stored.', page: 'settings' },
 ];
 

@@ -19,17 +19,19 @@
 // The nine buttons (master-dock.js: DOCK): Pick, Move · Harness, Workflow, Wire, Note · Ask · Tidy, Fit (and the zoom).
 // A session is still opened only as the person's own act through the companion (master-store.js: openSession): the dock
 // chooses the harness and the place, the companion and the session service decide, and their words are said in the chat pane.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BrushOverlayUtil, OverlayUtil, SelectionForegroundOverlayUtil, StateNode, atom, react, useEditor, useValue } from 'tldraw';
 import { MenuButton, MenuGroup, MenuItem, keepOut } from '../menu.jsx';
 import {
-  DOCK, DROPPED_ACTIONS, KEPT_TOOLS, NOTE_SHAPE, NOTE_SIZE, askText, brushLabel, drawBrush, drawFrame, drawGhost, drawWire, hintOf, nameOfItem, selectionLabel, tidyPlan,
+  DOCK, DOCK_VIEW, DROPPED_ACTIONS, KEPT_TOOLS, NOTE_SHAPE, NOTE_SIZE, askText, brushLabel, drawBrush, drawFrame, drawGhost, drawWire, hintOf, nameOfItem, selectionLabel, tidyPlan,
 } from '../master-dock.js';
+import { BARK, LEAF, LIMB, chosenHands, drawLens, handsOf, lineageOf, traceWords } from '../master-limbs.js';
 import { fillComposer, getMaster, note, openRequestOf, openSession, openable, parsePlus, useMaster } from '../master-store.js';
 import { DISPLAY_SHAPE } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, operations } from './op-node.jsx';
 import {
-  AGENT_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TOOL_SHAPE, addNote, ensureSessionNode, fitBoard, wireNodes,
+  AGENT_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TOOL_SHAPE, addNote, addOrder, agentNodeOf, branchNote, ensureSessionNode, fitBoard,
+  hands, harvestSession, setHands, wireNodes, faceLimbs,
 } from './master-nodes.jsx';
 
 // ── what a shape of the board is, in the dock's words ──────────────────────────────────────────────────────────────────────
@@ -226,7 +228,51 @@ export class TimmyWire extends OverlayUtil {
   }
 }
 
-export const DOCK_OVERLAYS = [TimmyBrush, TimmyFrame, TimmyGhost, TimmyWire];
+/** Trace (round R24, slice 4): the nodes whose lineage is lit, as they were picked when Trace was pressed; null when off. */
+const lens = atom('timmy dock: the lineage that is lit', null);
+
+/** The page's own arrows as the lineage reads them: { id, from, to, kind }. */
+const edgesOf = (editor) => editor.getCurrentPageShapes().filter((x) => x.type === 'arrow' && x.meta && x.meta.edge === MASTER_EDGE && x.meta.from && x.meta.to).map((x) => ({ id: x.id, from: x.meta.from, to: x.meta.to, kind: x.meta.kind }));
+const LIMB_COLOR = { 'timmy-bark': BARK, 'timmy-leaf': LEAF };
+
+/** The lineage of the traced nodes on the board now (master-limbs.js: lineageOf; the agent's node is the trunk). */
+function lineageNow(editor) {
+  const picked = (lens.get() || []).filter((id) => !!editor.getShape(id));
+  if (!picked.length) return null;
+  const agent = agentNodeOf(editor);
+  return lineageOf(edgesOf(editor), picked, agent ? agent.id : null);
+}
+
+/** Trace: everything outside one lineage dimmed, its nodes ringed, its arrows drawn again in their colours. */
+export class TimmyLens extends OverlayUtil {
+  static type = 'timmy_lens';
+  options = { zIndex: 60 };
+  isActive() { return !!lens.get(); }
+  getOverlays() {
+    const editor = this.editor;
+    const line = lineageNow(editor);
+    if (!line) return [];
+    const boxes = [...line.nodes].map((id) => boxOf(editor, id)).filter(Boolean);
+    const paths = [];
+    for (const id of line.edges) {
+      const arrow = editor.getShape(id);
+      if (!arrow) continue;
+      // (the arrow's own outline, in the board's coordinates: its bend and its ends are tldraw's)
+      const points = editor.getShapePageTransform(id).applyToPoints(editor.getShapeGeometry(id).vertices).map((v) => ({ x: v.x, y: v.y }));
+      paths.push({ points, color: LIMB_COLOR[arrow.props.color] || '' });
+    }
+    const v = editor.getViewportPageBounds();
+    return [{ id: 'timmy_lens', type: 'timmy_lens', props: { view: { x: v.x, y: v.y, w: v.w, h: v.h }, boxes, paths } }];
+  }
+  render(ctx, overlays) {
+    const o = overlays[0];
+    if (!o) return;
+    const look = lookOf(this.editor);
+    drawLens(ctx, o.props.view, o.props.boxes, o.props.paths, { zoom: look.zoom, shade: 'rgba(0, 0, 0, 0.72)', line: look.stroke });
+  }
+}
+
+export const DOCK_OVERLAYS = [TimmyBrush, TimmyFrame, TimmyGhost, TimmyWire, TimmyLens];
 
 // ── what the buttons do ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -275,14 +321,53 @@ export function tidyBoard(editor) {
     const b = editor.getShapePageBounds(s.id);
     if (b) nodes.push({ id: s.id, type: s.type, role: ROLE[s.type], x: b.x, y: b.y, w: b.w, h: b.h });
   }
-  const moves = tidyPlan(nodes);
+  // (what a note grew stands beyond it: the board's branch and harvest limbs, master-dock.js tidyPlan)
+  const moves = tidyPlan(nodes, undefined, edgesOf(editor).filter((e) => e.kind === 'branch' || e.kind === 'harvest'));
   if (moves.length) {
     const typeOf = new Map(nodes.map((n) => [n.id, n.type]));
     editor.markHistoryStoppingPoint('timmy tidy');
+    // (each limb by the sides that will face each other where the nodes are about to stand)
+    faceLimbs(editor, new Map(moves.map((m) => [m.id, m])));
     editor.animateShapes(moves.map((m) => ({ id: m.id, type: typeOf.get(m.id), x: m.x, y: m.y })), { animation: { duration: 220 } });
   }
   setTimeout(() => fitBoard(editor), moves.length ? 260 : 0);
   return moves.length;
+}
+
+const pickedOf = (editor, type) => editor.getSelectedShapes().filter((x) => x.type === type);
+
+/** Branch: every picked note, forked to the chosen hands (pages/master-nodes.jsx: branchNote). Answers how many terminals started. */
+export async function branchPicked(editor, ids = null, agents = false) {
+  const notes = pickedOf(editor, NOTE_SHAPE);
+  if (!notes.length) { note('note', 'Branch forks a note: pick one or more notes first.'); return 0; }
+  let n = 0;
+  for (const x of notes) n += await branchNote(editor, x.id, ids, agents);
+  return n;
+}
+
+/** Add: every picked note becomes an order of the main workflow, in the order they stand on the board (top to bottom). */
+export function addPicked(editor) {
+  const notes = pickedOf(editor, NOTE_SHAPE).sort((a, b) => a.y - b.y || a.x - b.x);
+  if (!notes.length) { note('note', 'Add sends a note into the workflow: pick one or more notes first.'); return 0; }
+  return notes.filter((x) => addOrder(editor, x.id)).length;
+}
+
+/** Harvest: every picked terminal's last screen, each as a note beside it. */
+export async function harvestPicked(editor) {
+  const terms = pickedOf(editor, SESSION_SHAPE);
+  if (!terms.length) { note('note', 'Harvest reads a terminal: pick one or more terminals first.'); return 0; }
+  let n = 0;
+  for (const x of terms) if (await harvestSession(editor, x.id)) n += 1;
+  return n;
+}
+
+/** Trace: lights the lineage of what is picked; pressed again (or with nothing picked) it ends. Answers whether it is on. */
+export function traceBoard(editor) {
+  if (lens.get()) { lens.set(null); return false; }
+  const picked = editor.getSelectedShapes().filter((x) => !!ROLE[x.type]).map((x) => x.id);
+  if (!picked.length) { note('note', 'Trace lights one lineage: pick a node first.'); return false; }
+  lens.set(picked);
+  return true;
 }
 
 /**
@@ -303,9 +388,14 @@ export const DOCK_OVERRIDES = {
     kept['timmy-wire'] = { id: 'timmy-wire', label: 'tool.timmy-wire', icon: 'tool-arrow', kbd: 'w', onSelect() { editor.setCurrentTool('timmy-wire'); } };
     kept['timmy-note'] = { id: 'timmy-note', label: 'tool.timmy-note', icon: 'tool-note', kbd: 'n', onSelect() { armNote(editor); } };
     kept['timmy-ask'] = { id: 'timmy-ask', label: 'tool.timmy-ask', icon: 'tool-text', kbd: 'a', onSelect() { askPicked(editor); } };
+    // round R24, slice 4: the four that act on what is picked (B, G, R, T)
+    kept['timmy-branch'] = { id: 'timmy-branch', label: 'tool.timmy-branch', icon: 'tool-arrow', kbd: 'b', onSelect() { branchPicked(editor); } };
+    kept['timmy-add'] = { id: 'timmy-add', label: 'tool.timmy-add', icon: 'tool-arrow', kbd: 'g', onSelect() { addPicked(editor); } };
+    kept['timmy-harvest'] = { id: 'timmy-harvest', label: 'tool.timmy-harvest', icon: 'tool-note', kbd: 'r', onSelect() { harvestPicked(editor); } };
+    kept['timmy-trace'] = { id: 'timmy-trace', label: 'tool.timmy-trace', icon: 'tool-text', kbd: 't', onSelect() { traceBoard(editor); } };
     return kept;
   },
-  translations: { en: { 'tool.timmy-wire': 'Wire', 'tool.timmy-note': 'Note', 'tool.timmy-ask': 'Ask' } },
+  translations: { en: { 'tool.timmy-wire': 'Wire', 'tool.timmy-note': 'Note', 'tool.timmy-ask': 'Ask', 'tool.timmy-branch': 'Branch', 'tool.timmy-add': 'Add', 'tool.timmy-harvest': 'Harvest', 'tool.timmy-trace': 'Trace' } },
 };
 
 /** tldraw's options for this board: a double click on the empty board makes nothing (it made a generic text shape). */
@@ -337,12 +427,16 @@ export function watchBoard(editor) {
     const t = String(text || '').trim();
     if (t) addNote(editor, { x: p.x - NOTE_SIZE.w / 2, y: p.y - NOTE_SIZE.h / 2 }, t);
   });
+  // Esc ends a trace (the board keeps the keyboard; tldraw's own Esc still does what it does)
+  const onKey = (e) => { if (e.key === 'Escape' && lens.get()) lens.set(null); };
+  const box = editor.getContainer();
+  box.addEventListener('keydown', onKey, true);
   const stopEdges = editor.sideEffects.registerAfterDeleteHandler('shape', (shape) => {
     if (shape.type === 'arrow') return;
     const ends = editor.getCurrentPageShapes().filter((s) => s.type === 'arrow' && s.meta && s.meta.edge === MASTER_EDGE && (s.meta.from === shape.id || s.meta.to === shape.id));
     if (ends.length) editor.deleteShapes(ends.map((s) => s.id));
   });
-  return () => { stopAttrs(); stopTools(); stopEdges(); placing.set(null); ghostAt.set(null); wiring.set(null); if (el) { delete el.dataset.tool; delete el.dataset.cursor; } };
+  return () => { stopAttrs(); stopTools(); stopEdges(); box.removeEventListener('keydown', onKey, true); lens.set(null); placing.set(null); ghostAt.set(null); wiring.set(null); if (el) { delete el.dataset.tool; delete el.dataset.cursor; } };
 }
 
 // ── the dock ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -359,15 +453,22 @@ const GLYPH = {
   ask: svg(<><path d="M3 4h14v9.5H9.6L6 16.6v-3.1H3z" /><path d="M8 7l2.6 1.8L8 10.6" /></>),
   tidy: svg(<><rect x="3" y="3" width="6" height="6" rx="1" /><rect x="11" y="3" width="6" height="3.5" rx="1" /><rect x="11" y="8.5" width="6" height="8.5" rx="1" /><rect x="3" y="11" width="6" height="6" rx="1" /></>),
   fit: svg(<><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" /><rect x="7.5" y="7.5" width="5" height="5" rx="1" /></>),
+  // round R24, slice 4. Branch: a limb leaving a trunk; Add: a shoot joining it; Harvest: a screen coming back as a note;
+  // Trace: one path lit among others.
+  branch: svg(<><path d="M5 17.5V2.5" /><path d="M5 12c0-3.4 2.6-3.6 5.2-4.2 2.4-.6 3.8-1.6 4.3-4" /><circle cx="14.6" cy="3.6" r="1.6" fill="currentColor" stroke="none" /></>),
+  add: svg(<><path d="M15 17.5V2.5" /><path d="M3 9.5h8.4M8.4 6.4l3.2 3.1-3.2 3.1" /></>),
+  harvest: svg(<><rect x="2.5" y="3" width="9.5" height="7.5" rx="1.4" /><path d="M5 6l1.7 1.3L5 8.6" /><path d="M9.5 13.5h8v4h-8zM13.5 10.5v3M12 12l1.5 1.5L15 12" /></>),
+  trace: svg(<><circle cx="4" cy="15.5" r="1.8" /><circle cx="10" cy="9.5" r="1.8" fill="currentColor" /><circle cx="16" cy="4" r="1.8" /><path d="M5.3 14.2l3.4-3.4M11.3 8.3l3.4-3.1" /><path d="M16 9.5v7M12.5 16.5h7" strokeDasharray="1 2.4" /></>),
 };
-const SPEC = Object.fromEntries(DOCK.map((d) => [d.id, d]));
+GLYPH.node = GLYPH.harness;
+const SPEC = Object.fromEntries([...DOCK, ...DOCK_VIEW].map((d) => [d.id, d]));
 const titleOf = (id, why) => `${why || SPEC[id].about}${!why && SPEC[id].key ? ` (${SPEC[id].key})` : ''}`;
 
 /** One button of the dock: a real button, its word under its glyph, pressed while its tool is the board's. */
-function DockButton({ id, on, toggle = false, disabled = false, why = '', onPress, primary = false }) {
+function DockButton({ id, on, toggle = false, disabled = false, why = '', onPress, primary = false, tone = '' }) {
   const spec = SPEC[id];
   return (
-    <button type="button" className={`tx-dock-btn${on ? ' is-on' : ''}${primary ? ' is-primary' : ''}`} data-dock={id} disabled={disabled} title={titleOf(id, disabled ? why : '')}
+    <button type="button" className={`tx-dock-btn${on ? ' is-on' : ''}${primary ? ' is-primary' : ''}${tone ? ` is-${tone}` : ''}`} data-dock={id} disabled={disabled} title={titleOf(id, disabled ? why : '')}
       aria-pressed={toggle ? !!on : undefined} aria-keyshortcuts={spec.key && spec.key.length === 1 ? spec.key : undefined} onClick={onPress}>
       <span className="tx-dock-glyph" aria-hidden="true">{GLYPH[id]}</span>
       <span className="tx-dock-label">{spec.label}</span>
@@ -385,13 +486,22 @@ export function MasterDock() {
   const wire = useValue(wiring);
   const master = useMaster((s) => s.state);
   const [agents, setAgents] = useState(false);
+  const [busy, setBusy] = useState('');
+  const picked = useValue('timmy dock: what is picked, by kind', () => { const sel = editor.getSelectedShapes(); return `${sel.filter((x) => x.type === NOTE_SHAPE).length}:${sel.filter((x) => x.type === SESSION_SHAPE).length}:${sel.filter((x) => !!ROLE[x.type]).length}`; }, [editor]);
+  const [notes, terms, nodes] = picked.split(':').map(Number);
+  const traced = useValue('timmy dock: the lineage that is lit', () => { const line = lens.get() ? lineageNow(editor) : null; return lens.get() ? (line ? line.nodes.size : 0) : -1; }, [editor]);
+  const chosen = useValue(hands);
   const [ops, setOps] = useState(null);
   useEffect(() => { let gone = false; operations().then((x) => { if (!gone) setOps(Array.isArray(x) ? x : []); }); return () => { gone = true; }; }, []);
   const can = openable(master);
   const harnesses = master && Array.isArray(master.harnesses) ? master.harnesses : [];
   const here = harnesses.filter((h) => h.found);
   const away = harnesses.filter((h) => !h.found);
-  const hint = hintOf({ tool, placing: want, wiring: wire });
+  const allHands = useMemo(() => handsOf(harnesses), [harnesses]);
+  const to = useMemo(() => chosenHands(allHands, chosen), [allHands, chosen]);
+  const hint = hintOf({ tool, placing: want, wiring: wire, trace: traced >= 0 ? traceWords(traced) : '' });
+  const toggleHand = (id) => setHands(to.includes(id) ? to.filter((x) => x !== id) : [...to, id]);
+  const doing = (what, fn) => async () => { if (busy) return; setBusy(what); try { await fn(); } finally { setBusy(''); } };
   const terminal = (id, close) => {
     close(false);
     arm(editor, { kind: 'harness', id, label: `TERMINAL · ${id}`, words: id === 'shell' ? 'the shell’s terminal' : `${id}’s terminal`, w: SESSION_SIZE.w, h: SESSION_SIZE.h, place: (at) => { openAt(editor, id, agents, at); } });
@@ -409,16 +519,17 @@ export function MasterDock() {
         <DockButton id="pick" toggle on={tool === 'select'} onPress={() => editor.setCurrentTool('select')} />
         <DockButton id="move" toggle on={tool === 'hand'} onPress={() => editor.setCurrentTool('hand')} />
         <span className="tx-dock-sep" aria-hidden="true" />
-        <MenuButton label="Harness" glyph={GLYPH.harness} title={titleOf('harness', can.ok ? '' : can.why)} disabled={!can.ok} menuLabel="Open a terminal where you click" className={`tx-dock-menu${waits('harness') ? ' is-on' : ''}`} buttonClass="tx-dock-btn" data={{ 'data-dock': 'harness' }}>
+        <MenuButton label="Node" glyph={GLYPH.node} title={titleOf('node')} menuLabel="Place a node where you click" className={`tx-dock-menu${waits('harness') || waits('workflow') ? ' is-on' : ''}`} buttonClass="tx-dock-btn" data={{ 'data-dock': 'node' }}>
           {(close) => (
             <>
               <MenuGroup label="Harnesses on this computer">
-                {here.length ? here.map((h) => <MenuItem key={h.id} onSelect={() => terminal(h.id, close)} hint={h.label} data={{ 'data-harness': h.id }}>{h.id}</MenuItem>)
-                  : <MenuItem disabled>None of this build’s harnesses is on the PATH.</MenuItem>}
+                {!can.ok ? <MenuItem disabled>{can.why}</MenuItem>
+                  : here.length ? here.map((h) => <MenuItem key={h.id} onSelect={() => terminal(h.id, close)} hint={h.label} data={{ 'data-harness': h.id }}>{h.id}</MenuItem>)
+                    : <MenuItem disabled>None of this build’s harnesses is on the PATH.</MenuItem>}
               </MenuGroup>
               <MenuGroup label="A program">
-                <MenuItem onSelect={() => terminal('shell', close)} hint="/bin/sh in a terminal of its own" data={{ 'data-harness': 'shell' }}>shell</MenuItem>
-                <MenuItem onSelect={() => { close(false); fillComposer('+ -- '); }} hint="Any program, given as its words in the message line" data={{ 'data-harness': 'other' }}>another program…</MenuItem>
+                <MenuItem disabled={!can.ok} onSelect={() => terminal('shell', close)} hint="/bin/sh in a terminal of its own" data={{ 'data-harness': 'shell' }}>shell</MenuItem>
+                <MenuItem disabled={!can.ok} onSelect={() => { close(false); fillComposer('+ -- '); }} hint="Any program, given as its words in the message line" data={{ 'data-harness': 'other' }}>another program…</MenuItem>
               </MenuGroup>
               <MenuGroup label="Who may use it">
                 <button type="button" role="menuitemcheckbox" aria-checked={agents} className="ta-menu-item" data-dock-agents={agents ? 'yes' : 'no'} onClick={(e) => { e.stopPropagation(); setAgents((v) => !v); }}>
@@ -426,27 +537,51 @@ export function MasterDock() {
                   <span className="ta-menu-words">The agent may use it<small className="ta-menu-hint">{agents ? 'On: it is opened with “agents”, so the agent may use it.' : 'Off: the terminal is yours alone.'}</small></span>
                 </button>
               </MenuGroup>
+              <MenuGroup label="Workflow nodes">
+                {ops && ops.length ? ops.map((o) => <MenuItem key={o.id} onSelect={() => workflow(o, close)} hint={o.what || o.lead || o.app || ''} data={{ 'data-op': o.id }}>{o.label}</MenuItem>)
+                  : <MenuItem disabled>{ops ? 'This Timmy offers no operation.' : 'Reading the operations…'}</MenuItem>}
+              </MenuGroup>
               {away.length ? (
                 <MenuGroup label="Not on this computer">
-                  {away.map((h) => <MenuItem key={h.id} disabled hint={`${h.label} · ${h.program} not found on the PATH`} data={{ 'data-harness': h.id }}>{h.id}</MenuItem>)}
+                  <MenuItem disabled hint={away.map((h) => h.id).join(' · ')} data={{ 'data-harness-away': String(away.length) }}>{away.length} more of Timmy’s table, not found on the PATH</MenuItem>
                 </MenuGroup>
               ) : null}
             </>
           )}
         </MenuButton>
-        <MenuButton label="Workflow" glyph={GLYPH.workflow} title={titleOf('workflow')} menuLabel="Add a workflow node where you click" className={`tx-dock-menu${waits('workflow') ? ' is-on' : ''}`} buttonClass="tx-dock-btn" data={{ 'data-dock': 'workflow' }}>
+        <DockButton id="note" toggle on={waits('note')} onPress={() => (waits('note') ? editor.setCurrentTool('select') : armNote(editor))} />
+        <DockButton id="wire" toggle on={tool === 'timmy-wire'} onPress={() => editor.setCurrentTool(tool === 'timmy-wire' ? 'select' : 'timmy-wire')} />
+        <span className="tx-dock-sep" aria-hidden="true" />
+        <MenuButton label="Branch" glyph={GLYPH.branch} title={titleOf('branch', can.ok ? '' : can.why)} disabled={!can.ok} menuLabel="Fork the picked notes to these hands" className="tx-dock-menu is-branch" buttonClass="tx-dock-btn" data={{ 'data-dock': 'branch' }}>
           {(close) => (
-            <MenuGroup label="Operations this Timmy offers">
-              {ops && ops.length ? ops.map((o) => <MenuItem key={o.id} onSelect={() => workflow(o, close)} hint={o.what || o.lead || o.app || ''} data={{ 'data-op': o.id }}>{o.label}</MenuItem>)
-                : <MenuItem disabled>{ops ? 'This Timmy offers no operation.' : 'Reading the operations…'}</MenuItem>}
-            </MenuGroup>
+            <>
+              <MenuGroup label="Hands on this computer">
+                {allHands.filter((h) => h.found).map((h) => (
+                  <button key={h.id} type="button" role="menuitemcheckbox" aria-checked={to.includes(h.id)} className="ta-menu-item" data-hand={h.id} data-way={h.way} onClick={(e) => { e.stopPropagation(); toggleHand(h.id); }}>
+                    <span className="ta-menu-check" aria-hidden="true">{to.includes(h.id) ? '✓' : ''}</span>
+                    <span className="ta-menu-words">{h.id}<small className="ta-menu-hint">{h.way === 'task' ? `one task, then it ends: ${h.form}` : `stays open: ${h.form}`}</small></span>
+                  </button>
+                ))}
+              </MenuGroup>
+              <MenuGroup label={notes ? `Fork ${notes === 1 ? 'the picked note' : `the ${notes} picked notes`}` : 'Pick a note first'}>
+                <MenuItem disabled={!notes || !to.length || !!busy} onSelect={() => { close(false); doing('branch', () => branchPicked(editor, to, agents))(); }} data={{ 'data-branch-go': String(to.length) }}
+                  hint={to.length ? `${to.join(', ')}: each in a terminal of its own beside the note, outside the main workflow` : 'Tick at least one hand above'}>
+                  {to.length > 1 ? `Branch to ${to.length} hands` : `Branch to ${to[0] || 'a hand'}`}</MenuItem>
+              </MenuGroup>
+              {away.length ? (
+                <MenuGroup label="Not on this computer">
+                  <MenuItem disabled hint={away.map((h) => h.id).join(' · ')} data={{ 'data-hands-away': String(away.length) }}>{away.length} more of Timmy’s table, not found on the PATH</MenuItem>
+                </MenuGroup>
+              ) : null}
+            </>
           )}
         </MenuButton>
-        <DockButton id="wire" toggle on={tool === 'timmy-wire'} onPress={() => editor.setCurrentTool(tool === 'timmy-wire' ? 'select' : 'timmy-wire')} />
-        <DockButton id="note" toggle on={waits('note')} onPress={() => (waits('note') ? editor.setCurrentTool('select') : armNote(editor))} />
+        <DockButton id="add" tone="add" disabled={!notes} why="Pick one or more notes first: Add sends each into the main workflow as an order." onPress={() => addPicked(editor)} />
+        <DockButton id="harvest" tone="branch" disabled={!terms || !!busy} why="Pick one or more terminals first: Harvest brings their last screens back as notes." onPress={doing('harvest', () => harvestPicked(editor))} />
         <span className="tx-dock-sep" aria-hidden="true" />
         <DockButton id="ask" primary disabled={!askable} why="Pick one or more nodes first: Ask puts them in your next message." onPress={() => askPicked(editor)} />
-        <span className="tx-dock-sep" aria-hidden="true" />
+        <DockButton id="trace" toggle on={traced >= 0} disabled={traced < 0 && !nodes} why="Pick a node first: Trace lights its lineage." onPress={() => traceBoard(editor)} />
+        <span className="tx-dock-sep is-view" aria-hidden="true" />
         <DockButton id="tidy" onPress={() => tidyBoard(editor)} />
         <DockButton id="fit" onPress={() => fitBoard(editor)} />
         <button type="button" className="tx-dock-zoom" data-dock="zoom" title="Show the board at 100 % (⇧0)" aria-label={`Zoom ${zoom} %: show the board at 100 %`}

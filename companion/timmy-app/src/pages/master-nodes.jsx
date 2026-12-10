@@ -31,14 +31,29 @@
 //
 //   timmy-note     a person's note on the board: its text is the person's own and stays on the board; the agent is sent it
 //                  only when the person puts it in a message (Ask, on the note or in the dock)
+//
+// Round R24, slice 4 (the operator's order of 2026-12-09: "green add, brown branch … focus on real nodes … wire it all"):
+// a note does work (master-limbs.js has the rules; this file has the board's side of them).
+//
+//   Branch (brown)  the note is forked to a hand outside the main workflow: a session of the person's own, started with the
+//                   note as its one task (the harness's one-task form) or opened and typed into; its node stands beside
+//                   the note, joined by a brown limb
+//   Add (green)     the note is an order added to the main workflow: sent to the agent as a turn, in the order added; an
+//                   order added while a turn runs waits on the board and goes in when that turn was answered (after any
+//                   other end the line stands still until a person adds again)
+//   Harvest         a terminal's last screen comes back as a note, joined to the terminal, ready to be added
+//
+// A note's state (an order's, a harvest's origin) is kept in the shape's `meta`, so a board saved before this round opens
+// as it was. Nothing here is started by a model's words: each of these is the person's own press.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BaseBoxShapeUtil, HTMLContainer, T, createShapeId, resizeBox, useEditor } from 'tldraw';
+import { BaseBoxShapeUtil, HTMLContainer, T, atom, createShapeId, resizeBox, useEditor, useValue } from 'tldraw';
 import { keepOut } from '../menu.jsx';
-import { activityOf, goTo, useApp } from '../store.js';
+import { activityOf, getState, goTo, send as sendTurn, useApp } from '../store.js';
 import { NOTE_MAX, NOTE_SHAPE, NOTE_SIZE, askText } from '../master-dock.js';
+import { LIMB, branchRequest, briefOf, chosenHands, handsOf, harvestText, nextOrder, orderPlace, orderWords, limbSides, isOrder, lineGoesOn, lineStopWords, orderEndOf } from '../master-limbs.js';
 import {
-  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, interruptSession, openPlan, pressKeys, readScreen, receiptWords, sendTo, sessionLines,
-  sessionName, sessionOf, sessionState, sessionWord, toolCalls, toolKind, useMaster,
+  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, getMaster, interruptSession, note, openPlan, openSession, pressKeys, readScreen, receiptWords, sendTo,
+  sessionLines, sessionName, sessionOf, sessionState, sessionWord, toolCalls, toolKind, useMaster,
 } from '../master-store.js';
 import { ActionFace, ConsoleFace } from '../rive.jsx';
 import { StateWord, clock } from '../ui.jsx';
@@ -114,6 +129,7 @@ function SessionFace({ id, face, word, live, theme }) {
 // ── a session: its terminal ───────────────────────────────────────────────────────────────────────────────────────────────
 
 function SessionNode({ shape }) {
+  const editor = useEditor();
   const id = shape.props.session;
   const theme = useApp((s) => s.theme);
   const row = useMaster((s) => (s.state && Array.isArray(s.state.sessions) ? s.state.sessions.find((x) => x.id === id) || null : null));
@@ -210,7 +226,8 @@ function SessionNode({ shape }) {
         {open ? <button type="button" className="tx-master-btn" onClick={run('enter', () => pressKeys(id, ['Enter']))} disabled={!here || !!busy} title="Press Enter in the session">⏎ Enter</button> : null}
         {open ? <button type="button" className="tx-master-btn" onClick={run('interrupt', () => interruptSession(id))} disabled={!here || !!busy} title="Send an interrupt (Ctrl-C) to the program">■ Interrupt</button> : null}
         {st && st !== 'closed' ? <button type="button" className="tx-master-btn is-close" onClick={run('close', () => closeSession(id))} disabled={!here || !!busy} title="End the session and its terminal">Close</button> : null}
-        <span className="tx-master-foot-note">{row && row.receipts && row.receipts.open ? <>opened · receipt <code>{row.receipts.open}</code></> : null}{row && row.receipts && row.receipts.close ? <> · closed · <code>{row.receipts.close}</code></> : null}</span>
+        <button type="button" className="tx-master-btn is-branch" data-session-act="harvest" onClick={run('harvest', () => harvestSession(editor, shape.id))} disabled={!!busy || !(screen && screen.screen)} title="Bring this terminal’s last screen back to the board as a note you can add to the workflow">Harvest ›</button>
+        <span className="tx-master-foot-note">{row && row.task ? <>one task · {row.task.chars.toLocaleString('en-US')} characters · </> : null}{row && row.receipts && row.receipts.open ? <>opened · receipt <code>{row.receipts.open}</code></> : null}{row && row.receipts && row.receipts.close ? <> · closed · <code>{row.receipts.close}</code></> : null}</span>
       </div>
     </div>
   );
@@ -380,6 +397,9 @@ function TagNode({ shape }) {
 
 const NOTE_KEEP_MS = 400;
 
+/** A branch's state as its note says it (the session's own state; an ended one-task branch has answered). */
+const BRANCH_WORD = { open: 'running', ended: 'ended', closed: 'closed', lost: 'lost' };
+
 function NoteNode({ shape }) {
   const editor = useEditor();
   const kept = shape.props.text;
@@ -401,21 +421,58 @@ function NoteNode({ shape }) {
     timer.current = setTimeout(() => keep(text), NOTE_KEEP_MS);
   };
   const said = draft.trim();
+  const order = (shape.meta && shape.meta.order) || null;
+  const harvest = (shape.meta && shape.meta.harvest) || null;
+  const here = useMaster((x) => !!(x.state && x.state.here));
+  const harnesses = useMaster((x) => (x.state && x.state.harnesses) || null);
+  const rows = useMaster((x) => (x.state && x.state.sessions) || null);
+  const chosen = useValue(hands);
+  const to = useMemo(() => chosenHands(handsOf(harnesses), chosen), [harnesses, chosen]);
+  // what this note grew: the terminals its brown limbs reach, and its place among the orders that wait
+  // (read as one string, so the note is drawn again only when what it grew changes, not on every move of the board)
+  const grownKey = useValue('timmy note: its branches and its place in line', () => {
+    const sessions = limbsFrom(editor, shape.id, 'branch').map((id) => { const n = editor.getShape(id); return n ? n.props.session : ''; }).filter(Boolean);
+    const now = editor.getShape(shape.id);
+    const mine = now && now.meta && now.meta.order;
+    const place = mine && mine.state === 'queued' ? orderPlace(editor.getCurrentPageShapes().filter((x) => x.type === NOTE_SHAPE && x.meta && x.meta.order).map((x) => ({ id: x.id, order: x.meta.order })), shape.id) : 0;
+    return `${sessions.join(',')}|${place}`;
+  }, [editor, shape.id]);
+  const grown = useMemo(() => { const [a, b] = grownKey.split('|'); return { sessions: a ? a.split(',') : [], place: Number(b) || 0 }; }, [grownKey]);
+  const branches = grown.sessions.map((id) => { const r = (rows || []).find((x) => x.id === id); return `${r ? sessionName(r) : 'a terminal'} ${r ? BRANCH_WORD[r.state] || r.state : 'gone'}`; });
+  const [busy, setBusy] = useState('');
+  const waiting = !!order && order.state === 'queued';
+  const inTurn = !!order && order.state === 'sent';
+  const anOrder = isOrder(order);
+  const kind = anOrder ? 'ORDER' : harvest ? 'HARVEST' : 'NOTE';
+  const status = order ? orderWords(order, grown.place)
+    : branches.length ? `branched: ${branches.join(' · ')}`
+      : harvest ? `from ${harvest.name || 'a terminal'}: yours now, sent only when you Add or Ask`
+        : 'yours: sent only when you Add, Branch or Ask';
+  const branch = async () => { if (busy) return; keep(draft); setBusy('branch'); try { await branchNote(editor, shape.id); } finally { setBusy(''); } };
+  const toWords = to.length > 1 ? `${to.length} hands` : to[0] || 'no hand';
   return (
-    <div className="ta-node tx-master-node tx-master-note" data-note={shape.id} data-characters={draft.length}>
+    <div className={`ta-node tx-master-node tx-master-note${anOrder ? ' is-order' : ''}${branches.length ? ' is-branched' : ''}${harvest ? ' is-harvest' : ''}`} data-note={shape.id} data-characters={draft.length}
+      data-order={order ? order.state : ''} data-branches={branches.length} data-harvest={harvest ? harvest.session : ''}>
       <div className="ta-node-head">
-        <span className="ta-node-kind">NOTE</span>
+        <span className="ta-node-kind">{kind}</span>
         <span className="ta-node-title">{said ? said.split('\n')[0].slice(0, 60) : 'yours'}</span>
         <span className="ta-node-status" role="status">{draft.length ? `${draft.length} of ${NOTE_MAX}` : 'empty'}</span>
       </div>
       <textarea className="tx-master-note-text" {...stopAll} value={draft} maxLength={NOTE_MAX} spellCheck={false} aria-label="Note"
-        placeholder="Write a note. It stays on the board: the agent is sent it only when you Ask."
+        placeholder="Write a note. Add sends it into the workflow as an order. Branch hands it to a subagent outside the workflow."
         onChange={type} onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; keep(draft); }} />
       <div className="tx-master-foot" {...stopAll}>
-        <button type="button" className="tx-master-btn" disabled={!said} title={said ? 'Put this note in your next message to the agent' : 'Write the note first'}
+        {waiting
+          ? <button type="button" className="tx-master-btn is-add" data-note-act="take-back" title="Take this order out of the line: it is a note again" onClick={() => takeBackOrder(editor, shape.id)}>Take back</button>
+          : <button type="button" className="tx-master-btn is-add" data-note-act="add" disabled={!said || inTurn} title={!said ? 'Write the order first' : inTurn ? 'Its turn is running' : 'Add this note to the main workflow as an order: it is sent to the agent as a turn, after the turn that runs'}
+            onClick={() => { keep(draft); addOrder(editor, shape.id); }}>{order && !inTurn ? 'Add again' : 'Add'}</button>}
+        <button type="button" className="tx-master-btn is-branch" data-note-act="branch" disabled={!said || !here || !to.length || !!busy} onClick={branch}
+          title={!said ? 'Write the note first' : !here ? 'A branch starts a program: only from a page on the computer Timmy runs on' : !to.length ? 'No hand is on this computer: the dock’s Branch menu lists them' : `Fork this note to ${to.join(', ')}, outside the main workflow (the dock’s Branch menu chooses the hands)`}>
+          {busy === 'branch' ? 'Branching…' : `Branch · ${toWords}`}</button>
+        <button type="button" className="tx-master-btn" data-note-act="ask" disabled={!said} title={said ? 'Put this note in your next message to the agent' : 'Write the note first'}
           onClick={() => { keep(draft); fillComposer(askText([{ role: 'note', text: draft }])); }}>Ask ›</button>
-        <span className="tx-master-foot-note">yours · not sent until you Ask</span>
       </div>
+      <p className="tx-master-note-state" role="status" data-note-state="">{status}</p>
     </div>
   );
 }
@@ -509,7 +566,7 @@ export const sessionNodeOf = (editor, id) => shapesOf(editor, SESSION_SHAPE).fin
  * The page's own arrow between two nodes, bound at both ends; one per pair and kind. Dashed says "may" (allowed, asked for);
  * solid says the call was observed (the log or the chain holds it). An arrow that is there is set to the dash asked.
  */
-export function link(editor, from, to, kind, color = 'light-green', dash = null) {
+export function link(editor, from, to, kind, color = 'light-green', dash = null, more = null) {
   const have = editor.getCurrentPageShapes().find((s) => s.type === 'arrow' && s.meta && s.meta.edge === MASTER_EDGE && s.meta.from === from && s.meta.to === to && s.meta.kind === kind);
   // (an arrow that is there keeps its dash unless one is asked: an observed call stays observed after its lines left the reading)
   if (have) { if (dash && have.props.dash !== dash) editor.updateShape({ id: have.id, type: 'arrow', props: { dash } }); return have.id; }
@@ -519,7 +576,7 @@ export function link(editor, from, to, kind, color = 'light-green', dash = null)
   const id = createShapeId();
   const start = { x: a.x + a.w, y: a.y + a.h / 2 };
   const end = { x: b.x, y: b.y + b.h / 2 };
-  editor.createShape({ id, type: 'arrow', x: start.x, y: start.y, meta: { edge: MASTER_EDGE, from, to, kind }, props: { start: { x: 0, y: 0 }, end: { x: end.x - start.x, y: end.y - start.y }, dash: dash || 'dashed', size: 's', color } });
+  editor.createShape({ id, type: 'arrow', x: start.x, y: start.y, meta: { edge: MASTER_EDGE, from, to, kind }, props: { start: { x: 0, y: 0 }, end: { x: end.x - start.x, y: end.y - start.y }, dash: dash || 'dashed', size: 's', color, ...(more || {}) } });
   const at = (terminal, toId) => ({ type: 'arrow', fromId: id, toId, props: { terminal, normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: false, isPrecise: false } });
   editor.createBindings([at('start', from), at('end', to)]);
   return id;
@@ -642,6 +699,295 @@ export function wireNodes(editor, from, to) {
   if (!from || !to || from === to) return null;
   editor.markHistoryStoppingPoint('timmy wire');
   return link(editor, from, to, 'wired', 'grey', 'dotted');
+}
+
+// ── round R24, slice 4: what a note grows (master-limbs.js) ─────────────────────────────────────────────────────────────
+
+/** A limb between two nodes (master-limbs.js: LIMB): the page's own arrow of that kind, in its colour; one per pair. */
+export function limb(editor, from, to, kind) {
+  const l = LIMB[kind];
+  if (!l || !from || !to || from === to) return null;
+  const id = link(editor, from, to, l.kind, l.color, l.dash, { size: l.size, arrowheadEnd: l.head, kind: l.route });
+  if (id) faceLimbs(editor);
+  return id;
+}
+
+/**
+ * Every limb leaves and enters by the sides of its two nodes that face each other (master-limbs.js: limbSides), so it runs
+ * in the room between them. `placed`: where nodes are about to stand (Tidy's plan, id → { x, y }), read in place of where
+ * they stand now. Answers how many ends were turned. (An arrow's end keeps the side it was given when a person then drags a
+ * node across: Tidy turns it again.)
+ */
+export function faceLimbs(editor, placed = null) {
+  const boxOf = (id) => { const b = editor.getShapePageBounds(id); const p = placed && placed.get(id); return b ? { x: p ? p.x : b.x, y: p ? p.y : b.y, w: b.w, h: b.h } : null; };
+  const turned = [];
+  for (const s of editor.getCurrentPageShapes()) {
+    if (s.type !== 'arrow' || !s.meta || s.meta.edge !== MASTER_EDGE || s.props.kind !== 'elbow') continue;
+    const sides = limbSides(boxOf(s.meta.from), boxOf(s.meta.to));
+    if (!sides) continue;
+    for (const bound of editor.getBindingsFromShape(s.id, 'arrow')) {
+      const want = sides[bound.props.terminal];
+      const have = bound.props.normalizedAnchor;
+      if (!want || (bound.props.isPrecise && bound.props.snap === 'edge' && have && have.x === want.x && have.y === want.y)) continue;
+      turned.push({ id: bound.id, type: 'arrow', props: { normalizedAnchor: { x: want.x, y: want.y }, isPrecise: true, snap: 'edge' } });
+    }
+  }
+  if (turned.length) editor.updateBindings(turned);
+  return turned.length;
+}
+
+/** A node's limbs of a kind that leave it: the nodes they reach. */
+export const limbsFrom = (editor, id, kind) => editor.getCurrentPageShapes().filter((s) => s.type === 'arrow' && s.meta && s.meta.edge === MASTER_EDGE && s.meta.from === id && s.meta.kind === kind).map((s) => s.meta.to);
+
+const HANDS_KEY = 'timmy-app:master-hands';
+const readHands = () => { try { const v = JSON.parse(localStorage.getItem(HANDS_KEY) || 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 8) : null; } catch { return null; } };
+/**
+ * The hands a Branch goes to (ids of master-limbs.js: handsOf), chosen in the dock's Branch menu and kept by this browser;
+ * null until a choice was made (master-limbs.js: chosenHands then takes the first hand that can take a task).
+ */
+export const hands = atom('timmy board: the hands a branch goes to', readHands());
+export function setHands(ids) {
+  const v = [...new Set((ids || []).filter((x) => typeof x === 'string'))].slice(0, 8);
+  hands.set(v);
+  try { localStorage.setItem(HANDS_KEY, JSON.stringify(v)); } catch { /* the choice lasts while the page does */ }
+}
+/** The hands a Branch would go to now: the chosen ones still on this computer, else the first that can take a task. */
+export const handsNow = () => { const st = getMaster().state; return chosenHands(handsOf(st && st.harnesses), hands.get()); };
+
+/**
+ * A node the person just made is never left off the screen: when one of these is not wholly in view (or sits under the
+ * dock), the whole board is brought into view. A board that already shows them keeps its view.
+ */
+function intoView(editor, ids) {
+  const v = editor.getViewportPageBounds();
+  const under = FIT_ROOM.bottom / editor.getZoomLevel();
+  const out = ids.some((id) => { const b = editor.getShapePageBounds(id); return !!b && (b.x < v.x || b.y < v.y || b.x + b.w > v.x + v.w || b.y + b.h > v.y + v.h - under); });
+  if (out) fitBoard(editor);
+}
+
+/**
+ * Room for what a node grows, away from the trunk (the agent's node): a note left of the agent grows to its left, one right
+ * of it to its right, so a limb does not cross the trunk. The first free room beside `b` at its height, then under that,
+ * then one column further out.
+ */
+function roomOutward(editor, b, w, h) {
+  const agent = agentNodeOf(editor);
+  const a = agent ? editor.getShapePageBounds(agent.id) : null;
+  const dir = a && b.x + b.w / 2 < a.x + a.w / 2 ? -1 : 1;
+  const start = { x: dir > 0 ? b.x + b.w + GAP * 3 : b.x - GAP * 3 - w, y: b.y };
+  const taken = editor.getCurrentPageShapes().filter((x) => x.type !== 'arrow').map((x) => editor.getShapePageBounds(x.id)).filter(Boolean);
+  for (let col = 0; col < 6; col++) {
+    for (let rowAt = 0; rowAt < 4; rowAt++) {
+      const spot = { x: start.x + dir * col * (w + GAP), y: start.y + rowAt * (h + GAP), w, h };
+      if (!taken.some((t) => overlaps(spot, t))) return { x: spot.x, y: spot.y };
+    }
+  }
+  return start;
+}
+
+/** Types a note into a session that was opened for it, once its program has drawn something (at most six seconds on). */
+async function typeBrief(id, text, name) {
+  for (let i = 0; i < 12; i++) {
+    const r = await readScreen(id, 40);
+    if (r && r.ok && typeof r.screen === 'string' && r.screen.trim()) break;
+    await new Promise((res) => { setTimeout(res, 500); });
+  }
+  const sent = await sendTo(id, text, true);
+  if (sent && sent.ok) note('ok', `Typed the note into ${name} (${text.length.toLocaleString('en-US')} characters).`);
+}
+
+/**
+ * Branch: the note is forked to each hand (the chosen ones when none is given). Every hand is a session of the person's own
+ * (POST /api/master/sessions): started with the note as its one task where the harness has a one-task form, else opened and
+ * the note typed in. Its node stands beside the note, on the side away from the agent, joined to it by a brown limb. A
+ * harvested note is not run by the shell hand (master-limbs.js: branchRequest). Answers how many started.
+ */
+export async function branchNote(editor, noteId, ids = null, agents = false) {
+  const shape = editor.getShape(noteId);
+  if (!shape || shape.type !== NOTE_SHAPE) return 0;
+  const st = getMaster().state;
+  const all = handsOf(st && st.harnesses);
+  const wanted = ids && ids.length ? ids : chosenHands(all, hands.get());
+  const chosen = wanted.map((id) => all.find((h) => h.id === id)).filter(Boolean);
+  if (!chosen.length) { note('failed', 'Not branched: no hand is chosen. The dock’s Branch menu lists the harnesses on this computer and the shell.'); return 0; }
+  let started = 0;
+  const made = [];
+  for (const hand of chosen) {
+    if (!hand.found) { note('failed', `Not branched to ${hand.id}: its program is not on this computer.`); continue; }
+    const plan = branchRequest(hand, shape.props.text, agents, !!(shape.meta && shape.meta.harvest));
+    if (plan.error) { note('failed', plan.error); if (plan.skip) continue; break; }
+    const before = new Set(shapesOf(editor, SESSION_SHAPE).map((s) => s.id));
+    const r = await openSession(plan.req);
+    if (!r.ok) continue; // (openSession said the companion's own words in the chat pane)
+    const now = getMaster().state;
+    const row = (now && Array.isArray(now.sessions) && now.sessions.find((s) => s.id === r.id)) || { id: r.id, harness: plan.req.harness || null, program: plan.req.program ? 'sh' : null, agents: !!agents, state: 'open' };
+    const node = ensureSessionNode(editor, row, false);
+    const b = editor.getShapePageBounds(noteId);
+    if (node && b) {
+      editor.run(() => {
+        if (!before.has(node.id)) {
+          // (beside the note, on the side away from the agent)
+          const at = roomOutward(editor, b, SESSION_SIZE.w, SESSION_SIZE.h);
+          editor.updateShape({ id: node.id, type: SESSION_SHAPE, x: at.x, y: at.y });
+        }
+        limb(editor, noteId, node.id, 'branch');
+      }, { history: 'ignore' });
+      made.push(node.id);
+    }
+    started += 1;
+    const name = hand.id === 'shell' ? 'the shell' : hand.id;
+    note('ok', plan.typed ? `Branched the note to ${name}: its terminal is open beside it.`
+      : plan.ran ? `Branched the note to ${name}: it runs the note’s ${plan.ran.from === 'block' ? 'first shell block' : 'text'} as one command (/bin/sh -c) beside it.`
+        : `Branched the note to ${name}: it runs ${hand.form.replace('{task}', '<the note>')} beside it.`);
+    if (plan.typed) typeBrief(r.id, plan.typed, name);
+  }
+  if (made.length) intoView(editor, made);
+  return started;
+}
+
+const ordersOf = (editor) => shapesOf(editor, NOTE_SHAPE).filter((s) => s.meta && s.meta.order).map((s) => ({ id: s.id, order: s.meta.order }));
+// (tldraw merges a shape's `meta` key by key, so an order that is taken off is written as null, never left out)
+function setOrder(editor, id, patch) {
+  const s = editor.getShape(id);
+  if (!s) return;
+  const order = patch === null ? null : { ...((s.meta && s.meta.order) || {}), ...patch };
+  editor.run(() => { editor.updateShape({ id, type: NOTE_SHAPE, meta: { order } }); }, { history: 'ignore' });
+}
+
+/** The note whose order is the turn this page runs now (one turn at a time; a page loaded again holds none). */
+let ordered = null;
+// … and that turn itself, by the one thing that is its alone from the instant it is sent (the store's turn has no id until
+// the companion names it): the object its stream is stopped by
+let orderedBy = null;
+// when this page was loaded: an order that was added before then waited in another visit of the page
+const PAGE_BORN = new Date().toISOString();
+// the turn after whose bad end a person said "go on" (Add): the line stands still after a turn that was not answered
+let goOnAfter = null;
+const turnKey = (turn) => (turn ? turn.controller || turn : null);
+
+/**
+ * The orders' turn. Called when an order is added and whenever the page's turn or its model route changes (master.jsx).
+ * The order that is the running turn learns the turn's id, then how it ended; then, when no turn runs and the last one
+ * was answered, the order that has waited longest is sent as the next turn of the conversation (the app's own send: the
+ * same conversation, model and receipts as a message typed in the pane). One order per turn; the others stay on the board,
+ * in line. After a turn that was not answered the line stands still until a person adds again (master-limbs.js:
+ * lineGoesOn), and what an earlier visit of the page left is never sent by this one.
+ */
+export function runOrders(editor) {
+  const app = getState();
+  const turn = app.turn;
+  const running = !!turn && ['running', 'stopping'].includes(turn.phase);
+  const now = () => new Date().toISOString();
+  if (ordered) {
+    const s = editor.getShape(ordered);
+    const order = s && s.meta && s.meta.order;
+    if (!order || order.state !== 'sent') { ordered = null; orderedBy = null; }
+    // (the page's turn is another one now, sent from another page of the app: how this order's turn ended was not seen here)
+    else if (!turn || turn.controller !== orderedBy) { setOrder(editor, ordered, { state: 'unseen', endedAt: now() }); ordered = null; orderedBy = null; }
+    else {
+      if (turn.id && order.turn !== turn.id) setOrder(editor, ordered, { turn: turn.id });
+      if (!running) { setOrder(editor, ordered, { state: orderEndOf(turn) || 'unseen', endedAt: now() }); ordered = null; orderedBy = null; }
+    }
+  }
+  // what an earlier visit of the page left: an order marked sent whose turn this page never ran is UNSEEN (nothing here says
+  // how it ended), and one that was still waiting is HELD: this page sends nothing a person did not add in this visit
+  const agent = agentNodeOf(editor);
+  for (const n of ordersOf(editor)) {
+    if (n.order.state === 'sent' && n.id !== ordered) setOrder(editor, n.id, { state: 'unseen' });
+    else if (n.order.state === 'queued' && String(n.order.at || '') < PAGE_BORN) {
+      setOrder(editor, n.id, { state: 'held' });
+      if (agent) editor.run(() => { unlink(editor, n.id, agent.id, 'add'); }, { history: 'ignore' });
+    }
+  }
+  if (running || ordered) return;
+  const next = nextOrder(ordersOf(editor));
+  if (!next) return;
+  // the line goes on by itself only after a turn that was answered: after any other end, the next order waits for a person
+  if (!lineGoesOn(turn) && goOnAfter !== turnKey(turn)) {
+    const why = lineStopWords(turn);
+    if ((editor.getShape(next).meta.order || {}).why !== why) setOrder(editor, next, { why });
+    return;
+  }
+  const ready = !!(app.view && app.view.route && app.view.route.ready);
+  if (!ready) { setOrder(editor, next, { why: 'no model is chosen for this project (/model)' }); return; }
+  const text = briefOf(editor.getShape(next).props.text);
+  if (!text) { setOrder(editor, next, null); return; }
+  ordered = next;
+  setOrder(editor, next, { state: 'sent', sentAt: now(), why: '', chars: text.length });
+  note('ok', 'Added an order to the workflow: it is this turn.');
+  sendTurn(text);
+  // (the app's send sets the page's turn before it waits for anything; a turn it could not start has no stream to stop)
+  const sent = getState().turn;
+  orderedBy = sent && sent.controller ? sent.controller : null;
+  if (!orderedBy) { setOrder(editor, next, { state: orderEndOf(sent) || 'failed', endedAt: now() }); ordered = null; }
+}
+
+/**
+ * Add: the note becomes an order of the main workflow. It is joined to the agent by a green limb and takes its place in
+ * line; `runOrders` sends it when its turn comes. Answers whether it was added.
+ */
+export function addOrder(editor, noteId) {
+  const shape = editor.getShape(noteId);
+  if (!shape || shape.type !== NOTE_SHAPE) return false;
+  if (!briefOf(shape.props.text)) { note('failed', 'Not added: write the order first. Add sends what the note says.'); return false; }
+  const had = shape.meta && shape.meta.order;
+  if (had && had.state === 'sent') return false;
+  // Add is a person saying "go": after a turn that was not answered, the line starts again with it. (While a turn runs it
+  // says nothing about how that one will end: the line still stands if it then fails or is stopped.)
+  const last = getState().turn;
+  if (last && !['running', 'stopping'].includes(last.phase)) goOnAfter = turnKey(last);
+  if (had && had.state === 'queued') { runOrders(editor); return true; }
+  const agent = agentNodeOf(editor);
+  editor.run(() => {
+    editor.updateShape({ id: noteId, type: NOTE_SHAPE, meta: { ...shape.meta, order: { state: 'queued', at: new Date().toISOString() } } });
+    if (agent) limb(editor, noteId, agent.id, 'add');
+  }, { history: 'ignore' });
+  runOrders(editor);
+  const now = editor.getShape(noteId);
+  if (now && now.meta.order && now.meta.order.state === 'queued') note('ok', `The order waits on the board: ${orderWords(now.meta.order, orderPlace(ordersOf(editor), noteId))}.`);
+  return true;
+}
+
+/** An order that still waits is taken back: it is a note again, and its limb to the agent is gone. */
+export function takeBackOrder(editor, noteId) {
+  const shape = editor.getShape(noteId);
+  const order = shape && shape.meta && shape.meta.order;
+  if (!order || order.state !== 'queued') return false;
+  const agent = agentNodeOf(editor);
+  editor.run(() => { if (agent) unlink(editor, noteId, agent.id, 'add'); }, { history: 'ignore' });
+  setOrder(editor, noteId, null);
+  return true;
+}
+
+/**
+ * Harvest: a terminal's last screen as a note beside it (master-limbs.js: harvestText), joined to the terminal. The note is
+ * the person's like any other: Add sends it into the workflow, Branch hands it to another hand. Answers the note's id.
+ */
+export async function harvestSession(editor, nodeId) {
+  const node = editor.getShape(nodeId);
+  if (!node || node.type !== SESSION_SHAPE) return null;
+  const id = node.props.session;
+  const row = sessionOf(id);
+  const kept = getMaster().screens[id];
+  let screen = kept && typeof kept.screen === 'string' ? kept.screen : '';
+  if (row && (row.state === 'open' || row.state === 'ended')) {
+    const r = await readScreen(id, 200);
+    if (r && r.ok && typeof r.screen === 'string') screen = r.screen;
+  }
+  const name = sessionName(row) || node.props.title || 'a terminal';
+  const text = harvestText(name, screen);
+  if (!text) { note('failed', `Nothing to harvest: ${name}’s screen is empty.`); return null; }
+  const b = editor.getShapePageBounds(nodeId);
+  const size = { w: NOTE_SIZE.w + 60, h: NOTE_SIZE.h + 70 };
+  const at = b ? roomOutward(editor, b, size.w, size.h) : { x: 0, y: 0 };
+  const made = addNote(editor, at, text);
+  editor.run(() => {
+    editor.updateShape({ id: made, type: NOTE_SHAPE, props: { ...size }, meta: { harvest: { session: id, name, at: new Date().toISOString() } } });
+    limb(editor, nodeId, made, 'harvest');
+  }, { history: 'ignore' });
+  intoView(editor, [made]);
+  note('ok', `Harvested ${name}’s last screen into a note (${text.length.toLocaleString('en-US')} characters). Add sends it into the workflow.`);
+  return made;
 }
 
 /** A skill or an integration attached from the composer: its tag node (one per kind and id), linked to the agent. */

@@ -38,7 +38,7 @@ import type express from 'express';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { ENGINE_INFO, SESSION_ID, SESSION_VIA } from '../session/contract.js';
+import { ENGINE_INFO, SESSION_ID, SESSION_VIA, TASK_MAX } from '../session/contract.js';
 import { TmuxEngine } from '../session/engines/tmux.js';
 import { harnessProfiles } from '../session/harnesses.js';
 import { programFound } from '../session/program.js';
@@ -277,13 +277,15 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
       // (only an engine this build starts is asked whether this machine has it)
       ...(e.id === 'tmux' ? { available: tmux.ok, ...(tmux.version ? { version: tmux.version } : {}), ...(tmux.why ? { why: tmux.why } : {}) } : { available: false }),
     }));
-    const harnesses = harnessProfiles().map((h) => ({ id: h.id, label: h.label, program: h.program[0]!.split('/').pop(), evidence: h.evidence, about: h.about, found: programFound(h.program[0]!, env, root) }));
+    // (`task`: the words of its one-task form, when it has one: a note's Branch starts that; the others are opened and typed into)
+    const harnesses = harnessProfiles().map((h) => ({ id: h.id, label: h.label, program: h.program[0]!.split('/').pop(), evidence: h.evidence, about: h.about, found: programFound(h.program[0]!, env, root), ...(h.task ? { task: h.task.join(' ') } : {}) }));
     const listed = listSessions(root, opts, false);
     const sessions = ((listed.json.sessions as Array<{ id: string }> | undefined) ?? []).map((s) => {
       const shown = showSession(s.id, root, opts).json as Record<string, unknown>;
-      const plan = (shown.plan ?? {}) as { ttl_minutes?: number; max_sends?: number; mode?: string };
+      const plan = (shown.plan ?? {}) as { ttl_minutes?: number; max_sends?: number; mode?: string; task?: { sha256: string; chars: number } };
       const at = seen.get(s.id);
-      return { ...s, ttl_minutes: plan.ttl_minutes ?? null, max_sends: plan.max_sends ?? null, mode: plan.mode ?? null, plan_hash: typeof shown.plan_hash === 'string' ? shown.plan_hash : null, attach: shown.attach ?? null, receipts: shown.receipts ?? null, ...(at ? { changed_at: new Date(at.at).toISOString() } : {}) };
+      // (`task`: it was started with one task; its size and the head of its hash, never its text)
+      return { ...s, ttl_minutes: plan.ttl_minutes ?? null, max_sends: plan.max_sends ?? null, mode: plan.mode ?? null, task: plan.task ? { chars: plan.task.chars, sha256: plan.task.sha256.slice(0, 12) } : null, plan_hash: typeof shown.plan_hash === 'string' ? shown.plan_hash : null, attach: shown.attach ?? null, receipts: shown.receipts ?? null, ...(at ? { changed_at: new Date(at.at).toISOString() } : {}) };
     });
     // the plans agents asked for: each with the service's own lines (what a person reads before opening), the asker's own
     // words beside them, and its parts for the board's node
@@ -315,6 +317,9 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
     const harness = b.harness === undefined ? undefined : text(b.harness, 32);
     const program = b.program === undefined ? undefined : Array.isArray(b.program) && b.program.every((w) => typeof w === 'string') ? (b.program as string[]) : null;
     const route = b.route === undefined || b.route === '' ? undefined : text(b.route, 260);
+    // round R24 (slice 4): one task for the program (a note's Branch). Its text is handed to the program and kept nowhere.
+    if (b.task !== undefined && (typeof b.task !== 'string' || !b.task.trim() || b.task.length > TASK_MAX + 200)) { res.status(400).json({ ok: false, error: `Not opened: a task is text of at most ${TASK_MAX} characters.` }); return; }
+    const task = typeof b.task === 'string' ? b.task : undefined;
     if (harness === null || program === null || route === null) { res.status(400).json({ ok: false, error: 'Say what to open: { harness: <id> } or { program: [words…] }, and optionally { route: "<endpoint>:<model>" }.' }); return; }
     // a limit that is not a whole number is refused, never read as "the default": the person asked for some limit
     for (const k of ['ttl', 'maxSends'] as const) {
@@ -323,6 +328,7 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
     if (b.agents !== undefined && typeof b.agents !== 'boolean') { res.status(400).json({ ok: false, error: 'Not opened: agents is true or false (whether agents may use the session).' }); return; }
     answer(res, scope, openSession({
       ...(harness !== undefined ? { harness } : {}), ...(program !== undefined ? { program } : {}), ...(route !== undefined ? { route } : {}),
+      ...(task !== undefined ? { task } : {}),
       allowAgents: b.agents === true, ...(whole(b.ttl) !== undefined ? { ttl: whole(b.ttl)! } : {}), ...(whole(b.maxSends) !== undefined ? { maxSends: whole(b.maxSends)! } : {}),
     }, scope.project.root, optsOf(scope)));
   });

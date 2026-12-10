@@ -11,7 +11,7 @@
 export const NOTE_SHAPE = 'timmy-note';
 /** The most characters a note keeps (what Ask carries of one note is cut shorter: ASK_NOTE_MAX). */
 export const NOTE_MAX = 2000;
-export const NOTE_SIZE = Object.freeze({ w: 280, h: 180 });
+export const NOTE_SIZE = Object.freeze({ w: 320, h: 210 });
 
 /**
  * The dock's buttons, in their order. `key` is the key that presses it while the board has the keyboard; `tool` is the tldraw
@@ -20,11 +20,18 @@ export const NOTE_SIZE = Object.freeze({ w: 280, h: 180 });
 export const DOCK = Object.freeze([
   { id: 'pick', label: 'Pick', key: 'V', tool: 'select', group: 'hands', about: 'Pick nodes, move them, resize them. Drag on the empty board to pick several.' },
   { id: 'move', label: 'Move', key: 'H', tool: 'hand', group: 'hands', about: 'Drag the board itself.' },
-  { id: 'harness', label: 'Harness', key: '', tool: 'timmy-place', group: 'add', about: 'Open a harness or a shell in a terminal of its own, where you click.' },
-  { id: 'workflow', label: 'Workflow', key: '', tool: 'timmy-place', group: 'add', about: 'Add a workflow node (an operation that runs as a job), where you click.' },
-  { id: 'wire', label: 'Wire', key: 'W', tool: 'timmy-wire', group: 'add', about: 'Connect two nodes: drag from one to the other.' },
-  { id: 'note', label: 'Note', key: 'N', tool: 'timmy-place', group: 'add', about: 'Write a note on the board, where you click.' },
+  { id: 'node', label: 'Node', key: '', tool: 'timmy-place', group: 'place', about: 'Place a node where you click: a harness or a shell in a terminal of its own, or a workflow node.' },
+  { id: 'note', label: 'Note', key: 'N', tool: 'timmy-place', group: 'place', about: 'Write a note on the board, where you click. A note can be branched to a hand or added to the workflow.' },
+  { id: 'wire', label: 'Wire', key: 'W', tool: 'timmy-wire', group: 'place', about: 'Connect two nodes: drag from one to the other.' },
+  { id: 'branch', label: 'Branch', key: 'B', tool: '', group: 'grow', about: 'Fork the picked notes to a hand outside the main workflow: each hand is a real terminal with the note as its task.' },
+  { id: 'add', label: 'Add', key: 'G', tool: '', group: 'grow', about: 'Add the picked notes to the main workflow as orders: each is sent to the agent in turn.' },
+  { id: 'harvest', label: 'Harvest', key: 'R', tool: '', group: 'grow', about: 'Bring the picked terminals’ last screens back to the board as notes you can add.' },
   { id: 'ask', label: 'Ask', key: 'A', tool: '', group: 'ask', about: 'Put the picked nodes and notes into your next message to the agent.' },
+  { id: 'trace', label: 'Trace', key: 'T', tool: '', group: 'ask', about: 'Light only the lineage of what is picked: what it grew from and what grew from it.' },
+]);
+
+/** The dock's view controls, beside its tools (they change what is shown, never the board's content or a program). */
+export const DOCK_VIEW = Object.freeze([
   { id: 'tidy', label: 'Tidy', key: '', tool: '', group: 'view', about: 'Arrange the nodes around the agent.' },
   { id: 'fit', label: 'Fit', key: '⇧1', tool: '', group: 'view', about: 'Show every node.' },
 ]);
@@ -130,7 +137,8 @@ export function askText(items) {
 }
 
 /** What the dock says while a tool waits for the board: plain words, one line. */
-export function hintOf({ tool, placing, wiring }) {
+export function hintOf({ tool, placing, wiring, trace = '' }) {
+  if (trace) return trace;
   if (tool === 'timmy-place' && placing) return `Click the board where ${placing.words || 'it'} goes. Enter puts it in the middle of the view. Esc cancels.`;
   if (tool === 'timmy-wire') return wiring && wiring.from ? 'Now the node this wire goes to (release on it, or click it). Esc cancels.' : 'Drag from one node to another. Esc goes back to Pick.';
   return '';
@@ -156,15 +164,44 @@ const columnsLeft = (a, b) => (b.x + b.w) - (a.x + a.w) || a.y - b.y; // columns
  *   under it      the session receipts
  *   to its right  the terminals (sessions and the ones the agent asked for), two to a column
  *   under those   the workflow nodes, then the files
- *   to its left   what a person brought: skills and integrations, then notes
+ *   to its left   what a person brought: skills and integrations, then notes, and beyond each note what it GREW
+ *
+ * What a note grew (R24 slice 4) is a tree that grows away from the agent: `limbs` are the board's { from, to, kind } limbs,
+ * of which `branch` (a note's terminal) and `harvest` (a terminal's note) count. The notes stand in the column beside the
+ * agent, the terminals they were branched to in the next column out, the notes harvested from those in the column beyond,
+ * and so on: one column a generation, each filled from the top, a node never above what it grew from. A limb so joins two
+ * neighbouring columns, and between two columns is a strip two gaps wide that holds no node: the limbs' room. A terminal a
+ * note grew is therefore NOT among the terminals to the agent's right. A node that hangs from nothing a person wrote
+ * (limbs in a ring) is laid out as if it had no limb. When the notes' column is full (1,100, or as tall as the columns
+ * beside it already are), the next notes start a block of columns of their own, beyond the last one.
  *
  * Within a place the nodes keep the order they are in now, so Tidy twice is Tidy once. A shape with no role (a person's own
  * drawing, an arrow) is not in `nodes` and is never moved; arrows follow the nodes they are bound to.
  */
-export function tidyPlan(nodes, gap = TIDY_GAP) {
+export function tidyPlan(nodes, gap = TIDY_GAP, limbs = []) {
   const all = (Array.isArray(nodes) ? nodes : []).filter((n) => n && n.role && [n.x, n.y, n.w, n.h].every(Number.isFinite));
   if (!all.length) return [];
   const of = (...roles) => all.filter((n) => roles.includes(n.role));
+  // what grew from what: a branch grows a terminal from a note, a harvest grows a note from a terminal; one parent each
+  const byId = new Map(all.map((n) => [n.id, n]));
+  const kids = new Map();
+  const hasParent = new Set();
+  for (const l of Array.isArray(limbs) ? limbs : []) {
+    const from = l && byId.get(l.from); const to = l && byId.get(l.to);
+    if (!from || !to || from === to || hasParent.has(to.id)) continue;
+    const grows = l.kind === 'branch' ? from.role === 'note' && (to.role === 'session' || to.role === 'plan') : l.kind === 'harvest' ? (from.role === 'session' || from.role === 'plan') && to.role === 'note' : false;
+    if (!grows) continue;
+    hasParent.add(to.id);
+    if (!kids.has(from.id)) kids.set(from.id, []);
+    kids.get(from.id).push(to);
+  }
+  // (in a tree: reached from a note that grew from nothing)
+  const inTree = new Set();
+  const reach = (n) => { for (const k of kids.get(n.id) || []) if (!inTree.has(k.id)) { inTree.add(k.id); reach(k); } };
+  for (const n of of('note')) if (!hasParent.has(n.id)) reach(n);
+  const grewOf = (n) => (inTree.has(n.id) || !hasParent.has(n.id) ? (kids.get(n.id) || []).filter((k) => inTree.has(k.id)).sort(byY) : []);
+  /** The generations a node's tree fills, counted from its own (`d`). */
+  const depthsOf = (n, d = 0, out = []) => { if (!out.includes(d)) out.push(d); for (const k of grewOf(n)) depthsOf(k, d + 1, out); return out; };
   const agent = of('agent').sort(byY)[0] || null;
   const origin = agent || { x: Math.min(...all.map((n) => n.x)), y: Math.min(...all.map((n) => n.y)), w: 0, h: 0 };
   const at = new Map();
@@ -189,7 +226,7 @@ export function tidyPlan(nodes, gap = TIDY_GAP) {
 
   // to the right: the terminals, two to a column
   const rightX = origin.x + centreW + gap * 2;
-  const terminals = of('session', 'plan').sort(byX);
+  const terminals = of('session', 'plan').filter((n) => !inTree.has(n.id)).sort(byX);
   let x = rightX;
   let rightBottom = origin.y;
   for (let i = 0; i < terminals.length; i += RIGHT_ROWS) {
@@ -209,17 +246,38 @@ export function tidyPlan(nodes, gap = TIDY_GAP) {
     bandY += Math.max(...row.map((n) => n.h)) + gap;
   }
 
-  // to the left: skills and integrations, then notes, in columns that end beside the agent
-  const left = [...of('tag').sort(columnsLeft), ...of('note').sort(columnsLeft)];
-  let colRight = origin.x - gap * 2;
-  let y = origin.y;
-  let colW = 0;
+  // to the left: skills and integrations, then notes, in columns that end beside the agent. What a note grew stands in the
+  // columns beyond it, one a generation. A BLOCK is a column of those with the columns of what they grew; when its first
+  // column is full the next block starts beyond its last one. (With nothing grown, a block is one column: as before slice 4.)
+  const left = [...of('tag').sort(columnsLeft), ...of('note').filter((n) => !inTree.has(n.id)).sort(columnsLeft)];
+  let blockRight = origin.x - gap * 2;
+  let floors = []; // per generation: where its column is free from
+  let widths = []; // per generation: its column's widest node
+  let block = []; // [{ n, d, y }]
+  const freeFrom = (d) => (floors[d] === undefined ? origin.y : floors[d]);
+  const stand = (n, d, top) => {
+    block.push({ n, d, y: top });
+    widths[d] = Math.max(widths[d] || 0, n.w);
+    floors[d] = top + n.h + gap;
+    // (what it grew: level with it where the columns beyond are free that far up, else as high as they are free)
+    for (const k of grewOf(n)) stand(k, d + 1, Math.max(top, ...depthsOf(k, d + 1).map(freeFrom)));
+  };
+  const close = () => {
+    let right = blockRight;
+    const rights = [];
+    for (let d = 0; d < widths.length; d++) { rights.push(right); right -= widths[d] + gap * 2; }
+    for (const b of block) put(b.n, rights[b.d] - b.n.w, b.y);
+    blockRight = right + gap;
+    floors = []; widths = []; block = [];
+  };
   for (const n of left) {
-    if (y > origin.y && y + n.h - origin.y > LEFT_COLUMN_MAX) { colRight -= colW + gap; y = origin.y; colW = 0; }
-    put(n, colRight - n.w, y);
-    y += n.h + gap;
-    colW = Math.max(colW, n.w);
+    let top = Math.max(...depthsOf(n).map(freeFrom));
+    // (a column holds 1,100, or as much as the block's tallest column already holds: a note fits beside terminals that are there)
+    const room = Math.max(LEFT_COLUMN_MAX, ...floors.filter((f) => f !== undefined).map((f) => f - gap - origin.y));
+    if (top > origin.y && top + n.h - origin.y > room) { close(); top = origin.y; }
+    stand(n, 0, top);
   }
+  if (block.length) close();
 
   return all.filter((n) => at.has(n.id) && (Math.abs(at.get(n.id).x - n.x) > 0.5 || Math.abs(at.get(n.id).y - n.y) > 0.5)).map((n) => ({ id: n.id, ...at.get(n.id) }));
 }

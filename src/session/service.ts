@@ -22,13 +22,13 @@ import { LANE_HELPERS_WORDS } from '../agent/lane-server.js';
 import { projectId } from '../project/index.js';
 import {
   ENGINES, MODES, SESSION_ID, HARNESS_ID, SESSION_REFUSED_EXIT, SESSION_SCHEMA, SESSION_VIA,
-  SENDS_DEFAULT_AGENT, SENDS_MAX, TTL_DEFAULT_AGENT, TTL_DEFAULT_PERSON, TTL_MAX,
+  SENDS_DEFAULT_AGENT, SENDS_MAX, TASK_MAX, TTL_DEFAULT_AGENT, TTL_DEFAULT_PERSON, TTL_MAX,
   engineInfo, sessionPlanHash, shown,
   type EngineId, type SessionMode, type SessionPlan, type SessionRecord,
 } from './contract.js';
 import type { SessionEngine } from './engine.js';
 import { TmuxEngine } from './engines/tmux.js';
-import { harnessProfile } from './harnesses.js';
+import { TASK_WORD, harnessProfile } from './harnesses.js';
 import { ENDPOINTS, endpointFor, parseRoute, routeEnv } from './routes.js';
 
 export { shown };
@@ -57,6 +57,11 @@ export interface PlanRequest {
   ttl?: number;
   maxSends?: number;
   allowAgents?: boolean;
+  /**
+   * One task for the program (round R24, slice 4): the harness's one-task form is started with this text in the place of
+   * its `{task}` word, or a program given after -- that holds that word once. A person's to give; kept nowhere.
+   */
+  task?: string;
 }
 
 export interface WaitRequest { quietMs?: number; match?: string; exit?: boolean; timeoutS?: number }
@@ -103,7 +108,8 @@ export function makePlan(req: PlanRequest, root: string, opts: SessionOpts = {})
     const profile = harnessProfile(req.harness);
     if (!profile) return { error: `no harness "${req.harness}" in this build (timmy session harnesses lists them); any program can be given after --` };
     harness = profile.id;
-    program = [...profile.program];
+    if (req.task !== undefined && !profile.task) return { error: `${profile.id} has no one-task form in Timmy's tables: open it (timmy session open --harness ${profile.id}) and type the task in` };
+    program = [...(req.task !== undefined ? profile.task! : profile.program)];
   } else if (req.program && req.program.length > 0) {
     program = [...req.program];
   } else {
@@ -114,6 +120,19 @@ export function makePlan(req: PlanRequest, root: string, opts: SessionOpts = {})
   }
   // the engine starts it through `env`, which would read a leading dash as its own option and an = as a variable
   if (program[0].startsWith('-') || program[0].includes('=')) return { error: 'a program is named by its command or its path: its first word cannot start with a dash or hold an = sign' };
+
+  // round R24 (slice 4): one task. The plan keeps the one-task form with its {task} word in place and the task's size and
+  // hash; the text goes to the program when it starts (openSession) and Timmy keeps it nowhere.
+  let task: SessionPlan['task'];
+  if (req.task !== undefined) {
+    if (by === 'agent') return { error: 'a task is a person\'s to give: an agent asks for a session with no task, and types into it once a person has opened it to agents' };
+    const text = typeof req.task === 'string' ? req.task.trim() : '';
+    if (!text) return { error: 'the task is empty: say what the program is to do' };
+    if (text.length > TASK_MAX || text.includes('\u0000')) return { error: `a task is at most ${TASK_MAX} characters` };
+    if (program.filter((w) => w === TASK_WORD).length !== 1) return { error: `a program that takes a task holds the word ${TASK_WORD} once, where the task goes (for example: -- /bin/sh -c '${TASK_WORD}')` };
+    if (program[0] === TASK_WORD) return { error: 'the task is not the program: the first word names what is started' };
+    task = { sha256: sha256(text), chars: text.length };
+  }
 
   let rootReal: string;
   let cwdReal: string;
@@ -142,7 +161,7 @@ export function makePlan(req: PlanRequest, root: string, opts: SessionOpts = {})
   if (!Number.isInteger(maxSends) || maxSends < 0 || maxSends > SENDS_MAX) return { error: `--max-sends is a whole number from 0 to ${SENDS_MAX}` };
   if (by === 'agent' && maxSends === 0) return { error: `an agent's plan needs a send limit from 1 to ${SENDS_MAX}` };
 
-  const plan: SessionPlan = { schema: SESSION_SCHEMA, engine: engine as EngineId, harness, program, cwd, mode, route, ttl_minutes: ttl, max_sends: maxSends, agents };
+  const plan: SessionPlan = { schema: SESSION_SCHEMA, engine: engine as EngineId, harness, program, cwd, mode, route, ttl_minutes: ttl, max_sends: maxSends, agents, ...(task ? { task } : {}) };
   return { plan, hash: sessionPlanHash(plan) };
 }
 
@@ -166,6 +185,7 @@ export function planLines(plan: SessionPlan, hash: string): string[] {
     `  mode     ${plan.mode}`,
     `  route    ${route}`,
     `  agents   ${plan.agents ? `may use it for ${plan.ttl_minutes} minutes, up to ${plan.max_sends} sends` : 'may not use it'}`,
+    ...(plan.task ? [`  task     ${plan.task.chars} characters · sha256 ${plan.task.sha256.slice(0, 12)} (given where ${TASK_WORD} stands; the text is not kept)`] : []),
   ];
 }
 
@@ -192,6 +212,7 @@ function sealEvent(root: string, opts: SessionOpts, e: {
       engine: e.plan.engine, harness: e.plan.harness,
       program: e.plan.program[0]!.split('/').pop(), argv_sha256: sha256(JSON.stringify(e.plan.program)), words: e.plan.program.length,
       folder: e.plan.cwd, mode: e.plan.mode, route: e.plan.route, agents: e.plan.agents,
+      ...(e.plan.task ? { task_sha256: e.plan.task.sha256, task_chars: e.plan.task.chars } : {}),
       ...(e.more ?? {}),
     }],
   } as ReceiptInput;
@@ -308,7 +329,9 @@ export function openSession(req: PlanRequest & { approval?: string; askedBy?: 'a
   const id = `s_${now.toString(36)}${randomBytes(4).toString('hex')}`;
   let ref: Record<string, string>;
   try {
-    ref = engine.open({ id, program: plan.program, cwd: resolve(rootReal, plan.cwd), env: { ...env, ...routeVars, TIMMY_SESSION_ID: id } });
+    // (a task goes in here and nowhere else: the plan, the record and the receipts hold its size and hash)
+    const started = plan.task ? plan.program.map((w) => (w === TASK_WORD ? String(req.task).trim() : w)) : plan.program;
+    ref = engine.open({ id, program: started, cwd: resolve(rootReal, plan.cwd), env: { ...env, ...routeVars, TIMMY_SESSION_ID: id } });
   } catch (e) {
     const why = firstLine(e);
     const receipt = sealEvent(root, opts, { event: 'open', plan, hash, status: 'failed', errorClass: 'exec', more: { env_names: routeNames } });

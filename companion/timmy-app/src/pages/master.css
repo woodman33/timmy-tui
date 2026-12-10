@@ -71,8 +71,12 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 .tx-master-input { width: 100%; box-sizing: border-box; resize: none; min-height: 40px; max-height: 180px; padding: 0; border: 0; background: none; color: var(--tx-master-text); font: inherit; line-height: 1.55; caret-color: var(--tx-master-green); }
 .tx-master-input:focus { outline: none; }
 .tx-master-input::placeholder { color: var(--tx-master-muted); }
-.tx-master-composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.tx-master-composer-row .ta-route { font-family: var(--tx-master-mono); color: var(--tx-master-muted); }
+.tx-master-composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+/* (R24 slice 4: on a narrow pane a long route pushed Send and Stop out of the pane, where nothing could press them: the
+   route gives way, cut with an ellipsis and whole in its title, and the button keeps its place) */
+.tx-master-composer > * { min-width: 0; }
+.tx-master-composer-row .ta-route { font-family: var(--tx-master-mono); color: var(--tx-master-muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-composer-row .ta-send { flex: none; }
 .tx-master-palette { max-height: min(46vh, 340px); overflow: auto; border: 1px solid var(--tx-master-line-strong); border-radius: 10px; background: var(--tx-master-ground); padding: 6px; display: grid; gap: 2px; }
 .tx-master-palette-k { margin: 2px 6px 4px; font-size: 10px; letter-spacing: .16em; color: var(--tx-master-muted); }
 .tx-master-option { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: 100%; text-align: left; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--tx-master-text); font: inherit; cursor: pointer; }
@@ -224,7 +228,7 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 .tx-dock-hint { max-width: 100%; margin: 0; padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--tx-master-amber) 55%, transparent);
   background: var(--tx-master-ground); color: var(--tx-master-text); font-size: 11.5px; }
 /* a narrow board: the glyphs alone (each button keeps its name for a screen reader and its title) */
-@container tx-dock (max-width: 656px) {
+@container tx-dock (max-width: 860px) {
   .tx-dock-label, .tx-dock-btn .ta-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tx-dock-btn { min-width: 38px; min-height: 38px; padding: 5px; }
   .tx-dock-zoom { display: none; }
@@ -237,6 +241,34 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
   caret-color: var(--tx-master-green); user-select: text; cursor: text; }
 .tx-master-note-text:focus { outline: none; box-shadow: inset 0 0 0 1px var(--tx-master-amber); }
 .tx-master-note-text::placeholder { color: var(--tx-master-muted); }
+
+/* ── round R24, slice 4: what a note grows. Brown is a branch (side work, outside the main workflow); green is an add (an
+   order in the main workflow), by the operator's order of 2026-12-09. Neither is a verification: every state is also said
+   in words on the node (DESIGN.md §10: a colour alone never says a result). */
+.tx-master-split, .tx-master-node { --tx-master-bark: #B97A45; --tx-master-leaf: #28C840; }
+.tx-dock-btn.is-add:not(:disabled), .tx-dock-btn.is-add:not(:disabled) .tx-dock-label { color: var(--tx-master-leaf, #28C840); }
+.tx-dock-btn.is-branch:not(:disabled), .tx-dock-btn.is-branch:not(:disabled) .tx-dock-label,
+.tx-dock-menu.is-branch .tx-dock-btn:not(:disabled), .tx-dock-menu.is-branch .tx-dock-btn:not(:disabled) .ta-tool-label { color: var(--tx-master-bark, #B97A45); }
+.tx-dock-menu.is-branch .tx-dock-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 60%, transparent); background: color-mix(in srgb, var(--tx-master-bark, #B97A45) 12%, transparent); }
+.tx-dock-sep.is-view { margin-left: 6px; }
+.tx-master-btn.is-add:not(:disabled) { border-color: color-mix(in srgb, var(--tx-master-leaf, #28C840) 70%, transparent); color: var(--tx-master-leaf, #28C840); }
+.tx-master-btn.is-add:hover:not(:disabled), .tx-master-btn.is-add:focus-visible { border-color: var(--tx-master-leaf, #28C840); background: color-mix(in srgb, var(--tx-master-leaf, #28C840) 12%, var(--tx-master-raised)); }
+.tx-master-btn.is-branch:not(:disabled) { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 70%, transparent); color: var(--tx-master-bark, #B97A45); }
+.tx-master-btn.is-branch:hover:not(:disabled), .tx-master-btn.is-branch:focus-visible { border-color: var(--tx-master-bark, #B97A45); background: color-mix(in srgb, var(--tx-master-bark, #B97A45) 12%, var(--tx-master-raised)); }
+.tx-master-note .tx-master-foot { flex-wrap: nowrap; gap: 5px; }
+.tx-master-note .tx-master-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-note-state { flex: none; margin: 0; padding: 4px 10px 6px; border-top: 1px solid var(--tx-master-line); font-family: var(--tx-master-mono); font-size: 10.5px; line-height: 1.35; color: var(--tx-master-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* an order: a green sticky. One that waits is dashed; one in the workflow is solid */
+.tx-master-note.is-order { border-color: var(--tx-master-leaf, #28C840); }
+.tx-master-note.is-order[data-order="queued"] { border-style: dashed; }
+.tx-master-note.is-order .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-leaf, #28C840) 22%, transparent), transparent 70%); }
+.tx-master-note.is-order .ta-node-kind, .tx-master-note.is-order .tx-master-note-state { color: var(--tx-master-leaf, #28C840); }
+.tx-master-note.is-order[data-order="failed"] .tx-master-note-state, .tx-master-note.is-order[data-order="refused"] .tx-master-note-state { color: var(--tx-master-red); }
+/* a note that was branched, and a note harvested from a terminal: bark */
+.tx-master-note.is-branched:not(.is-order), .tx-master-note.is-harvest:not(.is-order) { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 80%, var(--tx-master-line-strong)); }
+.tx-master-note.is-branched:not(.is-order) .ta-node-head, .tx-master-note.is-harvest:not(.is-order) .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-bark, #B97A45) 22%, transparent), transparent 70%); }
+.tx-master-note.is-branched:not(.is-order) .ta-node-kind, .tx-master-note.is-harvest:not(.is-order) .ta-node-kind { color: var(--tx-master-bark, #B97A45); }
 
 /* a narrow window: the chat over the board, each its own height */
 @media (max-width: 900px) {
