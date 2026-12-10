@@ -6,10 +6,8 @@
 // and their process seam (`alive`). Real in the last test: a browser companion in a process of its own (tests/fixtures/
 // h140-companion-child.mts), asked over HTTP with its token as its page asks it, then killed with SIGKILL, and the frame's
 // own process check (src/ops/process-proof.ts writerState, which reads ps).
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,6 +16,7 @@ import {
   CONNECTIONS_SCHEMA, SELF_NOTE_MS, SURFACE_LIVE_MS, buildWorkspaceFrame, noteAnswered, noteListening, readConnections, surfaceConnectionOf, writeConnections,
   type ProcessAlive,
 } from '../src/ops/workspace-frame.js';
+import { startCompanionChild } from './helpers/companion-child.js';
 
 let home: string;
 let project: string;
@@ -107,33 +106,14 @@ describe('the frame\'s cards and surfaces (FAKE observations; this process notes
   });
 });
 
-/** A port nothing listens on now. */
-const freePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.once('error', reject);
-  s.listen(0, '127.0.0.1', () => { const a = s.address(); const p = typeof a === 'object' && a ? a.port : 0; s.close(() => resolve(p)); });
-});
-const LOADER = createRequire(import.meta.url).resolve('tsx');
-const CHILD = join(import.meta.dirname, 'fixtures', 'h140-companion-child.mts');
-
-/** A real companion in its own process at the address the frame names; resolves with its first line (its token kept in memory). */
+/**
+ * A real companion in its own process at the address the frame names; resolves with its first line (its token kept in memory).
+ * (A port taken before the child listens is asked for again: tests/helpers/companion-child.ts.)
+ */
 async function companionChild(): Promise<{ child: ChildProcess; port: number; token: string; pid: number; exited: Promise<void> }> {
-  const port = await freePort();
-  env.TIMMY_COMPANION_PORT = String(port);
   env.TIMMY_REPO = project;
-  const child = spawn(process.execPath, ['--import', LOADER, CHILD], { cwd: project, env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-  children.push(child);
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-  let err = '';
-  child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; });
-  const line = await new Promise<string>((resolve, reject) => {
-    let out = '';
-    const timer = setTimeout(() => reject(new Error(`the companion child said nothing in 30 s: ${err.slice(-400)}`)), 30_000);
-    child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d; const i = out.indexOf('\n'); if (i >= 0) { clearTimeout(timer); resolve(out.slice(0, i)); } });
-    child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the companion child ended (${code}): ${err.slice(-400)}`)); });
-  });
-  const hello = JSON.parse(line) as { port: number; url: string; pid: number };
-  return { child, port: hello.port, token: /#t=([0-9a-f]{64})$/.exec(hello.url)![1], pid: hello.pid, exited };
+  const c = await startCompanionChild({ cwd: project, started: (ch) => children.push(ch), env: (port) => { env.TIMMY_COMPANION_PORT = String(port); return env as NodeJS.ProcessEnv; } });
+  return { child: c.child, port: c.hello.port, token: /#t=([0-9a-f]{64})$/.exec(c.hello.url)![1], pid: c.hello.pid, exited: c.exited };
 }
 
 describe('a real companion in a process of its own, killed with SIGKILL (the R5 review\'s claim c)', () => {

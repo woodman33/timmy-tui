@@ -15,13 +15,13 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closedPort, startFakeOllama, type FakeOllama } from './fixtures/fake-ollama-chat.js';
+import { startCompanionChild } from './helpers/companion-child.js';
 import { landWorkspace, openWorkspaceTab } from './helpers/companion-page-kit.js';
 import { sealTurn } from '../src/repl/seal.js';
 import { appendReceipt } from '../src/utils/receipts.js';
@@ -34,13 +34,7 @@ if (!browserPath) console.warn('companion-ollama-browser: no Chromium or Chrome 
 const LOADER = createRequire(import.meta.url).resolve('tsx');
 const REPO = join(import.meta.dirname, '..');
 const CLI = join(REPO, 'src', 'cli.ts');
-const CHILD = join(import.meta.dirname, 'fixtures', 'h140-companion-child.mts');
 const MODEL = 'fake-ollama:8b';
-const freePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.once('error', reject);
-  s.listen(0, '127.0.0.1', () => { const a = s.address(); const p = typeof a === 'object' && a ? a.port : 0; s.close(() => resolve(p)); });
-});
 
 /** One run of the dev CLI in a process of its own (async: the FAKE Ollama answers from this process while it runs). */
 function cli(args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; err: string }> {
@@ -89,26 +83,20 @@ describe.skipIf(!browserPath)('Ollama answering through a FAKE after a stopped c
     // FAKE: a workflow job's receipt sealed cancelled (no job ran): the job's word beside the turn's
     appendReceipt('runs', { kind: 'workflow', subject: 'workflow · FAKE.md › wait · cancelled', status: 'cancelled', policy: 'human-gated', project: 'FAKE-ollama-project', project_id: projectId(project) }, project);
 
-    const port = await freePort();
-    const env: NodeJS.ProcessEnv = {
-      HOME: box, PATH: '/usr/bin:/bin', TIMMY_HOME: home, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR ?? join(box, 'settings'),
-      TIMMY_REPO: project, TIMMY_COMPANION_PORT: String(port), TIMMY_STUDIO_URL: `http://127.0.0.1:${await closedPort()}`,
-    };
+    const studio = `http://127.0.0.1:${await closedPort()}`;
     const scrub = (t: string): string => t.split(box).join('<test folder>').split(ollama!.url).join('http://127.0.0.1:<FAKE Ollama port>');
     const save = (name: string, text: string): void => { if (process.env.TIMMY_CAPTURE_DIR) writeFileSync(join(process.env.TIMMY_CAPTURE_DIR, name), scrub(text)); };
 
-    // the companion, in a process of its own, at the address the frame names
-    const child = spawn(process.execPath, ['--import', LOADER, CHILD], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    children.push(child);
-    const hello = await new Promise<{ port: number; url: string; pid: number }>((resolve, reject) => {
-      let out = '';
-      let err = '';
-      const timer = setTimeout(() => reject(new Error(`the companion child said nothing in 30 s: ${err.slice(-400)}`)), 30_000);
-      child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; });
-      child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d; const i = out.indexOf('\n'); if (i >= 0) { clearTimeout(timer); resolve(JSON.parse(out.slice(0, i))); } });
-      child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the companion child ended (${code}): ${err.slice(-400)}`)); });
+    // the companion, in a process of its own, at the address the frame names (a port taken before it listens is asked for
+    // again: tests/helpers/companion-child.ts)
+    const { hello, env } = await startCompanionChild({
+      cwd: project, started: (c) => children.push(c),
+      env: (port) => ({
+        HOME: box, PATH: '/usr/bin:/bin', TIMMY_HOME: home, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR ?? join(box, 'settings'),
+        TIMMY_REPO: project, TIMMY_COMPANION_PORT: String(port), TIMMY_STUDIO_URL: studio,
+      }),
     });
-    expect(hello.port).toBe(port);
+    expect(String(hello.port)).toBe(env.TIMMY_COMPANION_PORT);
 
     // 1. /tools: Ollama's rung follows its HTTP route (the address the chat setup names), not a program on the PATH
     const toolsJson = await cli(['tools', 'ollama', '--json'], project, env);
