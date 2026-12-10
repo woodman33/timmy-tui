@@ -4,7 +4,7 @@ import { useFocus, panelMayAct } from '../hooks/useKeyDispatcher.js';
 import type { Agent } from '../../agent/core.js';
 import { PaneFocusContext } from '../components/PanelFrame.js';
 import { Card, SectionRule } from '../ui/index.js';
-import { saveConfig } from '../../utils/config.js';
+import { saveApiKey } from '../../utils/config.js';
 import { terminalLink } from '../../utils/hyperlink.js';
 import { getResponsiveLayout } from '../utils/responsive.js';
 import { theme } from '../theme.js';
@@ -23,7 +23,7 @@ export function SetupPanel({ agent }: SetupPanelProps) {
 
   // Generate OSC 8 hyperlinked buttons
   const oauthLink = terminalLink('Get API Key / OAuth Link', 'https://openrouter.ai/keys');
-  const stripeLink = terminalLink('Subscribe to Premium Edge (Stripe)', 'https://checkout.stripe.com/pay/timmy-tui-premium');
+  const stripeLink = terminalLink('Subscribe to Premium Edge (Stripe)', 'https://checkout.stripe.com/pay/timmy-tui-premium'); // @private-line commerce: the checkout link
 
   const __focus = useFocus();
   useInput((char, key) => {
@@ -43,8 +43,8 @@ export function SetupPanel({ agent }: SetupPanelProps) {
       }
 
       try {
-        // Save the key permanently in Conf store
-        saveConfig({ apiKey: trimmedKey });
+        // Save the key the user typed, on purpose, in providers.json in the Timmy home (0600)
+        saveApiKey(trimmedKey);
 
         // Dynamically update the active agent client
         agent.updateApiKey(trimmedKey);
@@ -89,14 +89,15 @@ export function SetupPanel({ agent }: SetupPanelProps) {
       </Box>
       <Box flexDirection="column">
         <Text color={theme.textSecondary}>
-          Click the interactive terminal links below to link your account or upgrade:
+          Click the interactive terminal links below to link your account:
         </Text>
         <Box marginTop={1} flexDirection="column">
           <Text color={theme.accent}>{oauthLink}</Text>
-          <Text color={theme.accent}>{stripeLink}</Text>
+          <Text color={theme.accent}>{stripeLink}</Text>{/* @private-line commerce */}
         </Box>
       </Box>
 
+      {/* @private-begin commerce: the tiers and their prices (the public source shows none) */}
       {/* Pricing / Capabilities Tier Cards */}
       <Box marginTop={1}>
         <SectionRule label="tiers" />
@@ -128,6 +129,7 @@ export function SetupPanel({ agent }: SetupPanelProps) {
           <Text color={theme.textPrimary}>- Vectorize RAG Context Memory</Text>
         </Box>
       </Box>
+      {/* @private-end */}
 
       {/* Interactive API Key Input Console */}
       <Box marginTop={1}>

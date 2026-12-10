@@ -2,7 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { Agent } from '../../agent/core.js';
 import type { AgentConfig } from '../../types/index.js';
 import { redactTelemetryPayload, safeStringify } from '../../utils/redact.js';
-import { edgeUrlOrNull, isPlaceholder, EDGE_INERT_LINE, operatorLabel } from '../../utils/edge-host.js';
+import { edgeUrlOrNull, isPlaceholder, operatorLabel } from '../../utils/edge-host.js';
+
+/**
+ * R4 (H98, journey-2): run events go to a worker only when the operator names one for this run (TIMMY_TELEMETRY_URL, or the
+ * config's telemetryUrl). This bridge runs only in the legacy v1 shell (TIMMY_SHELL=v1); the monitor and the REPL send no
+ * run events anywhere, so the setup no longer offers "also your worker" (it promised a send that never happened there),
+ * and a configured edge host alone sends nothing.
+ */
+export function logsGoToWorker(): boolean {
+  return false;
+}
 import type {
   TelemetryStatus,
   TelemetryPriority,
@@ -84,12 +94,16 @@ export function useTelemetryBridge({
   useEffect(() => { receiptUrlRef.current = activeReceiptUrl; }, [activeReceiptUrl]);
   useEffect(() => { queueRef.current = queue; }, [queue]);
 
+  // R4 (H98): read once per monitor: whether run events go to the edge host without an explicit address (they do not)
+  const toWorker = useRef<boolean | null>(null);
   // Resolve telemetry endpoint URL by priority (hosts-j4t1: the edge host is
   // a config read; an inert placeholder in a stored manifest re-resolves here)
   const resolveEndpoint = (): string => {
     if (config.telemetryUrl && !isPlaceholder(config.telemetryUrl)) return config.telemetryUrl;
     if (process.env.TIMMY_TELEMETRY_URL === 'off') return '';
     if (process.env.TIMMY_TELEMETRY_URL && !isPlaceholder(process.env.TIMMY_TELEMETRY_URL)) return process.env.TIMMY_TELEMETRY_URL;
+    if (toWorker.current === null) toWorker.current = logsGoToWorker();
+    if (!toWorker.current) return '';
     return edgeUrlOrNull() ?? '';
   };
 
@@ -112,10 +126,9 @@ export function useTelemetryBridge({
   const lastDrainAtRef = useRef(0);
 
   const drainOfflineSpool = async (endpoint: string) => {
-    if (!endpoint || isPlaceholder(endpoint)) {
-      console.error(EDGE_INERT_LINE);
-      return;
-    }
+    // C-11: nothing is written to the terminal from inside the full-screen app (this line printed
+    // over the frame); an unresolved edge host keeps telemetry local, and `timmy doctor` says why.
+    if (!endpoint || isPlaceholder(endpoint)) return;
     try {
       if (!endpoint) return; // telemetry disabled
       if (Date.now() - lastDrainAtRef.current < 10000) return; // throttle: max 1 drain/10s
@@ -162,6 +175,7 @@ export function useTelemetryBridge({
 
       if (sent > 0) {
         try {
+          fs.mkdirSync(path.join(process.cwd(), 'logs'), { recursive: true });
           fs.appendFileSync(
             path.join(process.cwd(), 'logs', 'agent-events.log'),
             `[${new Date().toISOString()}] Telemetry spool drain: ${sent} offline events replayed, ${remaining.length} remaining\n`,
@@ -231,8 +245,7 @@ export function useTelemetryBridge({
     setTelemetryStatus('syncing');
     const endpoint = resolveEndpoint();
     if (!endpoint) {
-      // unresolved edge host is inert: one legible line, telemetry stays local
-      if (process.env.TIMMY_TELEMETRY_URL !== 'off') console.error(EDGE_INERT_LINE);
+      // unresolved edge host is inert: telemetry stays local (status: offline; `timmy doctor` names it)
       setTelemetryStatus('offline');
       return;
     }
@@ -268,6 +281,7 @@ export function useTelemetryBridge({
         // Safe telemetry event logging
         const logFilePath = path.join(process.cwd(), 'logs', 'agent-events.log');
         try {
+          fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
           fs.appendFileSync(logFilePath, `[${new Date().toISOString()}] Telemetry sync: Endpoint=${endpoint}/telemetry Event=${item.event} Status=${res.ok ? 'SUCCESS' : 'FAILED'} HTTP_Status=${res.status}\n`, 'utf8');
         } catch {
           // ignore
@@ -282,6 +296,7 @@ export function useTelemetryBridge({
         // Safe telemetry error logging
         const logFilePath = path.join(process.cwd(), 'logs', 'agent-events.log');
         try {
+          fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
           fs.appendFileSync(logFilePath, `[${new Date().toISOString()}] Telemetry sync: Endpoint=${endpoint}/telemetry Event=${item.event} Status=ERROR Error=${errMsg}\n`, 'utf8');
         } catch {
           // ignore

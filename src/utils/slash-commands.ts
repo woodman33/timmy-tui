@@ -27,7 +27,10 @@ import { locateGenAgent, buildGenAgentArgs, launchDetached } from './genbridge.j
 import { BRAND } from './brand.js';
 import { loadTemplate, listTemplates } from './templates.js';
 import { renderStudioComposition } from './studio-composition.js';
-import { writeDashboard, ensureDashServer, dashUrl, probeUrl } from './dash.js';
+import { writeDashboard, ensureDashServer, dashUrl, probeUrl, whenDashNotFine, DASH_PORT } from './dash.js';
+// R4 (H98): the storyboard is served by Timmy's own dashboard server (127.0.0.1 only); /studio and /setup say exactly how
+import { studioAddress } from './dash-server.js';
+import { MONITOR_SETUP_WORDS, MONITOR_STUDIO_WORDS } from '../setup/surfaces.js';
 import { aggregateGenerations, parseCostFromLog } from './generations.js';
 import { loadOrgConfig, exportSession } from './sessionstore.js';
 import { initProject, listProjects, readProject, saveProject, addGenToProject, addRefToProject, renderProjectSite, addCastToProject, castPromptBlock, renderBlockingSvg, renderRightsLog } from './projects.js';
@@ -48,6 +51,36 @@ import { detectHf, hfPushTraining } from './huggingface.js';
 import { ensureProjectTree, appendChatThread, syncLaneLogs, exportTraining, renderProjectIndex, writePromptRecord } from './projecttree.js';
 import { shareFile, demoTerminal } from './share.js';
 import { fetchWx, wxSheetLine, wxLightLine } from './weather.js';
+import { providerStatusWords } from '../tui/provider-status.js';
+import { readCatalogCache } from '../models/catalog.js';
+import { modelPrice } from '../agent/model-price.js';
+
+/** R11 (H169; the operator's order of 2026-10-23): `/model fallback` switches to nothing. */
+export const NO_FALLBACK_MODEL_WORDS = 'No fallback model: a model nobody chose is never asked in place of the one you chose. /model use <model_id> chooses one; /models lists the catalog this computer keeps.';
+
+/**
+ * R11 Phase 2 (H169, item b): the words of `/models`: the OpenRouter catalog this computer keeps (never a list typed into the
+ * code), free models first (up to ten, with their context), then how many more, the chosen model (none until one is), and
+ * how to refresh. With no catalog at all it says so. No key is needed to read the kept catalog; a refresh fetches it (free).
+ */
+export function modelsCommandWords(agent: { getModel?: () => string } | null | undefined, env: Record<string, string | undefined> = process.env): string {
+  const chosen = String(agent?.getModel?.() ?? '').trim();
+  const chosenLine = chosen ? `Chosen for the next turn: ${chosen}.` : 'No model is chosen: nothing is sent until one is (/model use <model_id>).';
+  const kept = (() => { try { return readCatalogCache(env); } catch { return null; } })();
+  if (!kept) return `No model list: this computer keeps no OpenRouter catalog. \`timmy models --refresh\` fetches it (free, no key needed).\n${chosenLine}`;
+  const date = kept.cache.fetchedAt.slice(0, 10);
+  const ids = kept.cache.models.map((m) => m.id);
+  const free = ids.filter((id) => modelPrice(id, kept.cache).free === true).sort();
+  const shown = free.slice(0, 10);
+  const lines = [
+    `OpenRouter catalog this computer keeps (${kept.kind === 'fetched' ? 'fetched' : 'shipped with Timmy'}, of ${date}): ${ids.length} models, ${free.length} free.`,
+    ...(shown.length ? ['Free (the catalog says $0):', ...shown.map((id) => `• ${id}`)] : ['No free model is listed.']),
+    ...(free.length > shown.length ? [`… and ${free.length - shown.length} more free; \`timmy models\` lists them all, with prices.`] : ['`timmy models` lists every model with its price.']),
+    chosenLine,
+    'Use `/model use <model_id>` to choose; `timmy models --refresh` fetches the current catalog (free).',
+  ];
+  return lines.join('\n');
+}
 
 
 export interface SlashCommand {
@@ -81,16 +114,10 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   {
     command: '/models',
     description: 'List all configured/catalog models',
-    execute: (_, agent) => {
-      const catalogList = [
-        'anthropic/claude-opus-4.7',
-        'google/gemini-3.5-flash',
-        'openai/gpt-5.5',
-        'minimax/minimax-m3',
-        'qwen/qwen3.7-max'
-      ];
-      return `Configured/Catalog Models:\n` + catalogList.map(m => `• ${m}`).join('\n') + `\n\nUse \`/model use <model_id>\` to switch active model.`;
-    }
+    // R11 Phase 2 (H169, item b): the list was five paid names typed into the code; now it reads the OpenRouter catalog this
+    // computer keeps (src/models/catalog.ts readCatalogCache: fetched by `timmy models --refresh`, else the one shipped with
+    // Timmy), free models first, and says which model is chosen (none until one is)
+    execute: (_, agent) => modelsCommandWords(agent)
   },
   {
     command: '/workspace',
@@ -114,6 +141,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       if (state && state.clearHistory) state.clearHistory();
     }
   },
+  // @private-begin commerce: the subscribe command, its tiers and its checkout link (the public source has none)
   {
     command: '/subscribe',
     description: 'Subscribe to Premium Edge Memory & Private VPS Sandboxes (Stripe)',
@@ -122,6 +150,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       return `💳 Premium Edge Storage Tiers:\n- Pro ($5/mo): Persistent edge Durable Object sync\n- Ultra Pro ($45/mo): Private dedicated VPS droplet & vectorized RAG context memory\n\n${link}`;
     }
   },
+  // @private-end
   {
     command: '/exit',
     description: 'Cleanly exit the TUI application',
@@ -138,7 +167,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       const sub = parts[0].toLowerCase();
       
       if (sub === 'current' || !sub) {
-        return `Currently selected model: ${agent.getModel()}\nHealth status: ${agent.modelHealthStatus || 'UNTESTED'}`;
+        // R4 (H87): nothing checks the model at start; the status says so, and how to check it
+        return `Currently selected model: ${agent.getModel()}\n${providerStatusWords({ hasKey: agent.hasModelKey?.(), status: agent.modelHealthStatus, error: agent.lastHealthError })}`;
       } else if (sub === 'test') {
         const currentModel = agent.getModel();
         agent.testModelHealth(currentModel).then((res: any) => {
@@ -165,11 +195,9 @@ export const SLASH_COMMANDS: SlashCommand[] = [
           return `Successfully set model to: ${modelId}`;
         }
       } else if (sub === 'fallback') {
-        const fallback = 'google/gemini-3.5-flash';
-        if (state && state.switchModel) {
-          state.switchModel(fallback);
-          return `Selected fallback model: ${fallback}`;
-        }
+        // R11 (H169; the operator's order of 2026-10-23): there is no fallback model: a model nobody chose is never asked.
+        // Nothing is switched.
+        return NO_FALLBACK_MODEL_WORDS;
       } else {
         return 'Usage: /model [current|test|use <model_id>|fallback]';
       }
@@ -240,14 +268,16 @@ export const SLASH_COMMANDS: SlashCommand[] = [
         }
       } else if (sub === 'list') {
         if (agent && agent.tmuxSessions) {
-          return `Active CLI Sessions:\n` + agent.tmuxSessions.map((s: any) => `[${s.id}] ${s.name} (${s.model}) — Mem: ${s.memory}, Cost: $${s.cost.toFixed(4)}`).join('\n');
+          // R11 Phase 2 (H169, item b): a lane's model is a label; a lane without one says so (nothing here runs a model)
+          return `CLI sessions (memory and cost are not measured):\n` + agent.tmuxSessions.map((s: any) => `[${s.id}] ${s.name} (${s.model ? `label: ${s.model}` : 'no model named'})`).join('\n');
         }
       } else if (sub === 'add') {
         const name = parts[1] || 'AgentPane';
-        const model = parts[2] || 'claude-opus-4.7';
+        // R11 Phase 2 (H169, item b): no model is named for a lane unless the command names one (a label; nothing runs it)
+        const model = parts[2] || '';
         if (agent && agent.addTmuxSession) {
           agent.addTmuxSession(name, model);
-          return `Successfully spawned background TMUX session: "${name}" running model ${model}`;
+          return `Successfully spawned background TMUX session: "${name}"${model ? ` with the model label ${model}` : ' (no model named)'}`;
         }
       } else if (sub === 'kill') {
         const id = parts[1];
@@ -495,7 +525,6 @@ ${boldBlue}Response Status Codes:${reset}
  * @title TIMMY Generated Visual Component
  * @inventedBy the TIMMY project
  * @engine Version 1.0 (Founder Demo Console)
- * @hash SHA256-WilliamMeldmanStamp
  */
 import React from 'react';
 
@@ -553,7 +582,7 @@ export default function DemoDashboard() {
 
       return `${boldMagenta}📊 TIMMY CLIENT TELEMETRY OBSERVATIONS${reset}\n` +
              `${dim}Creator:${reset}    the TIMMY project (Attribution Stamp Sealed)\n` +
-             `${dim}License:${reset}    Founder Terminal Demo Console ($499 Pack)\n` +
+             `${dim}License:${reset}    Founder Terminal Demo Console ($499 Pack)\n` + // @private-line commerce: a price
              `${dim}API Spend:${reset}  $${totalSpent.toFixed(5)} USD\n` +
              `${dim}Active IP:${reset}  127.0.0.1 (Local CDP Pipeline)\n` +
              `${dim}Subprocess:${reset} Active daemon thread listening on port 3001`;
@@ -609,9 +638,30 @@ export default function DemoDashboard() {
     }
   },
   {
+    // R4 (H98): `/studio` is Timmy Studio (Timmy Canvas, the tldraw workspace), as in the REPL; the monitor cannot give its page
+    // the one-time grant the REPL's /canvas open mints, so it says exactly how. The HyperFrames storyboard it used to make is
+    // /storyboard now.
     command: '/studio',
-    description: 'TIMMY Studios — seed a HyperFrames composition from a Slate template, preview in carbonyl',
-    usage: '/studio [--template <name>] <idea>',
+    description: 'Timmy Studio (the tldraw workspace): opens from the REPL with /studio; a storyboard is /storyboard',
+    usage: '/studio',
+    execute: (args) => (args.trim()
+      ? `${MONITOR_STUDIO_WORDS}\n• /studio <idea> made a HyperFrames storyboard; that is /storyboard ${args.trim()} now.`
+      : MONITOR_STUDIO_WORDS)
+  },
+  {
+    // R4 (H98): the guided setup asks in a terminal (src/setup): the monitor says how
+    command: '/setup',
+    description: 'The guided setup (timmy init asks what has no answer)',
+    usage: '/setup',
+    execute: () => MONITOR_SETUP_WORDS
+  },
+  {
+    // R4 (H98): the HyperFrames storyboard (the old /studio <idea>), its preview served by Timmy's own dashboard server on
+    // 127.0.0.1 only (src/utils/dash-server.ts: this folder's studio/ and nothing else of it). It was `python3 -m
+    // http.server`, which listens on every network address of the computer.
+    command: '/storyboard',
+    description: `${BRAND.studios} storyboard — seed a HyperFrames composition from a Slate template, preview on 127.0.0.1`,
+    usage: '/storyboard [--template <name>] <idea>',
     execute: (args, agent, state) => {
       let restArgs = args.trim();
       let templateName = 'storyboard';
@@ -621,9 +671,10 @@ export default function DemoDashboard() {
         restArgs = tMatch[2].trim();
       }
       const brief = restArgs;
-      if (!brief) return 'Usage: /studio [--template <name>] <idea>  — templates live in studio/templates/ (any agent may author one)';
+      if (!brief) return 'Usage: /storyboard [--template <name>] <idea>  — templates live in studio/templates/ (any agent may author one)';
+      const cwd = process.cwd();
       const slugId = brief.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'untitled';
-      const dir = join(process.cwd(), 'studio', slugId);
+      const dir = join(cwd, 'studio', slugId);
       mkdirSync(dir, { recursive: true });
       const compId = `timmy-${slugId}`;
       const template = loadTemplate(templateName, brief);
@@ -635,15 +686,11 @@ export default function DemoDashboard() {
         `# ${BRAND.studios} storyboard — ${slugId}\n\nBrief: ${brief}\nTemplate: ${template.name} (${template.source})\n\n` +
         beats.map(b => `- ${b.at}s–${b.at + b.dur}s [${b.label}] ${b.text}`).join('\n') +
         `\n\nRender: \`npx hyperframes render studio/${slugId}\`\n`, 'utf8');
-      const port = 4173 + (crypto.createHash('sha256').update(slugId).digest().readUInt16BE(0) % 100);
-      try {
-        const child = spawn('python3', ['-m', 'http.server', String(port), '--directory', dir], { detached: true, stdio: 'ignore' });
-        child.unref();
-      } catch {
-        // preview server is best-effort
-      }
-      const url = `http://localhost:${port}/`;
-      let lane = 'carbonyl not on PATH — open the preview URL in the companion or any browser (github.com/fathyb/carbonyl)';
+      // Timmy's dashboard server, on 127.0.0.1 only; what it could not do is said once it has tried
+      const dash = ensureDashServer(cwd);
+      if (agent?.emit) whenDashNotFine(dash, (words) => agent.emit('message:user' as any, { role: 'assistant', content: `⚙️ **[SYSTEM]** dashboard server: ${words}`, timestamp: Date.now() }));
+      const url = `http://127.0.0.1:${DASH_PORT}${studioAddress(cwd, join(dir, 'index.html')) ?? `/studio/${slugId}/index.html`}`;
+      let lane = 'carbonyl not on PATH — open the preview URL in the companion or any browser on this computer (github.com/fathyb/carbonyl)';
       try {
         execSync('command -v carbonyl', { stdio: 'ignore' });
         if (agent && agent.addBrowserPane) {
@@ -655,8 +702,8 @@ export default function DemoDashboard() {
       }
       if (agent && agent.emit) {
         agent.emit('run.created', {
-          runId: `run_studio_${Date.now().toString(36)}`,
-          source: 'timmy-studio',
+          runId: `run_storyboard_${Date.now().toString(36)}`,
+          source: 'timmy-storyboard',
           prompt_hash: 'sha256_' + crypto.createHash('sha256').update(brief).digest('hex'),
           timestamp: Date.now()
         });
@@ -666,11 +713,11 @@ export default function DemoDashboard() {
       if (state && state.send) {
         state.send(`🎬 ${BRAND.studios.toUpperCase()} brief: "${brief}" (template: ${template.name}). Propose a tighter beat sheet for this template's beats (seconds + on-screen text, ${total}s total).`);
       }
-      return `🎬 ${BRAND.studios.toUpperCase()} — "${brief}"\n` +
+      return `🎬 ${BRAND.studios.toUpperCase()} STORYBOARD — "${brief}"\n` +
              `• composition: studio/${slugId}/index.html (${total}s · ${beats.length} beats)\n` +
              `• template:    ${BRAND.slate} "${template.name}" (${template.source}) — author new ones in studio/templates/\n` +
              `• storyboard:  studio/${slugId}/STORYBOARD.md\n` +
-             `• preview:     ${url}\n` +
+             `• preview:     ${url} (server ${dash.words})\n` +
              `• lane:        ${lane}\n` +
              `• render:      npx hyperframes render studio/${slugId}\n` +
              `• receipt:     not created by this seed; run event emitted when an agent is attached`;
@@ -857,7 +904,9 @@ export default function DemoDashboard() {
     execute: (_, agent) => {
       const cwd = process.cwd();
       writeDashboard(cwd);
-      const serverUp = ensureDashServer(cwd);
+      // R4 (H97): Timmy's own server, on 127.0.0.1 only; what it could not do is said once it has tried
+      const dash = ensureDashServer(cwd);
+      if (agent?.emit) whenDashNotFine(dash, (words) => agent.emit('message:user' as any, { role: 'assistant', content: `⚙️ **[SYSTEM]** dashboard server: ${words}`, timestamp: Date.now() }));
       const slateUrl = process.env.TIMMY_SLATE_URL || 'http://127.0.0.1:5173/';
       const slateUp = probeUrl(slateUrl);
       let hasCarbonyl = false;
@@ -865,7 +914,7 @@ export default function DemoDashboard() {
       const panes: Array<[string, string]> = [[`${BRAND.studios} dashboard`, dashUrl()]];
       if (slateUp) panes.push([`${BRAND.slate} (tldraw)`, slateUrl]);
       if (!hasCarbonyl || !agent || !agent.addBrowserPane) {
-        return `🖥️  ${BRAND.studios.toUpperCase()} PANES\n• dashboard: ${dashUrl()} (server ${serverUp ? 'up' : 'FAILED'})\n• slate:     ${slateUp ? slateUrl : 'not detected — start your tldraw dev server or set TIMMY_SLATE_URL'}\n• carbonyl not on PATH — open the URLs in any browser`;
+        return `🖥️  ${BRAND.studios.toUpperCase()} PANES\n• dashboard: ${dashUrl()} (server ${dash.words})\n• slate:     ${slateUp ? slateUrl : 'not detected — start your tldraw dev server or set TIMMY_SLATE_URL'}\n• carbonyl not on PATH — open the URLs in any browser`;
       }
       const opened = panes.map(([label, url]) => { agent.addBrowserPane(url); return `${label} → ${url}`; });
       return `🖥️  ${BRAND.studios.toUpperCase()} PANES — ${opened.length} carbonyl lane${opened.length === 1 ? '' : 's'}\n• ${opened.join('\n• ')}\n` +
@@ -897,7 +946,7 @@ export default function DemoDashboard() {
       if (!name) {
         return `📐 ${BRAND.slate.toUpperCase()} TEMPLATES: ${all.join(', ') || '(none yet)'}\n` +
                `• schema: {"name","total","beats":[{"at","dur","label","text"}]} — "{brief}" interpolates\n` +
-               `• any agent authors one per workflow: write studio/templates/<name>.json, then /studio --template <name> <idea>`;
+               `• any agent authors one per workflow: write studio/templates/<name>.json, then /storyboard --template <name> <idea>`;
       }
       const t = loadTemplate(name, '{brief}');
       return `📐 ${BRAND.slate} template "${t.name}" (${t.source}, ${t.total}s)\n` +
@@ -1082,7 +1131,7 @@ export default function DemoDashboard() {
             return `  ${id}`;
           }
         });
-        return `🗂 SLATE BOARDS (basic seeds in-repo)\n${lines.join('\n')}\n• full 62-board gallery + W1–W9 loadouts live in the private sceneforge tree`;
+        return `🗂 SLATE BOARDS (basic seeds in-repo)\n${lines.join('\n')}\n• the larger gallery and the W1–W9 loadouts are not part of this repository`;
       } catch {
         return '🗂 no templates/boards/INDEX.json in this checkout';
       }
@@ -1096,12 +1145,12 @@ export default function DemoDashboard() {
       const [sub, name] = args.trim().split(/\s+/);
       if (sub === 'install' && name) {
         const p = installMarketTemplate(name);
-        return p ? `🏪 installed → ${p}\n• use it: /studio --template ${name} <idea> · or Enter on it in SLATE` : `× not in the market — /market lists what's available`;
+        return p ? `🏪 installed → ${p}\n• use it: /storyboard --template ${name} <idea> · or Enter on it in SLATE` : `× not in the market — /market lists what's available`;
       }
       const rows = listMarket();
       return `🏪 TEMPLATE MARKET — ${rows.filter(r => r.installed).length}/${rows.length} installed\n` +
         rows.map(r => `• ${r.installed ? '✓' : '○'} ${r.name.padEnd(18)} ${r.blurb}`).join('\n') +
-        `\n• /market install <name> — hosted store later (paid tier), curated bundles now`;
+        `\n• /market install <name> — curated bundles`;
     }
   },
   {
@@ -1280,10 +1329,12 @@ export default function DemoDashboard() {
       if (!name) return 'Usage: /publish <project>';
       const sitePath = renderProjectSite(name);
       if (!sitePath) return `× no project "${name}" — /project ${name} first`;
-      ensureDashServer();
+      // R4 (H97): Timmy's own server, on 127.0.0.1 only; what it could not do is said once it has tried
+      const dash = ensureDashServer();
+      if (agent?.emit) whenDashNotFine(dash, (words) => agent.emit('message:user' as any, { role: 'assistant', content: `⚙️ **[SYSTEM]** dashboard server: ${words}`, timestamp: Date.now() }));
       const url = `http://127.0.0.1:4273/studio/${name}/site/index.html`;
       if (agent && (agent as any).addBrowserPane) (agent as any).addBrowserPane(url);
-      return `🌐 published → ${url}\n• production: open ${sitePath} with Instatic / Paper\n• page carries the receipt footer — provable by construction`;
+      return `🌐 published → ${url}\n• server: ${dash.words}\n• production: open ${sitePath} with Instatic / Paper\n• page carries the receipt footer — provable by construction`;
     }
   },
   {
@@ -1402,7 +1453,7 @@ export default function DemoDashboard() {
   },
   {
     command: '/verify',
-    description: 'Walk the receipt chains — prove nothing was tampered with (the trust spine)',
+    description: 'Walk the receipt chains: each prev_hash link and body hash (tamper-evident; the signature is checked per receipt by /op)',
     usage: '/verify',
     execute: () => {
       const streams = ['gens', 'harness', 'runs', 'exports'];
@@ -1413,7 +1464,7 @@ export default function DemoDashboard() {
           : `× ${s.padEnd(9)} BROKEN at ${r.brokenAt} — ${r.reason}`;
       });
       const allOk = streams.every(s => verifyChain(s).ok);
-      return `🔐 RECEIPT VERIFICATION — ${allOk ? 'all chains intact' : 'TAMPER DETECTED'}\n${lines.join('\n')}\n• schema v1 · sha256 body hash + prev_hash link · cosign checkpoints next`;
+      return `🔐 RECEIPT VERIFICATION — ${allOk ? 'all chains intact' : 'TAMPER DETECTED'}\n${lines.join('\n')}\n• schema v1 · sha256 body hash + prev_hash link · no cosign or external anchor yet (planned)`;
     }
   },
   {
@@ -1510,7 +1561,7 @@ export default function DemoDashboard() {
              `  /workspace    — Switch to the tmux Workspace IDE\n\n` +
              `${boldGreen}☁️  CLOUDFLARE EDGE & CORE OPERATIONS${reset}\n` +
              `  /tmux <sub..> — Cluster control (toggle, list, add, kill)\n` +
-             `  /subscribe    — Inspect premium Edge memory DO tiers\n` +
+             `  /subscribe    — Inspect premium Edge memory DO tiers\n` + // @private-line commerce: the command is private too
              `  /observe      — Inspect active session telemetry & API cost stats\n\n` +
              `${boldMagenta}🛠️  BROWSER & SWARM SIMULATION TOOLS${reset}\n` +
              `  /browser <u..>— Launch agent-browser headless CDP session\n` +
@@ -1523,7 +1574,9 @@ export default function DemoDashboard() {
              `${boldMagenta}● HARNESS, STUDIOS & STATS${reset}\n` +
              `  /refine <k> <t> :: <c> — Small evidence-backed harness update (sealed)\n` +
              `  /harness [kind] — Inspect continual-harness state & refinements\n` +
-             `  /studio <idea>  — Seed HyperFrames comp + carbonyl preview lane\n` +
+             `  /storyboard <i> — HyperFrames storyboard, preview on 127.0.0.1\n` +
+             `  /studio         — Timmy Studio: opens from the REPL (/studio there)\n` +
+             `  /setup          — The guided setup: timmy init, in a terminal\n` +
              `  /stats          — Session analytics from our own logs\n\n` +
              `${boldMagenta}🎬 GENERATION FABRIC (recursive · async)${reset}\n` +
              `  /providers [k]  — Fleet registry (openrouter/venice/wavespeed/local/cloud)\n` +
@@ -1553,7 +1606,7 @@ export default function DemoDashboard() {
              `  /porter [cmd]   — TIMMY Porter: strict MCP→CLI gateway (status/caps/job)\n` +
              `  /remotion <p>   — Export Slate beats as a Remotion composition scaffold\n` +
              `  /profiles       — Write Nickel lane profiles + CUE Slate schema\n` +
-             `  /verify         — Walk receipt chains · prove nothing tampered\n` +
+             `  /verify         — Walk receipt chains: links and body hashes (tamper-evident)\n` +
              `  /eval           — Trajectory eval: receipts → cost σ/failures/denials\n` +
              `  /iceberg        — Condense all knowledge into the context funnel\n` +
              `  /recall <q>     — Funnel retrieval: enter closest, descend ≤2, stop early\n\n` +
@@ -1655,9 +1708,10 @@ async function runAgentProofTask(prompt: string, agent: any) {
   let provider = 'local-mock';
   
   const apiKey = agent.config?.apiKey || process.env.OPENROUTER_API_KEY;
-  const model = agent.config?.model || 'google/gemini-2.5-flash';
+  // R11 (H169): the chosen model, or none: with none chosen nothing is sent to OpenRouter (a model nobody chose is never asked)
+  const model = String(agent.config?.model || '');
   
-  if (apiKey && !apiKey.startsWith('paste_your') && process.env.TIMMY_TESTING !== 'true') {
+  if (apiKey && model && !apiKey.startsWith('paste_your') && process.env.TIMMY_TESTING !== 'true') {
     provider = 'openrouter';
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 2000);

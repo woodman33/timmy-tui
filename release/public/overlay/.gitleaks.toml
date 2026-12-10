@@ -1,0 +1,13 @@
+# gitleaks settings: the default rules, unchanged.
+#
+# The single exemption is the privacy scanner's negative-control fixture. It is fake secrets on purpose, so a scan of
+# the tree or its history must skip it, while `timmy privacy fixture` asserts separately that Timmy's own rules still
+# trip on it.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "the must-fail fixture is a deliberate negative control (asserted by `timmy privacy fixture`)"
+paths = [
+  '''^lanes/privacy/fixtures/must-fail\.txt$''',
+]

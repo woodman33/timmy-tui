@@ -1,0 +1,41 @@
+# what a build makes
+node_modules/
+dist/
+
+# your own keys and settings: never commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.p8
+*.p12
+id_rsa*
+id_ed25519*
+
+# what Timmy writes while it runs (sessions, runs, receipts, logs)
+.timmy/
+.projects/
+.sessions/
+.runs/
+.generations/
+.simulations/
+.snapshots/
+logs/
+receipts/
+*.log
+*.receipt.json
+*.receipt.jsonl
+
+# your own machines: the node registry is yours, not the repository's
+fleet/nodes.json
+
+# tools and the system
+.wrangler/
+.vercel/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

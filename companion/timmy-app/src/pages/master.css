@@ -1,0 +1,354 @@
+/* Round R23 (the operator's order of 2026-12-09): the Master page's own sheet (tx-master-*). The two panes are terminals in
+   spirit, so they take Timmy's Homebrew look (src/theme/tokens.ts HOMEBREW: black and charcoal grounds, readable off-white,
+   the Homebrew green for the prompt and for what was observed live, amber for focus and the primary next step), in Monaspace
+   Argon where the computer has it. The hex beside each variable is its fallback; outcome words stay words, so colour alone
+   never says a thing was verified. Everything else (edges, elevation, the rail) is the shell's own (--ta-*, --timmy-ui-*). */
+.tx-master-split, .tx-master-node {
+  --tx-master-ground: var(--timmy-ui-term-ground, #000000);
+  --tx-master-surface: var(--timmy-ui-term-surface, #070707);
+  --tx-master-raised: var(--timmy-ui-term-raised, #101010);
+  --tx-master-line: var(--timmy-ui-term-line, #333333);
+  --tx-master-line-strong: var(--timmy-ui-term-line-strong, #444444);
+  --tx-master-text: var(--timmy-ui-term-text, #F2EFE9);
+  --tx-master-muted: var(--timmy-ui-term-muted, #8E8E93);
+  --tx-master-green: var(--timmy-ui-term-live, #28FE14);
+  --tx-master-green-dim: var(--timmy-ui-term-live-dim, #00D700);
+  --tx-master-amber: var(--timmy-ui-term-focus, #FFB000);
+  --tx-master-red: var(--timmy-ui-term-remove, #FF5F56);
+  --tx-master-blue: var(--timmy-ui-term-blue, #6CA8FF);
+  --tx-master-mono: var(--timmy-ui-font-mono, "Monaspace Argon", ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+}
+
+.ta-page[data-page="master"] .ta-work { gap: 0; }
+.tx-master-split { flex: 1 1 auto; min-height: 0; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); }
+.tx-master-divider { cursor: col-resize; position: relative; touch-action: none; }
+.tx-master-divider::after { content: ""; position: absolute; top: 12px; bottom: 12px; left: 4px; width: 2px; border-radius: 2px; background: var(--tx-master-line); transition: background .12s; }
+.tx-master-divider:hover::after, .tx-master-divider:active::after { background: var(--tx-master-amber); }
+
+/* ── the left pane: the agent's chat as a REPL ── */
+.tx-master-repl { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--tx-master-line); overflow: hidden;
+  background: var(--tx-master-ground); color: var(--tx-master-text); font-family: var(--tx-master-mono); font-size: 13px; line-height: 1.55; }
+.tx-master-lines { list-style: none; margin: 0; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-color: var(--tx-master-line-strong) transparent; }
+.tx-master-line { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.tx-master-prompt { color: var(--tx-master-green); font-weight: 700; text-align: center; user-select: none; }
+.tx-master-line.is-note .tx-master-prompt { color: var(--tx-master-muted); }
+.tx-master-line.is-note.is-ok .tx-master-prompt { color: var(--tx-master-green-dim); }
+.tx-master-line.is-note.is-failed .tx-master-prompt { color: var(--tx-master-red); }
+.tx-master-line-body { min-width: 0; }
+.tx-master-line p { margin: 0; }
+.tx-master-you-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tx-master-text); }
+.tx-master-line.is-live .tx-master-you-text { color: var(--tx-master-muted); }
+.tx-master-note-text { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tx-master-muted); }
+.tx-master-line.is-failed .tx-master-note-text { color: var(--tx-master-text); }
+.tx-master-when { font-size: 11px; color: var(--tx-master-muted); white-space: nowrap; }
+.tx-master-hello { font-size: 15px; color: var(--tx-master-text); }
+.tx-master-hello-sub { color: var(--tx-master-muted); }
+.tx-master-line.is-hello .tx-master-prompt { color: var(--tx-master-amber); }
+
+/* the Chat's own turns (the same components), drawn flat here: a REPL has lines, not bubbles */
+.tx-master-lines .ta-turn { max-width: none; align-self: stretch; margin: 0 0 0 24px; padding: 2px 0 2px 12px; border: 0; border-left: 2px solid var(--tx-master-line); border-radius: 0; background: none; }
+.tx-master-lines .ta-turn.ta-timmy { border-left-color: var(--tx-master-green-dim); }
+.tx-master-lines .ta-turn.ta-tool { border-left-color: var(--tx-master-line-strong); color: var(--tx-master-muted); }
+.tx-master-lines .ta-turn.is-live { border-left-color: var(--tx-master-amber); }
+.tx-master-lines .ta-turn .ta-who { font-size: 11px; letter-spacing: .04em; color: var(--tx-master-muted); }
+.tx-master-lines .ta-turn .ta-who-mark { color: var(--tx-master-green); }
+.tx-master-lines .ta-turn .ta-receipt { font-size: 11px; color: var(--tx-master-muted); }
+.tx-master-lines .ta-needs { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--tx-master-amber); border-radius: 10px; background: var(--tx-master-surface); }
+.tx-master-lines .ta-detail { max-height: 180px; overflow: auto; }
+
+.tx-master-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
+.tx-master-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--tx-master-line-strong); background: var(--tx-master-surface); color: var(--tx-master-text); font: inherit; font-size: 12px; }
+.tx-master-chip.is-skill { border-color: color-mix(in srgb, var(--tx-master-amber) 55%, transparent); }
+.tx-master-chip.is-integration { border-color: color-mix(in srgb, var(--tx-master-blue) 55%, transparent); }
+button.tx-master-chip { cursor: pointer; }
+button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color: var(--tx-master-amber); outline: none; }
+.tx-master-chips.is-next { margin: 0; padding: 0 2px; }
+
+/* the composer: the palette over it, what is attached, the prompt line */
+.tx-master-composer { flex: none; display: grid; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--tx-master-line); background: var(--tx-master-surface); position: relative; }
+.tx-master-inputrow { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--tx-master-line-strong); background: var(--tx-master-ground); }
+.tx-master-inputrow:focus-within { border-color: var(--tx-master-amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tx-master-amber) 18%, transparent); }
+.tx-master-input { width: 100%; box-sizing: border-box; resize: none; min-height: 40px; max-height: 180px; padding: 0; border: 0; background: none; color: var(--tx-master-text); font: inherit; line-height: 1.55; caret-color: var(--tx-master-green); }
+.tx-master-input:focus { outline: none; }
+.tx-master-input::placeholder { color: var(--tx-master-muted); }
+.tx-master-composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+/* (R24 slice 4: on a narrow pane a long route pushed Send and Stop out of the pane, where nothing could press them: the
+   route gives way, cut with an ellipsis and whole in its title, and the button keeps its place) */
+.tx-master-composer > * { min-width: 0; }
+.tx-master-composer-row .ta-route { font-family: var(--tx-master-mono); color: var(--tx-master-muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-composer-row .ta-send { flex: none; }
+.tx-master-palette { max-height: min(46vh, 340px); overflow: auto; border: 1px solid var(--tx-master-line-strong); border-radius: 10px; background: var(--tx-master-ground); padding: 6px; display: grid; gap: 2px; }
+.tx-master-palette-k { margin: 2px 6px 4px; font-size: 10px; letter-spacing: .16em; color: var(--tx-master-muted); }
+.tx-master-option { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: 100%; text-align: left; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--tx-master-text); font: inherit; cursor: pointer; }
+.tx-master-option.is-on, .tx-master-option:hover { border-color: var(--tx-master-amber); background: var(--tx-master-raised); }
+.tx-master-option.is-off { opacity: .55; cursor: not-allowed; }
+.tx-master-option-title { color: var(--tx-master-green); white-space: nowrap; }
+.tx-master-palette[data-mode="@"] .tx-master-option-title { color: var(--tx-master-blue); }
+.tx-master-option-about { min-width: 0; color: var(--tx-master-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-master-option-side { font-size: 11px; color: var(--tx-master-muted); white-space: nowrap; }
+.tx-master-palette-none, .tx-master-palette-foot { margin: 4px 8px; font-size: 12px; color: var(--tx-master-muted); }
+
+/* ── the right pane: the run, on tldraw ── */
+.tx-master-board { position: relative; min-width: 0; min-height: 0; border-radius: 14px; border: 1px solid var(--tx-master-line); overflow: hidden; background: var(--tx-master-surface); }
+.tx-master-board .tl-container { position: absolute; inset: 0; }
+/* Move moves the board from anywhere on it: while it is the tool, what is on the board does not take the pointer (with
+   Pick a node's lists keep it, for their own scrolling and selecting; found 2026-12-10: a drag that began over one did
+   nothing). The nodes set pointer-events inline, hence !important. */
+.tx-master-board.is-hand .tl-shape, .tx-master-board.is-hand .tl-shape * { pointer-events: none !important; }
+
+/* ── round R25: the page is lean. The summary is one line: the five facts, then the board's saved state, tldraw's own
+   state in the SDK's word (never cut: the whole sentence is one press away), Records and Receipts. Nothing sits under
+   the two panes, so the board takes the height. A fact that needs a look (tmux not found, a board that did not save) is
+   never the one a narrow window drops. ── */
+.ta-page.is-headless[data-page="master"] { padding: 10px 16px; gap: 8px; }
+.ta-page[data-page="master"] .ta-band { display: flex; align-items: center; gap: 0 18px; min-height: 36px; padding: 0 6px 0 14px; border-radius: 10px; box-shadow: none;
+  container: tx-master-band / inline-size; }
+.ta-page[data-page="master"] .ta-cell { display: flex; align-items: baseline; gap: 7px; padding: 0; min-width: 0; flex: 0 1 auto; }
+.ta-page[data-page="master"] .ta-cell + .ta-cell { border-left: 0; }
+.ta-page[data-page="master"] .ta-cell::after { content: none; }
+.ta-page[data-page="master"] .ta-cell-k { flex: none; }
+.ta-page[data-page="master"] .ta-cell-v { margin: 0; min-width: 0; font-size: 12.5px; }
+.ta-page[data-page="master"] .ta-band-end { gap: 2px; }
+.ta-page[data-page="master"] .ta-band-end .ta-tool { min-height: 28px; padding: 0 9px; font-size: 12px; border-radius: 8px; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-master-alert { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-kept { display: inline-flex; align-items: center; min-width: 0; font-size: 12px; color: var(--timmy-ui-text-muted, #9AAFC3); white-space: nowrap; }
+.tx-master-saved { padding: 0 8px; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; }
+.tx-master-saved.is-alert { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-sumbtn { display: inline-flex; align-items: center; flex: none; min-height: 28px; padding: 0 9px; border: 1px solid transparent; border-radius: 8px; background: none;
+  color: var(--timmy-ui-text-secondary, #BDCADA); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.tx-master-sumbtn:hover { background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); color: var(--timmy-ui-text, #ECF1F5); }
+.tx-master-sumbtn[aria-expanded="true"] { border-color: var(--ta-edge-lit); background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); color: var(--timmy-ui-text, #ECF1F5); }
+.tx-master-sumbtn.is-attention, .tx-master-sumbtn-bad { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-sumwords { flex: none; margin: 0 0 8px; padding: 6px 6px 6px 14px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--ta-edge); border-radius: 10px;
+  background: var(--timmy-ui-elev-surface, #111A23); font-size: 12.5px; line-height: 1.45; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-master-sumwords > span { flex: 1 1 auto; min-width: 0; }
+/* a narrower summary drops what the page says elsewhere, never a fact that needs a look: the engine and the saved state first
+   (both are on the board: a session's node, the dock), then the sessions (their nodes), then the project (the top bar) */
+@container tx-master-band (max-width: 1120px) {
+  .ta-page[data-page="master"] .ta-cell[data-cell="ENGINE"]:not(:has(.tx-master-alert)), .ta-page[data-page="master"] .tx-master-saved:not(.is-alert) { display: none; }
+}
+@container tx-master-band (max-width: 940px) { .ta-page[data-page="master"] .ta-cell[data-cell="SESSIONS"] { display: none; } }
+@container tx-master-band (max-width: 720px) { .ta-page[data-page="master"] .ta-cell[data-cell="PROJECT"] { display: none; } }
+@media (max-width: 900px) { .ta-page[data-page="master"] .ta-band { flex-wrap: wrap; padding-block: 4px; } }
+@media (pointer: coarse) { .tx-master-sumbtn, .ta-page[data-page="master"] .ta-band-end .ta-tool { min-height: 44px; } }
+
+.tx-master-node { background: var(--tx-master-surface); border-color: var(--tx-master-line-strong); color: var(--tx-master-text); }
+.tx-master-node .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-green) 9%, transparent), transparent 62%); border-bottom-color: var(--tx-master-line); }
+.tx-master-node .ta-node-kind { color: var(--tx-master-green-dim); font-family: var(--tx-master-mono); }
+.tx-master-node .ta-node-status { font-family: var(--tx-master-mono); color: var(--tx-master-muted); }
+.tx-master-node code { font-family: var(--tx-master-mono); color: var(--tx-master-text); }
+.tx-master-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tx-master-line-strong); }
+.tx-master-dot.is-live { background: var(--tx-master-green); box-shadow: 0 0 10px color-mix(in srgb, var(--tx-master-green) 60%, transparent); }
+.tx-master-dot.is-failed { background: var(--tx-master-red); }
+
+.tx-master-facts { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--tx-master-line); font-size: 12px; }
+.tx-master-facts dl, .tx-master-agent-facts { margin: 0; display: grid; gap: 2px; min-width: 0; }
+.tx-master-facts dl > div, .tx-master-agent-facts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
+.tx-master-facts dt, .tx-master-agent-facts dt { color: var(--tx-master-muted); }
+.tx-master-facts dd, .tx-master-agent-facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-face { width: 84px; max-height: 64px; overflow: hidden; border-radius: 8px; }
+.tx-master-face:empty { display: none; }
+.tx-master-term { flex: 1 1 auto; min-height: 0; margin: 0; padding: 10px 12px; overflow: auto; background: var(--tx-master-ground); color: var(--tx-master-text); font-family: var(--tx-master-mono); font-size: 12px; line-height: 1.45;
+  white-space: pre; user-select: text; cursor: text; scrollbar-color: var(--tx-master-line-strong) transparent; }
+.tx-master-term:focus-visible { outline: 1px solid var(--tx-master-amber); outline-offset: -1px; }
+.tx-master-term-note { color: var(--tx-master-muted); white-space: pre-wrap; }
+.tx-master-type { flex: none; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--tx-master-line); background: var(--tx-master-ground); font-family: var(--tx-master-mono); font-size: 12px; }
+.tx-master-type-input { width: 100%; box-sizing: border-box; padding: 3px 0; border: 0; background: none; color: var(--tx-master-text); font: inherit; caret-color: var(--tx-master-green); }
+.tx-master-type-input:focus { outline: none; }
+.tx-master-type:focus-within { box-shadow: inset 0 0 0 1px var(--tx-master-amber); }
+.tx-master-type-input::placeholder { color: var(--tx-master-muted); }
+.tx-master-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--tx-master-line); font-size: 11px; }
+.tx-master-btn { padding: 3px 9px; border-radius: 7px; border: 1px solid var(--tx-master-line-strong); background: var(--tx-master-raised); color: var(--tx-master-text); font: inherit; font-family: var(--tx-master-mono); cursor: pointer; }
+.tx-master-btn:hover:not(:disabled), .tx-master-btn:focus-visible { border-color: var(--tx-master-amber); outline: none; }
+.tx-master-btn:disabled { opacity: .5; cursor: not-allowed; }
+.tx-master-btn.is-close:hover:not(:disabled) { border-color: var(--tx-master-red); }
+.tx-master-foot-note { margin-left: auto; color: var(--tx-master-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.tx-master-agent-face { flex: none; padding: 10px 12px 0; }
+.tx-master-agent-face .ta-face { max-height: 150px; overflow: hidden; }
+.tx-master-agent-facts { padding: 10px 12px; font-size: 12px; border-bottom: 1px solid var(--tx-master-line); }
+.tx-master-agent-tools { list-style: none; margin: 0; padding: 8px 12px; display: grid; gap: 3px; font-size: 12px; overflow: auto; flex: 1 1 auto; min-height: 0; }
+.tx-master-agent-none, .tx-master-agent-receipt { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--tx-master-muted); }
+
+.tx-master-log-rows { list-style: none; margin: 0; padding: 8px 12px; display: grid; gap: 3px; align-content: start; overflow: auto; flex: 1 1 auto; min-height: 0; font-family: var(--tx-master-mono); font-size: 11.5px; user-select: text; cursor: text; }
+.tx-master-log-rows li { display: grid; grid-template-columns: 66px 54px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+.tx-master-log-when, .tx-master-log-id { color: var(--tx-master-muted); white-space: nowrap; }
+.tx-master-log-status.is-ok { color: var(--tx-master-green-dim); }
+.tx-master-log-status.is-denied, .tx-master-log-status.is-failed { color: var(--tx-master-red); }
+.tx-master-log-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-log-none { display: block !important; color: var(--tx-master-muted); }
+.tx-master-log-foot { flex: none; margin: 0; padding: 5px 12px; border-top: 1px solid var(--tx-master-line); font-size: 11px; color: var(--tx-master-muted); }
+
+.tx-master-tag.is-skill { border-color: color-mix(in srgb, var(--tx-master-amber) 60%, var(--tx-master-line-strong)); }
+.tx-master-tag.is-integration { border-color: color-mix(in srgb, var(--tx-master-blue) 60%, var(--tx-master-line-strong)); }
+.tx-master-tag-note { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--tx-master-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* ── round R24, slice 2: a node's own log, and the nodes the run adds by itself ── */
+.tx-master-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--tx-master-line); font-family: var(--tx-master-mono); font-size: 11.5px; }
+.tx-master-pane.is-fold { flex: none; max-height: 132px; background: var(--tx-master-ground); }
+.tx-master-pane-head { flex: none; margin: 0; display: flex; align-items: center; gap: 8px; padding: 4px 12px; color: var(--tx-master-muted); border-bottom: 1px solid transparent; }
+.tx-master-pane.is-open .tx-master-pane-head { border-bottom-color: var(--tx-master-line); }
+.tx-master-pane-k { color: var(--tx-master-green-dim); letter-spacing: .06em; }
+.tx-master-pane-fold { padding: 0; border: 0; background: none; color: var(--tx-master-green-dim); font: inherit; letter-spacing: .06em; cursor: pointer; }
+.tx-master-pane-fold:hover, .tx-master-pane-fold:focus-visible, .tx-master-pane-all:hover, .tx-master-pane-all:focus-visible { color: var(--tx-master-amber); outline: none; }
+.tx-master-pane-n { white-space: nowrap; }
+.tx-master-pane-last { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-master-text); }
+.tx-master-pane-all { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: var(--tx-master-muted); font: inherit; cursor: pointer; }
+.tx-master-pane-rows, .tx-master-pane-rows.tx-master-agent-tools { list-style: none; margin: 0; padding: 6px 12px; display: grid; gap: 2px; align-content: start; overflow: auto; flex: 1 1 auto; min-height: 0; font-size: 11.5px; user-select: text; cursor: text; scrollbar-color: var(--tx-master-line-strong) transparent; }
+.tx-master-pane-rows:focus-visible { outline: 1px solid var(--tx-master-amber); outline-offset: -1px; }
+.tx-master-pane-rows li { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+.tx-master-pane-rows li.is-turn { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--tx-master-line); }
+.tx-master-pane-rows li.is-turn:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.tx-master-pane-when, .tx-master-pane-id { color: var(--tx-master-muted); white-space: nowrap; }
+.tx-master-pane-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-pane-what.is-not { color: var(--tx-master-red); }
+.tx-master-pane-what.is-wait { color: var(--tx-master-amber); }
+.tx-master-pane-none { display: block !important; color: var(--tx-master-muted); white-space: normal; }
+.tx-master-dot.is-wait { background: var(--tx-master-amber); box-shadow: 0 0 10px color-mix(in srgb, var(--tx-master-amber) 55%, transparent); }
+
+.tx-master-tool { border-color: color-mix(in srgb, var(--tx-master-blue) 45%, var(--tx-master-line-strong)); }
+.tx-master-tool-facts { flex: none; margin: 0; padding: 6px 12px; font-size: 12px; color: var(--tx-master-muted); }
+
+.tx-master-plan { border-color: color-mix(in srgb, var(--tx-master-amber) 70%, var(--tx-master-line-strong)); }
+.tx-master-plan .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-amber) 12%, transparent), transparent 62%); }
+.tx-master-plan .ta-node-kind { color: var(--tx-master-amber); }
+.tx-master-plan-lead { flex: none; margin: 0; padding: 8px 12px 0; font-size: 12px; }
+.tx-master-plan-lines { flex: 1 1 auto; min-height: 0; margin: 8px 12px 0; padding: 8px 10px; overflow: auto; border-radius: 8px; border: 1px solid var(--tx-master-line); background: var(--tx-master-ground); color: var(--tx-master-text);
+  font-family: var(--tx-master-mono); font-size: 11.5px; line-height: 1.5; white-space: pre; user-select: text; cursor: text; }
+.tx-master-plan-note { flex: none; margin: 6px 12px 0; font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tx-master-plan-note-k { color: var(--tx-master-muted); font-family: var(--tx-master-mono); font-size: 11px; }
+.tx-master-plan-acts { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; }
+.tx-master-plan-acts .ta-face-action { flex: 0 1 220px; min-width: 0; }
+.tx-master-plan-foot { flex: none; margin: 0; padding: 6px 12px 8px; font-size: 11px; color: var(--tx-master-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── round R24, slice 3: the board's own toolbar (the dock), its cursors, the note ──
+   The dock is tldraw's `Toolbar` component (pages/master-dock.jsx), so it sits where tldraw lays its toolbar out; nothing of
+   tldraw's is hidden by this sheet. The cursors are tldraw's own cursor variables, set for this board: Timmy's dart (Pick),
+   its amber dart over what can be pressed, its finder (placing a node, wiring), its four arrows (Move). Black and off-white
+   with one amber mark: amber is where to look and act, never a verification (DESIGN.md §10 B10). */
+.tx-master-board .tl-container {
+  --tl-cursor-default: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='pick'><path d='M4 3 21 10.6 13.3 13 10.7 20.8z' fill='%23F2EFE9' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/><rect x='17' y='17' width='6.5' height='6.5' rx='1.4' fill='%23FFB000' stroke='%23000' stroke-width='1.2'/></svg>") 4 3, default;
+  --tl-cursor-pointer: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='press'><path d='M4 3 21 10.6 13.3 13 10.7 20.8z' fill='%23FFB000' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/></svg>") 4 3, pointer;
+  --tl-cursor-cross: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='place'><path d='M5 10V5h5M18 5h5v5M23 18v5h-5M10 23H5v-5' fill='none' stroke='%23000' stroke-width='3.6' stroke-linecap='square'/><path d='M5 10V5h5M18 5h5v5M23 18v5h-5M10 23H5v-5' fill='none' stroke='%23FFB000' stroke-width='1.6' stroke-linecap='square'/><circle cx='14' cy='14' r='2' fill='%23F2EFE9' stroke='%23000' stroke-width='1'/></svg>") 14 14, crosshair;
+  --tl-cursor-move: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='move'><path d='M14 3l4 4.5h-2.6v5.1h5.1V10l4.5 4-4.5 4v-2.6h-5.1v5.1H18L14 25l-4-4.5h2.6v-5.1H7.5V18L3 14l4.5-4v2.6h5.1V7.5H10z' fill='%23F2EFE9' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, move;
+  --tl-cursor-grab: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='move'><path d='M14 3l4 4.5h-2.6v5.1h5.1V10l4.5 4-4.5 4v-2.6h-5.1v5.1H18L14 25l-4-4.5h2.6v-5.1H7.5V18L3 14l4.5-4v2.6h5.1V7.5H10z' fill='%23F2EFE9' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, grab;
+  --tl-cursor-grabbing: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='moving'><path d='M14 3l4 4.5h-2.6v5.1h5.1V10l4.5 4-4.5 4v-2.6h-5.1v5.1H18L14 25l-4-4.5h2.6v-5.1H7.5V18L3 14l4.5-4v2.6h5.1V7.5H10z' fill='%23FFB000' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, grabbing;
+}
+/* an unturned selection's grips take Timmy's own resize cursor (a turned one keeps tldraw's, which it draws at the angle) */
+.tx-master-board[data-cursor="ew-resize"] .tl-canvas { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='resize-ew'><path d='M3 14l5-4.5v3h12v-3l5 4.5-5 4.5v-3H8v3z' transform='rotate(0 14 14)' fill='%23FFB000' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, ew-resize; }
+.tx-master-board[data-cursor="ns-resize"] .tl-canvas { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='resize-ns'><path d='M3 14l5-4.5v3h12v-3l5 4.5-5 4.5v-3H8v3z' transform='rotate(90 14 14)' fill='%23FFB000' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, ns-resize; }
+.tx-master-board[data-cursor="nwse-resize"] .tl-canvas { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='resize-nwse'><path d='M3 14l5-4.5v3h12v-3l5 4.5-5 4.5v-3H8v3z' transform='rotate(45 14 14)' fill='%23FFB000' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, nwse-resize; }
+.tx-master-board[data-cursor="nesw-resize"] .tl-canvas { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' data-timmy='resize-nesw'><path d='M3 14l5-4.5v3h12v-3l5 4.5-5 4.5v-3H8v3z' transform='rotate(-45 14 14)' fill='%23FFB000' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/></svg>") 14 14, nesw-resize; }
+/* a node's head takes the board's cursor (the dart to pick it, a grip's arrows at its corners) */
+.tx-master-board .ta-node-head { cursor: inherit; }
+/* while a node is being placed or wired the nodes let the pointer through: the click is the board's, not a button's in a node */
+.tx-master-board[data-tool="timmy-place"] .ta-node-shape, .tx-master-board[data-tool="timmy-wire"] .ta-node-shape { pointer-events: none !important; }
+
+/* (the wrap spans the board's width so the dock can ask how wide the board is; only the dock and its hint take the pointer) */
+.tx-dock-wrap { container: tx-dock / inline-size; flex: 1 1 100%; min-width: 0; box-sizing: border-box; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 8px 10px; font-family: var(--tx-master-mono); }
+.tx-dock, .tx-dock-hint { pointer-events: all; }
+.tx-dock { display: flex; align-items: stretch; gap: 2px; max-width: 100%; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: 14px; border: 1px solid var(--tx-master-line-strong); background: var(--tx-master-ground);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .04); }
+.tx-dock::-webkit-scrollbar { display: none; }
+.tx-dock-menu { display: flex; }
+.tx-dock-btn { position: relative; flex: none; display: grid; justify-items: center; align-content: center; gap: 4px; min-width: 54px; min-height: 46px; padding: 5px 8px 4px; border: 1px solid transparent; border-radius: 10px; background: none;
+  color: var(--tx-master-text); font: inherit; cursor: var(--tl-cursor-pointer); }
+.tx-dock-glyph, .tx-dock-btn .ta-tool-glyph { display: grid; place-items: center; width: 20px; height: 20px; font-size: 0; }
+.tx-dock-label, .tx-dock-btn .ta-tool-label { font-size: 9.5px; line-height: 1; letter-spacing: .1em; text-transform: uppercase; color: var(--tx-master-muted); white-space: nowrap; }
+.tx-dock-btn:hover:not(:disabled) { background: var(--tx-master-raised); border-color: var(--tx-master-line-strong); }
+.tx-dock-btn:focus-visible, .tx-dock-zoom:focus-visible { outline: 2px solid var(--tx-master-amber); outline-offset: 1px; }
+.tx-dock-btn.is-on, .tx-dock-btn[aria-expanded="true"], .tx-dock-menu.is-on .tx-dock-btn { color: var(--tx-master-amber); border-color: color-mix(in srgb, var(--tx-master-amber) 60%, transparent); background: color-mix(in srgb, var(--tx-master-amber) 10%, var(--tx-master-ground)); }
+.tx-dock-btn.is-on .tx-dock-label, .tx-dock-btn[aria-expanded="true"] .ta-tool-label, .tx-dock-menu.is-on .ta-tool-label, .tx-dock-btn.is-primary:not(:disabled) .tx-dock-label { color: var(--tx-master-amber); }
+.tx-dock-btn.is-primary:not(:disabled) { color: var(--tx-master-amber); }
+.tx-dock-btn:disabled { opacity: .45; cursor: not-allowed; }
+.tx-dock-sep { flex: none; width: 1px; margin: 7px 3px; background: var(--tx-master-line); }
+.tx-dock-zoom { flex: none; min-width: 50px; padding: 0 8px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--tx-master-muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: var(--tl-cursor-pointer); }
+.tx-dock-zoom:hover { color: var(--tx-master-text); background: var(--tx-master-raised); border-color: var(--tx-master-line-strong); }
+.tx-dock-hint { max-width: 100%; margin: 0; padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--tx-master-amber) 55%, transparent);
+  background: var(--tx-master-ground); color: var(--tx-master-text); font-size: 11.5px; }
+/* a narrow board: the glyphs alone (each button keeps its name for a screen reader and its title) */
+@container tx-dock (max-width: 860px) {
+  .tx-dock-label, .tx-dock-btn .ta-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tx-dock-btn { min-width: 38px; min-height: 38px; padding: 5px; }
+  .tx-dock-zoom { display: none; }
+}
+/* (round R25) what the SDK draws in the board's corner is never covered. While it draws something there (master-dock.jsx
+   reads the page for it), the dock keeps clear of both corners, so it stays centred and the SDK's own element stays whole;
+   the dock asks its own width as before, so with less room it shows its glyphs alone, and tighter ones on a board with
+   very little. */
+.tx-dock-wrap[data-corner="taken"] { padding-inline: 136px; }
+@container tx-dock (max-width: 540px) {
+  .tx-dock-btn { min-width: 32px; padding: 5px 3px; }
+  .tx-dock-sep { margin-inline: 1px; }
+}
+
+.tx-master-note { border-color: color-mix(in srgb, var(--tx-master-text) 34%, var(--tx-master-line-strong)); }
+.tx-master-note .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-text) 8%, transparent), transparent 62%); }
+.tx-master-note .ta-node-kind { color: var(--tx-master-text); }
+.tx-master-note-text { flex: 1 1 auto; min-height: 0; margin: 0; padding: 10px 12px; border: 0; resize: none; background: var(--tx-master-ground); color: var(--tx-master-text); font-family: var(--tx-master-mono); font-size: 12.5px; line-height: 1.5;
+  caret-color: var(--tx-master-green); user-select: text; cursor: text; }
+.tx-master-note-text:focus { outline: none; box-shadow: inset 0 0 0 1px var(--tx-master-amber); }
+.tx-master-note-text::placeholder { color: var(--tx-master-muted); }
+
+/* ── round R24, slice 4: what a note grows. Brown is a branch (side work, outside the main workflow); green is an add (an
+   order in the main workflow), by the operator's order of 2026-12-09. Neither is a verification: every state is also said
+   in words on the node (DESIGN.md §10: a colour alone never says a result). */
+.tx-master-split, .tx-master-node { --tx-master-bark: #B97A45; --tx-master-leaf: #28C840; }
+.tx-dock-btn.is-add:not(:disabled), .tx-dock-btn.is-add:not(:disabled) .tx-dock-label { color: var(--tx-master-leaf, #28C840); }
+.tx-dock-btn.is-branch:not(:disabled), .tx-dock-btn.is-branch:not(:disabled) .tx-dock-label,
+.tx-dock-menu.is-branch .tx-dock-btn:not(:disabled), .tx-dock-menu.is-branch .tx-dock-btn:not(:disabled) .ta-tool-label { color: var(--tx-master-bark, #B97A45); }
+.tx-dock-menu.is-branch .tx-dock-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 60%, transparent); background: color-mix(in srgb, var(--tx-master-bark, #B97A45) 12%, transparent); }
+.tx-dock-sep.is-view { margin-left: 6px; }
+.tx-master-btn.is-add:not(:disabled) { border-color: color-mix(in srgb, var(--tx-master-leaf, #28C840) 70%, transparent); color: var(--tx-master-leaf, #28C840); }
+.tx-master-btn.is-add:hover:not(:disabled), .tx-master-btn.is-add:focus-visible { border-color: var(--tx-master-leaf, #28C840); background: color-mix(in srgb, var(--tx-master-leaf, #28C840) 12%, var(--tx-master-raised)); }
+.tx-master-btn.is-branch:not(:disabled) { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 70%, transparent); color: var(--tx-master-bark, #B97A45); }
+.tx-master-btn.is-branch:hover:not(:disabled), .tx-master-btn.is-branch:focus-visible { border-color: var(--tx-master-bark, #B97A45); background: color-mix(in srgb, var(--tx-master-bark, #B97A45) 12%, var(--tx-master-raised)); }
+.tx-master-note .tx-master-foot { flex-wrap: nowrap; gap: 5px; }
+.tx-master-note .tx-master-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-note-state { flex: none; margin: 0; padding: 4px 10px 6px; border-top: 1px solid var(--tx-master-line); font-family: var(--tx-master-mono); font-size: 10.5px; line-height: 1.35; color: var(--tx-master-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* an order: a green sticky. One that waits is dashed; one in the workflow is solid */
+.tx-master-note.is-order { border-color: var(--tx-master-leaf, #28C840); }
+.tx-master-note.is-order[data-order="queued"] { border-style: dashed; }
+.tx-master-note.is-order .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-leaf, #28C840) 22%, transparent), transparent 70%); }
+.tx-master-note.is-order .ta-node-kind, .tx-master-note.is-order .tx-master-note-state { color: var(--tx-master-leaf, #28C840); }
+.tx-master-note.is-order[data-order="failed"] .tx-master-note-state, .tx-master-note.is-order[data-order="refused"] .tx-master-note-state { color: var(--tx-master-red); }
+/* a note that was branched, and a note harvested from a terminal: bark */
+.tx-master-note.is-branched:not(.is-order), .tx-master-note.is-harvest:not(.is-order) { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 80%, var(--tx-master-line-strong)); }
+.tx-master-note.is-branched:not(.is-order) .ta-node-head, .tx-master-note.is-harvest:not(.is-order) .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-bark, #B97A45) 22%, transparent), transparent 70%); }
+.tx-master-note.is-branched:not(.is-order) .ta-node-kind, .tx-master-note.is-harvest:not(.is-order) .ta-node-kind { color: var(--tx-master-bark, #B97A45); }
+
+/* round R24, slice 5a: a test, a Control Room run on a copy of the project (master-tests.js). Bark, as every branch; amber
+   while its plan waits for you. No state of a test is green: a run that completed is not a change that was checked */
+.tx-master-test { border-color: color-mix(in srgb, var(--tx-master-bark, #B97A45) 80%, var(--tx-master-line-strong)); }
+.tx-master-test .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-bark, #B97A45) 22%, transparent), transparent 70%); }
+.tx-master-test .ta-node-kind { color: var(--tx-master-bark, #B97A45); }
+.tx-master-test[data-state="proposed"] { border-color: color-mix(in srgb, var(--tx-master-amber) 70%, var(--tx-master-line-strong)); }
+.tx-master-test[data-state="proposed"] .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-amber) 12%, transparent), transparent 62%); }
+.tx-master-test[data-state="proposed"] .ta-node-kind { color: var(--tx-master-amber); }
+.tx-master-test-facts { grid-template-columns: minmax(0, 1fr); }
+.tx-master-test-model { max-width: 190px; font: inherit; color: var(--tx-master-text); background: var(--tx-master-raised); border: 1px solid var(--tx-master-line-strong); border-radius: 6px; padding: 1px 4px; }
+.tx-master-test-model:focus-visible { outline: 1px solid var(--tx-master-amber); }
+.tx-master-test-task { flex: none; margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--tx-master-line); font-family: var(--tx-master-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-test-k { margin-right: 4px; color: var(--tx-master-muted); font-family: var(--tx-master-mono); font-size: 10.5px; }
+.tx-master-test-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; font-size: 12px; line-height: 1.45; }
+.tx-master-test-body:focus-visible { outline: 1px solid var(--tx-master-amber); outline-offset: -1px; }
+.tx-master-test-lead { margin: 0 0 6px; }
+.tx-master-test-may, .tx-master-test-files { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.tx-master-test-files { font-family: var(--tx-master-mono); font-size: 11.5px; }
+.tx-master-test-files li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-master-test-mark { display: inline-block; width: 1.2em; color: var(--tx-master-bark, #B97A45); }
+.tx-master-test-why, .tx-master-test-said { margin: 6px 0 0; overflow-wrap: anywhere; }
+/* (what a model said is silver with its word: DESIGN.md) */
+.tx-master-test-said { color: #E8E4D9; }
+.tx-master-test-log { font-size: 11.5px; }
+.tx-master-test-diffs { display: block; margin: 8px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--tx-master-muted); text-decoration: underline; cursor: pointer; text-align: left; }
+.tx-master-test-diffs:hover, .tx-master-test-diffs:focus-visible { color: var(--tx-master-text); }
+.tx-master-test-foot .ta-face-action { flex: 0 1 200px; min-width: 0; }
+
+/* a narrow window: the chat over the board, each its own height */
+@media (max-width: 900px) {
+  .tx-master-split { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(320px, 46vh) 0 minmax(380px, 1fr); height: auto; gap: 12px; }
+  .tx-master-divider { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .tx-master-divider::after { transition: none; } }
