@@ -3,6 +3,11 @@
 // is Node 22, so ./review.sh install refused there. Here the launcher is filled as scripts/review/build-review.sh fills it and
 // copied into a temporary package folder beside a stand-in review.sh, which notes each command it is given (and the node
 // first on its PATH) instead of installing anything: no npm, no network, nothing outside the temporary folders.
+//
+// 2026-12-10: the launcher also looks at two fixed places, /opt/homebrew/bin/node and /usr/local/bin/node, which a test cannot
+// empty. GitHub's runner had Node 24.22.3 at /usr/local/bin/node that day, so the two cases that need a machine with no Node 24
+// there found it and failed. The test's copy of the launcher now looks at the same two places under a folder of the test's
+// own (one line of it is changed, and the test stops if that line is not there once); a case puts a Node 24 there, too.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,6 +21,10 @@ const REV = 'abc1234';
 const REVFULL = 'abc1234def5678901234567890abcdef12345678';
 const BRANCH = 'r10/test-branch';
 const TGZ = 'timmy-tui-9.9.9-test.0.tgz';
+/** The launcher's loop over its two fixed places, as scripts/review/timmy-review writes it. */
+const FIXED_PLACES = 'for n in /opt/homebrew/bin/node /usr/local/bin/node; do';
+/** For each package folder made here: the folder its launcher's two fixed places are under (empty until a case fills one). */
+const fixedRoot = new Map<string, string>();
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const temp = (name: string): string => { const d = mkdtempSync(join(tmpdir(), name)); dirs.push(d); return d; };
@@ -38,7 +47,11 @@ const sha = (f: string): string => createHash('sha256').update(readFileSync(f)).
 /** A package folder as the build makes it: the filled launcher, the stand-in review.sh, the package file, SHA256SUMS. */
 function pkg(): string {
   const dir = temp('timmy-review-one-');
-  const filled = readFileSync(join(SRC, 'timmy-review'), 'utf8')
+  const source = readFileSync(join(SRC, 'timmy-review'), 'utf8');
+  if (source.split(FIXED_PLACES).length !== 2) throw new Error(`scripts/review/timmy-review no longer has the line "${FIXED_PLACES}" once: this test stands in for its two fixed places there`);
+  const root = temp('timmy-review-fixed-');
+  fixedRoot.set(dir, root);
+  const filled = source.replace(FIXED_PLACES, `for n in ${root}/opt/homebrew/bin/node ${root}/usr/local/bin/node; do`)
     .replaceAll('__REVFULL__', REVFULL).replaceAll('__REV__', REV).replaceAll('__TGZ__', TGZ).replaceAll('__BRANCH__', BRANCH);
   writeFileSync(join(dir, 'timmy-review'), filled, { mode: 0o755 });
   writeFileSync(join(dir, 'review.sh'), STUB, { mode: 0o755 });
@@ -153,6 +166,23 @@ describe('./timmy-review: the candidate in one command (R10, H163)', () => {
     const n26 = join(home, '.nvm', 'versions', 'node', 'v26.0.0', 'bin', 'node');
     expect(r.stdout).toContain(`Node: ${n26} (v26.0.0), the newest Node 24 or later under ~/.nvm/versions/node`);
     expect(calls(dir)[0]).toBe(`install node=${n26}`);
+  });
+
+  it('finds a Node 24 or later at one of its two fixed places when no node on PATH is one, before it looks under ~/.nvm', () => {
+    const dir = pkg();
+    const at = join(fixedRoot.get(dir)!, 'usr', 'local', 'bin');
+    mkdirSync(at, { recursive: true });
+    symlinkSync(process.execPath, join(at, 'node'));
+    // a newer one under ~/.nvm is not asked: the fixed places come first
+    const home = temp('timmy-review-nvm-');
+    const bin = join(home, '.nvm', 'versions', 'node', 'v26.0.0', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\n[ "$1" = --version ] && echo v26.0.0\n', { mode: 0o755 });
+    const r = launch(dir, [], { PATH: SYS, HOME: home });
+    expect(r.status, r.stderr).toBe(0);
+    const n = join(at, 'node');
+    expect(r.stdout).toContain(`Node: ${n} (${process.version}), found at ${n} (no node on your PATH is 24 or later)`);
+    expect(calls(dir)[0]).toBe(`install node=${n}`);
   });
 
   it('refuses with one clear line when there is no Node 24 or later anywhere it looks', () => {
