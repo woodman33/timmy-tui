@@ -3,7 +3,7 @@
 This extends Timmy's existing real OpenHands adapter and SDK bridge. It does
 not replace OpenHands or import the proposed standalone mock SDK.
 
-Authority: William's “ok do it” following the installed-SDK review. This is
+Authority: the operator's “ok do it” following the installed-SDK review. This is
 mutable implementation under AGENTS §3/§5, DOCTRINE §§2/13/16 and the existing
 release/spending holds. DESIGN's separation of actions and evidence is kept;
 no visual changes. decisions.md's forge restrictions remain untouched.

@@ -4,7 +4,7 @@ Slate 3D renders a tldraw mission board as a scene: frames become slabs, capsule
 become capsules, harness nodes become lane pods, and the pods light from the
 Timmy event bus. It is a viewer first. It never spawns work; every future
 control on it emits the same allowlisted controller calls the flat Mission Map
-emits (docs/MISSION-MAP-INTERFACE.md). William accepted the four defaults in
+emits (docs/MISSION-MAP-INTERFACE.md). The operator accepted the four defaults in
 advance; this record keeps the alternatives, the reasons, and what would reverse
 each call, so the choice is auditable later.
 
@@ -52,7 +52,7 @@ contract is what is adopted. The viewer speaks it (`?room=<id>&worker=<url>`),
 the bridge `lanes/slate/bus-bridge.mjs` forwards bus events into it, and the
 room itself is provided by `SlateRoom` in `workers/ai-proxy` (the preview worker
 Claude owns) implementing the same routes plus a WebSocket push. Deploying the
-root config instead is William's call: it declares R2, D1, Queues, Hyperdrive,
+root config instead is the operator's call: it declares R2, D1, Queues, Hyperdrive,
 AI and Workflows bindings that were not verified here.
 
 Consequences: room id = board name; the room is append-only; the viewer never

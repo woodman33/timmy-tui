@@ -3,6 +3,7 @@ import { Box, Text, useInput } from 'ink';
 import { useFocus, panelMayAct } from '../hooks/useKeyDispatcher.js';
 import { execFileSync } from 'child_process';
 import { existsSync, writeFileSync, mkdirSync } from 'fs';
+import { hostname } from 'os';
 import { join } from 'path';
 import type { Agent } from '../../agent/core.js';
 import { PaneFocusContext } from '../components/PanelFrame.js';
@@ -16,6 +17,14 @@ import { appendReceipt } from '../../utils/receipts.js';
 import { appendEvent } from '../../utils/eventbus.js';
 import { RUN_START, parseRunEnd } from '../../utils/openhands.js';
 import { theme } from '../theme.js';
+
+/**
+ * The launcher's own plumbing in a lane's captured screen: its bootstrap script, and the shell's prompt lines, which read
+ * "<user>@<this computer's host name> …" (the name's first label, as zsh's %m and bash's \h print it). Hidden, so the
+ * panel shows the agent's output. The host name is this computer's own, read when the panel loads: no one's is written here.
+ */
+const HOST_LABEL = hostname().split('.')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const PLUMBING = new RegExp(`printf '|else quote>|export PATH=|TIMMY_EXIT_CODE|sleep 3; if command${HOST_LABEL ? `|@${HOST_LABEL}(?![\\w-])` : ''}`, 'i');
 
 interface LanesPanelProps {
   agent: Agent;
@@ -113,7 +122,7 @@ export function LanesPanel({ agent, zone = 0, setZone, setModalInput, inputLocke
           setCapture(
             out.split('\n').map(stripAnsi)
               // hide launcher plumbing — show the agent's output, not its bootstrap script
-              .filter(l => !/printf '|else quote>|export PATH=|TIMMY_EXIT_CODE|sleep 3; if command|williams-macbook/i.test(l))
+              .filter(l => !PLUMBING.test(l))
               .filter((l, i, a) => !(i > a.length - 8 && l.trim() === ''))
               .slice(-20)
           );

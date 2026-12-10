@@ -523,7 +523,6 @@ ${boldBlue}Response Status Codes:${reset}
  * @title TIMMY Generated Visual Component
  * @inventedBy the TIMMY project
  * @engine Version 1.0 (Founder Demo Console)
- * @hash SHA256-WilliamMeldmanStamp
  */
 import React from 'react';
 
