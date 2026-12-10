@@ -114,8 +114,10 @@ describe.skipIf(!browserPath)('the Timmy app: Timmy\'s shell, the Chat, Models &
     expect(await page.locator('.ta-page[data-page="chat"] .ta-band .ta-cell-k').allInnerTexts()).toEqual(['WORKSPACE', 'MODEL', 'AGENT', 'RECORDS']);
     // one Send (in the composer), and the chat's tools on its tools row
     expect(await page.locator('button:has-text("Send")').count()).toBe(1);
-    expect(await page.locator('.ta-toolsrow .ta-tool').count()).toBeGreaterThanOrEqual(6);
-    expect(await page.locator('.ta-tool[data-tool="Attach"]').isDisabled()).toBe(true);
+    // (round R25: a tool with nothing behind it is not drawn, so "Attach: not in this build" is gone and none is disabled)
+    expect(await page.locator('.ta-toolsrow .ta-tool').count()).toBeGreaterThanOrEqual(5);
+    expect(await page.locator('.ta-tool[data-tool="Attach"]').count()).toBe(0);
+    expect(await page.locator('.ta-toolsrow .ta-tool:disabled').count()).toBe(0);
     // the AgentConsole face is mounted in the context column
     await page.waitForSelector('.ta-context .ta-face-console .tr-component[data-artboard="AgentConsole"]');
     await page.waitForTimeout(1200);

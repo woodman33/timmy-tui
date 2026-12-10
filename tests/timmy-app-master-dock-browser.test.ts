@@ -155,11 +155,17 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     expect(await page.evaluate((sel) => getComputedStyle(document.querySelector(`${sel} .tl-canvas`)!).cursor, board)).toMatch(/data-timmy='pick'/);
     // the SDK's licence state is still said in words on the page (nothing of the SDK's notice is hidden), with whether Timmy
     // had a key to hand the SDK: the page says that a key is missing, never the key
+    // (round R25: the state is the SDK's own word in the summary, always whole; the whole sentence is one press away)
     await page.waitForFunction(() => /tldraw: /.test(document.querySelector('.tx-master-kept')?.textContent || ''));
-    const licence = await page.locator('.tx-master-kept').innerText();
+    const word = page.locator('.tx-master-licence');
+    expect(await word.innerText()).toMatch(/^tldraw: [a-z-]+$/);
+    await word.click();
+    const licence = await page.locator('#tx-master-licence-words > span').innerText();
     if (!process.env.TLDRAW_LICENSE_KEY) expect(licence).toMatch(/no tldraw key was given to Timmy \(TLDRAW_LICENSE_KEY is not set where it was started\) · tldraw: unlicensed/);
     else expect(licence).not.toContain(process.env.TLDRAW_LICENSE_KEY);
-    expect(await page.locator('.tx-master-kept').getAttribute('title')).toBe(licence);
+    expect(await word.getAttribute('title')).toBe(licence);
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#tx-master-licence-words').count()).toBe(0);
     // the page's tools row no longer repeats what the dock does
     expect(await page.locator('.ta-toolsrow [data-master="add-harness"]').count()).toBe(0);
     await shot('10-dock');
@@ -258,7 +264,9 @@ describe.skipIf(!browserPath || !hasTmux)('the Master board’s own toolbar: the
     await page.mouse.move(p.x - 30, p.y - 20);
     await page.mouse.move(p.x, p.y, { steps: 4 });
     await page.waitForTimeout(120);
-    expect(await amberIn({ x: p.x - 150, y: p.y - 100, width: 300, height: 200 }), 'the landing place').toBeGreaterThan(60);
+    // (round R25: the board has more room, so it opens at 100 % here and the landing place is drawn at the note's full size;
+    // the box read is wide enough for its outline at 100 %, where a note is 320 × 210 around the pointer)
+    expect(await amberIn({ x: p.x - 190, y: p.y - 140, width: 380, height: 280 }), 'the landing place').toBeGreaterThan(60);
     await shot('13-note-landing');
     await page.mouse.click(p.x, p.y);
     await page.waitForSelector(`${board} .tx-master-note`);

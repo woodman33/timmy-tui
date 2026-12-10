@@ -96,6 +96,8 @@ button { font: inherit; }
 .ta-cell + .ta-cell { border-left: 1px solid var(--ta-edge); }
 .ta-cell-k { margin: 0; font-size: 10px; letter-spacing: .16em; color: var(--timmy-ui-text-muted, #9AAFC3); font-weight: 500; }
 .ta-cell-v { margin: 3px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; font-size: 14px; }
+/* (round R25) what a page puts at the end of its summary, on the summary's line (a lean page's state words and its few tools) */
+.ta-band-end { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
 
 .ta-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-height: 0; }
 .ta-body.has-context { grid-template-columns: minmax(0, 1fr) 340px; }

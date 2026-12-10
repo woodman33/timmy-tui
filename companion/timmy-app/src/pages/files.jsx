@@ -233,7 +233,6 @@ export default function FilesPage() {
         <Tool glyph="↑" label="Up a folder" onClick={list && list.ok && list.parent !== null ? () => setPath(list.parent) : null} why="at the project's root" />
         <Tool glyph="⟳" label="Read again" onClick={() => { setList(null); getJson(`/api/files?${q(path)}`).then(setList); }} />
         <Tool glyph="✎" label="Edit" why="read-only: the companion has no route that writes a file" />
-        <Tool glyph="⎘" label="Attach to chat" why="not in this build" />
       </>}>
       <Panel id="files" kicker="THE PROJECT'S FILES" title="This folder"
         tools={entries.length > 8 ? <input className="ta-search tx-files-filter" type="search" placeholder="Filter this folder" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter this folder" /> : null}>

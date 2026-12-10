@@ -91,7 +91,42 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 /* ── the right pane: the run, on tldraw ── */
 .tx-master-board { position: relative; min-width: 0; min-height: 0; border-radius: 14px; border: 1px solid var(--tx-master-line); overflow: hidden; background: var(--tx-master-surface); }
 .tx-master-board .tl-container { position: absolute; inset: 0; }
-.tx-master-kept { margin-left: auto; font-size: 12px; color: var(--timmy-ui-text-muted, #9AAFC3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── round R25: the page is lean. The summary is one line: the five facts, then the board's saved state, tldraw's own
+   state in the SDK's word (never cut: the whole sentence is one press away), Records and Receipts. Nothing sits under
+   the two panes, so the board takes the height. A fact that needs a look (tmux not found, a board that did not save) is
+   never the one a narrow window drops. ── */
+.ta-page.is-headless[data-page="master"] { padding: 10px 16px; gap: 8px; }
+.ta-page[data-page="master"] .ta-band { display: flex; align-items: center; gap: 0 18px; min-height: 36px; padding: 0 6px 0 14px; border-radius: 10px; box-shadow: none;
+  container: tx-master-band / inline-size; }
+.ta-page[data-page="master"] .ta-cell { display: flex; align-items: baseline; gap: 7px; padding: 0; min-width: 0; flex: 0 1 auto; }
+.ta-page[data-page="master"] .ta-cell + .ta-cell { border-left: 0; }
+.ta-page[data-page="master"] .ta-cell::after { content: none; }
+.ta-page[data-page="master"] .ta-cell-k { flex: none; }
+.ta-page[data-page="master"] .ta-cell-v { margin: 0; min-width: 0; font-size: 12.5px; }
+.ta-page[data-page="master"] .ta-band-end { gap: 2px; }
+.ta-page[data-page="master"] .ta-band-end .ta-tool { min-height: 28px; padding: 0 9px; font-size: 12px; border-radius: 8px; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-master-alert { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-kept { display: inline-flex; align-items: center; min-width: 0; font-size: 12px; color: var(--timmy-ui-text-muted, #9AAFC3); white-space: nowrap; }
+.tx-master-saved { padding: 0 8px; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; }
+.tx-master-saved.is-alert { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-sumbtn { display: inline-flex; align-items: center; flex: none; min-height: 28px; padding: 0 9px; border: 1px solid transparent; border-radius: 8px; background: none;
+  color: var(--timmy-ui-text-secondary, #BDCADA); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.tx-master-sumbtn:hover { background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); color: var(--timmy-ui-text, #ECF1F5); }
+.tx-master-sumbtn[aria-expanded="true"] { border-color: var(--ta-edge-lit); background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); color: var(--timmy-ui-text, #ECF1F5); }
+.tx-master-sumbtn.is-attention, .tx-master-sumbtn-bad { color: var(--timmy-ui-focus, #FFB000); }
+.tx-master-sumwords { flex: none; margin: 0 0 8px; padding: 6px 6px 6px 14px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--ta-edge); border-radius: 10px;
+  background: var(--timmy-ui-elev-surface, #111A23); font-size: 12.5px; line-height: 1.45; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-master-sumwords > span { flex: 1 1 auto; min-width: 0; }
+/* a narrower summary drops what the page says elsewhere, never a fact that needs a look: the engine and the saved state first
+   (both are on the board: a session's node, the dock), then the sessions (their nodes), then the project (the top bar) */
+@container tx-master-band (max-width: 1120px) {
+  .ta-page[data-page="master"] .ta-cell[data-cell="ENGINE"]:not(:has(.tx-master-alert)), .ta-page[data-page="master"] .tx-master-saved:not(.is-alert) { display: none; }
+}
+@container tx-master-band (max-width: 940px) { .ta-page[data-page="master"] .ta-cell[data-cell="SESSIONS"] { display: none; } }
+@container tx-master-band (max-width: 720px) { .ta-page[data-page="master"] .ta-cell[data-cell="PROJECT"] { display: none; } }
+@media (max-width: 900px) { .ta-page[data-page="master"] .ta-band { flex-wrap: wrap; padding-block: 4px; } }
+@media (pointer: coarse) { .tx-master-sumbtn, .ta-page[data-page="master"] .ta-band-end .ta-tool { min-height: 44px; } }
 
 .tx-master-node { background: var(--tx-master-surface); border-color: var(--tx-master-line-strong); color: var(--tx-master-text); }
 .tx-master-node .ta-node-head { background: linear-gradient(110deg, color-mix(in srgb, var(--tx-master-green) 9%, transparent), transparent 62%); border-bottom-color: var(--tx-master-line); }
@@ -232,6 +267,15 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
   .tx-dock-label, .tx-dock-btn .ta-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tx-dock-btn { min-width: 38px; min-height: 38px; padding: 5px; }
   .tx-dock-zoom { display: none; }
+}
+/* (round R25) what the SDK draws in the board's corner is never covered. While it draws something there (master-dock.jsx
+   reads the page for it), the dock keeps clear of both corners, so it stays centred and the SDK's own element stays whole;
+   the dock asks its own width as before, so with less room it shows its glyphs alone, and tighter ones on a board with
+   very little. */
+.tx-dock-wrap[data-corner="taken"] { padding-inline: 136px; }
+@container tx-dock (max-width: 540px) {
+  .tx-dock-btn { min-width: 32px; padding: 5px 3px; }
+  .tx-dock-sep { margin-inline: 1px; }
 }
 
 .tx-master-note { border-color: color-mix(in srgb, var(--tx-master-text) 34%, var(--tx-master-line-strong)); }

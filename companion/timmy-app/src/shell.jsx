@@ -6,7 +6,7 @@
 // next action → work area → contextual tools and details → progress and evidence.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { onRequest, requestLog } from './api.js';
-import { GROUPS, PAGES, SHORT_MENU, inShortMenu, pageOf } from './nav.js';
+import { GROUPS, PAGES, SHORT_MENU, inShortMenu, isLean, pageOf } from './nav.js';
 import { goTo, loadProjects, setDock, setDrawer, setMenuShort, setRailSlim, setTheme, switchProject, useApp } from './store.js';
 import { Button, clock } from './ui.jsx';
 
@@ -198,11 +198,12 @@ export function Topbar() {
 // ── the page frame ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * One page. `actions` (the head's buttons: the primary first), `band` (cells: [label, value]… or null), `context` (the right
- * column; its heading is the page's `context` word), `tools` (the page's tools row, under the work), `fill` (the work area
- * takes the page's height: the Chat, the Canvas), `children` (the work area).
+ * One page. `actions` (the head's buttons: the primary first), `band` (cells: [label, value]… or null), `bandEnd` (round
+ * R25: what stands at the end of the summary, on its line: a lean page's state words and its few tools), `context` (the
+ * right column; its heading is the page's `context` word), `tools` (the page's tools row, under the work), `fill` (the work
+ * area takes the page's height: the Chat, the Canvas), `children` (the work area).
  */
-export function Page({ id, actions, band, context, contextTitle, tools, fill = false, compact = fill, head = true, children, note }) {
+export function Page({ id, actions, band, bandEnd, context, contextTitle, tools, fill = false, compact = fill, head = true, children, note }) {
   const p = pageOf(id);
   return (
     <div className={`ta-page${fill ? ' is-fill' : ''}${compact ? ' is-compact' : ''}${head ? '' : ' is-headless'}`} data-page={p.id}>
@@ -217,8 +218,9 @@ export function Page({ id, actions, band, context, contextTitle, tools, fill = f
       {band && band.length ? (
         <section className="ta-band" aria-label="Summary">
           {band.map(([k, v], i) => (
-            <div key={`${k}-${i}`} className="ta-cell"><p className="ta-cell-k">{k}</p><div className="ta-cell-v">{v}</div></div>
+            <div key={`${k}-${i}`} className="ta-cell" data-cell={k}><p className="ta-cell-k">{k}</p><div className="ta-cell-v">{v}</div></div>
           ))}
+          {bandEnd ? <div className="ta-band-end">{bandEnd}</div> : null}
         </section>
       ) : null}
       {note ? <p className="ta-page-note" role="status">{note}</p> : null}
@@ -270,16 +272,27 @@ let logVersion = 0;
 onRequest(() => { logVersion += 1; });
 const useLogVersion = () => useSyncExternalStore(subscribeLog, () => logVersion);
 
+/** How many of this page's requests to the companion were not ok (no answer, or an answer of 400 or more). */
+export const requestsNotOk = () => requestLog().filter((l) => l.status === 0 || l.status >= 400).length;
+/** The count of {@link requestsNotOk}, read again whenever a request ends. */
+export const useRequestsNotOk = () => { useLogVersion(); return requestsNotOk(); };
+
 export function Dock() {
   const open = useApp((s) => s.dock);
+  const lean = isLean(useApp((s) => s.page));
   useLogVersion();
   const [source, setSource] = useState('local');
+  const bar = useRef(null);
+  const was = useRef(open);
+  // (round R25) opened from a lean page's summary, the records take the focus: their bar is how they are closed again
+  useEffect(() => { if (lean && open && !was.current && bar.current) bar.current.focus(); was.current = open; }, [lean, open]);
   const lines = requestLog();
   const last = lines[lines.length - 1];
   const failed = lines.filter((l) => l.status === 0 || l.status >= 400).length;
+  if (lean && !open) return null;
   return (
     <section className={`ta-dock${open ? ' is-open' : ''}`} aria-label="Records">
-      <button type="button" className="ta-dock-bar" aria-expanded={open} onClick={() => setDock(!open)}>
+      <button type="button" ref={bar} className="ta-dock-bar" aria-expanded={open} onClick={() => setDock(!open)}>
         <span className="ta-dock-k">RECORDS</span>
         {/* G4: diagnostics are secondary: the bar says only what needs a look (a request not ok); the count is in the records */}
         {failed ? <span className="ta-dock-sum ta-dock-bad">{failed} request{failed === 1 ? '' : 's'} not ok</span> : null}
@@ -317,15 +330,21 @@ export function Footer() {
   const config = useApp((s) => s.config);
   const license = useApp((s) => s.license);
   const canvasIo = useApp((s) => s.canvasIo);
+  const lean = isLean(useApp((s) => s.page));
   const project = config && config.project ? config.project.name : null;
+  // (round R25) a lean page keeps the height for its work: its own summary says the licence state
+  if (lean) return null;
   return (
     <footer className="ta-footer">
       <span>Local workspace{project ? ` · ${project}` : ''}</span>
       <span className="ta-footer-sep" aria-hidden="true">·</span>
       <span title={license ? license.words : ''}>Canvas licence: {license ? license.state : 'read when the Canvas opens'}</span>
-      <span className="ta-footer-sep" aria-hidden="true">·</span>
-      <button type="button" className="ta-footer-btn" disabled={!canvasIo} onClick={() => canvasIo && canvasIo.export()} title={canvasIo ? 'Save this project’s canvas as a file' : 'Open the Canvas first'}>Export canvas</button>
-      <button type="button" className="ta-footer-btn" disabled={!canvasIo} onClick={() => canvasIo && canvasIo.import()} title={canvasIo ? 'Open a canvas file into this project’s canvas' : 'Open the Canvas first'}>Import</button>
+      {/* (round R25) Export and Import are offered where they work: on the page that holds the open Canvas */}
+      {canvasIo ? <>
+        <span className="ta-footer-sep" aria-hidden="true">·</span>
+        <button type="button" className="ta-footer-btn" onClick={() => canvasIo.export()} title="Save this project’s canvas as a file">Export canvas</button>
+        <button type="button" className="ta-footer-btn" onClick={() => canvasIo.import()} title="Open a canvas file into this project’s canvas">Import</button>
+      </> : null}
       <span className="ta-footer-right">tldraw {config && config.tldrawVersion ? config.tldrawVersion : ''}</span>
     </footer>
   );

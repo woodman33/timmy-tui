@@ -134,7 +134,6 @@ export default function RunsPage() {
         {KINDS.map(([id, label]) => <Tool key={id} label={label} pressed={kind === id} onClick={() => setKind(id)} />)}
         <span className="ta-toolsrow-sep" aria-hidden="true" />
         <Tool glyph="↻" label={asking ? 'Reading…' : 'Read again'} onClick={asking ? null : read} />
-        <Tool glyph="⎙" label="Export receipts" why="not in this build" />
       </>}>
       <Panel id="runs" kicker="THE PROJECT" title="Runs and receipts"
         tools={ok ? <span className="ta-muted">read {clock(answer.readAt)}</span> : null}>

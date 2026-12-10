@@ -24,6 +24,11 @@
 // Round R24, slice 3: the board's toolbar is Timmy's own (master-dock.jsx: the dock), in place of tldraw's generic one: Pick,
 // Move, Harness, Workflow, Wire, Note, Ask, Tidy and Fit, with Timmy's cursors, drag box and selection frame, all through the
 // SDK's own customization API. The dock adds what the `+` command adds, at the place the person clicks.
+//
+// Round R25 (the operator's order of 2026-12-10, after the first real run on macOS): the page is lean. Its summary is one
+// line (the five facts, then the board's saved state, the tldraw licence state in the SDK's own word, Records and
+// Receipts); nothing sits under the two panes (the frame draws no footer here, and its records bar only while the records
+// are open); the chat takes 32 % by default. The board's fit rule is unchanged: it opens closer because it has the room.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_THEME, DefaultStylePanel, Tldraw, loadSnapshot, react, useEditor, useValue } from 'tldraw';
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
@@ -34,8 +39,8 @@ import { getJson, postJson } from '../api.js';
 import { useCatalog } from '../catalog.jsx';
 import { Markdown } from '../md.jsx';
 import { whereOf } from '../models-parts.jsx';
-import { Page, Tool } from '../shell.jsx';
-import { activityOf, getState, goTo, newConversation, projectQuery, say, send, setLicense, stop, useApp } from '../store.js';
+import { Page, Tool, useRequestsNotOk } from '../shell.jsx';
+import { activityOf, getState, goTo, newConversation, projectQuery, say, send, setDock, setLicense, stop, useApp } from '../store.js';
 import {
   agentUsed, attach, clearAttached, composeMessage, detach, forgetRunLog, getMaster, loadSkill, note, openRequestOf, openSession, parsePlus, planWords,
   readRunLog, refreshMaster, sessionName, sessionWord, splitMessage, toolCalls, useMaster,
@@ -433,7 +438,10 @@ function Repl({ editor, inject }) {
 // ── the page ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const SPLIT = 'timmy-app:master-split';
-const readSplit = () => { try { const v = Number(localStorage.getItem(SPLIT)); return v >= 24 && v <= 70 ? v : 40; } catch { return 40; } };
+/** The chat's share of the two panes, in percent: the one a person dragged it to, else 32 (round R25: the board is the main thing). */
+const SPLIT_DEFAULT = 32;
+const readSplit = () => { try { const v = Number(localStorage.getItem(SPLIT)); return v >= 24 && v <= 70 ? v : SPLIT_DEFAULT; } catch { return SPLIT_DEFAULT; } };
+const LICENCE_WORDS_ID = 'tx-master-licence-words';
 
 export default function MasterPage() {
   const config = useApp((s) => s.config);
@@ -447,6 +455,12 @@ export default function MasterPage() {
   const [desk, setDesk] = useState(null);
   const [kept, setKept] = useState(null);
   const [split, setSplit] = useState(readSplit);
+  const [licenceOpen, setLicenceOpen] = useState(false);
+  const dockOpen = useApp((s) => s.dock);
+  const notOk = useRequestsNotOk();
+  const licenceChip = useRef(null);
+  const recordsChip = useRef(null);
+  const dockWas = useRef(dockOpen);
   const inject = useMaster((s) => s.inject);
   const runlog = useMaster((s) => s.runlog);
   const wrap = useRef(null);
@@ -554,6 +568,13 @@ export default function MasterPage() {
     });
   }, [editor]);
 
+  // the records, closed from their own bar: the focus goes back to the summary's Records (their bar is not drawn while closed)
+  useEffect(() => {
+    if (dockWas.current && !dockOpen && recordsChip.current && (!document.activeElement || document.activeElement === document.body)) recordsChip.current.focus();
+    dockWas.current = dockOpen;
+  }, [dockOpen]);
+  const closeLicence = useCallback(() => { setLicenceOpen(false); if (licenceChip.current) licenceChip.current.focus(); }, []);
+
   const drag = useCallback((e) => {
     const box = wrap.current ? wrap.current.getBoundingClientRect() : null;
     if (!box) return;
@@ -566,29 +587,49 @@ export default function MasterPage() {
 
   const sessions = master && Array.isArray(master.sessions) ? master.sessions : [];
   const open = sessions.filter((s) => s.state === 'open');
+  const shared = open.filter((s) => s.agents).length;
   const tmux = master && Array.isArray(master.engines) ? master.engines.find((e) => e.id === 'tmux') : null;
   const choice = view && view.choice;
+  // the board's saved state: the words, and whether they need a look (a board that did not open or did not save)
+  const keptBad = kept ? !['saved', 'saving', 'pending'].includes(kept.phase) : !!(desk && !desk.ok);
   const keptWords = kept ? (kept.phase === 'saved' ? `board saved · revision ${kept.revision}` : kept.phase === 'saving' || kept.phase === 'pending' ? 'saving the board…' : `board not saved: ${kept.words || kept.phase}`) : desk && !desk.ok ? `board not opened: ${desk.error}` : '';
   // tldraw's own verdict, in words; and, while it is not "licensed", whether Timmy had a key to hand it at all (round R24,
   // slice 3: the page never shows the key, only whether one reached it, so a person can tell a missing key from a refused one)
   const unlicensed = !!licenseState && /^(unlicensed|expired)/.test(String(licenseState.state || ''));
   const keyWords = !unlicensed ? '' : config && config.licenseKey ? 'a tldraw key was given to Timmy, and the SDK does not accept it here' : 'no tldraw key was given to Timmy (TLDRAW_LICENSE_KEY is not set where it was started)';
   const licenseWords = licenseState && licenseState.words ? `${keyWords ? `${keyWords} · ` : ''}tldraw: ${licenseState.words}` : '';
+  // (round R25) the state that changes what a person sees (the SDK's watermark, an expired licence) is the one that asks for a look
+  const licenceNeedsLook = !!licenseState && (licenseState.watermark || licenseState.state === 'expired');
   return (
     <Page id="master" fill head={false} note={noteWords}
       band={[
         ['PROJECT', project ? <span title={project.display || project.name}>{project.name}</span> : <span className="ta-muted">no project named</span>],
         ['MODEL', !view ? <span className="ta-muted">Reading…</span> : choice && choice.chosen ? <>{choice.model} <span className="ta-muted">· {whereOf(view.route)}</span></> : <span className="ta-muted">none chosen</span>],
         ['AGENT', <StateWord key="a" word={activityOf(turn)} />],
-        ['SESSIONS', master ? <>{open.length} open <span className="ta-muted">· {open.filter((s) => s.agents).length} the agent may use</span></> : <span className="ta-muted">{masterError || 'Reading…'}</span>],
-        ['ENGINE', tmux ? (tmux.available ? <>tmux <span className="ta-muted">{String(tmux.version || '').replace(/^tmux\s*/, '')}</span></> : <span className="ta-muted">tmux not found</span>) : <span className="ta-muted">—</span>],
+        ['SESSIONS', master ? <>{open.length} open{shared ? <span className="ta-muted"> · {shared} the agent may use</span> : null}</> : <span className="ta-muted">{masterError || 'Reading…'}</span>],
+        ['ENGINE', tmux ? (tmux.available ? <>tmux <span className="ta-muted">{String(tmux.version || '').replace(/^tmux\s*/, '')}</span></> : <span className="tx-master-alert">tmux not found</span>) : <span className="ta-muted">—</span>],
       ]}
-      tools={<>
-        <span className="ta-toolsrow-k">MASTER</span>
-        {/* (round R24, slice 3) Harness, Shell, Workflow node and Fit moved to the board's own dock, where they act on the board */}
+      bandEnd={<>
+        {/* (round R25) what stood in a tools row under the panes: the board's saved state, the licence state, the records, the receipts */}
+        <span className="tx-master-kept">
+          {keptWords ? <span className={`tx-master-saved${keptBad ? ' is-alert' : ''}`} role={keptBad ? 'status' : undefined} title={keptWords}>{keptWords}</span> : null}
+          {/* tldraw's state in the SDK's own word, always whole; the whole sentence, and whether Timmy had a key to give, one press away */}
+          {licenseState ? (
+            <button type="button" ref={licenceChip} className={`tx-master-sumbtn tx-master-licence${licenceNeedsLook ? ' is-attention' : ''}`} data-master="licence" aria-expanded={licenceOpen} aria-controls={LICENCE_WORDS_ID}
+              title={licenseWords} onClick={() => setLicenceOpen((v) => !v)} onKeyDown={(e) => { if (e.key === 'Escape' && licenceOpen) { e.preventDefault(); closeLicence(); } }}>tldraw: {licenseState.state}</button>
+          ) : null}
+        </span>
+        <button type="button" ref={recordsChip} className="tx-master-sumbtn" data-master="records" aria-expanded={dockOpen} title="This page’s own requests to the companion on this computer" onClick={() => setDock(!dockOpen)}>
+          Records{notOk ? <span className="tx-master-sumbtn-bad"> · {notOk} request{notOk === 1 ? '' : 's'} not ok</span> : null}
+        </button>
         <Tool glyph="☰" label="Receipts" onClick={() => goTo('runs')} />
-        <span className="tx-master-kept" role="status" title={`${keptWords}${licenseWords ? ` · ${licenseWords}` : ''}`}>{keptWords}{licenseWords ? ` · ${licenseWords}` : ''}</span>
       </>}>
+      {licenceOpen && licenseState ? (
+        <p className="tx-master-sumwords" id={LICENCE_WORDS_ID} role="status" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeLicence(); } }}>
+          <span>{licenseWords}</span>
+          <button type="button" className="tx-master-sumbtn" onClick={closeLicence}>Close</button>
+        </p>
+      ) : null}
       <div className="tx-master-split" ref={wrap} style={{ gridTemplateColumns: `minmax(320px, ${split}%) 10px minmax(0, 1fr)` }}>
         <Repl editor={editor} inject={inject} />
         <div className="tx-master-divider" role="separator" aria-orientation="vertical" aria-label="Resize the two panes" onPointerDown={drag} />

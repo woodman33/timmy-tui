@@ -378,6 +378,31 @@ and a local model in Ollama.
 - Removing a TEST node does not stop its run or remove its record: the node is a view. The Control Room page lists the
   run, with Stop and its diffs.
 
+## The lean page (round R25)
+
+After the first real run on macOS the page was changed so that the board is the main thing on it
+(docs/master-lean-and-providers-spec.md holds the criteria; tests/timmy-app-master-lean-browser.test.ts checks each).
+
+- **The summary is one line.** PROJECT, MODEL, AGENT, SESSIONS and ENGINE, then the board's saved state, tldraw's
+  state, Records and Receipts. A narrower window drops the engine and the saved state first, then the sessions, then
+  the project: never a fact that needs a look (tmux not found, a board that did not save).
+- **Nothing sits under the two panes.** The tools row is gone; the frame draws no footer on this page, and its records
+  bar only while the records are open. Records, in the summary, opens them and says how many of this page's requests
+  were not ok.
+- **tldraw's state is the SDK's own word**, always whole: `tldraw: unlicensed`, `tldraw: licensed`, and so on. Pressing
+  it says the SDK's whole sentence and whether Timmy had a key to give it, never the key. It asks for a look only when
+  the state changes what a person sees (the SDK's watermark, an expired licence).
+- **The dock keeps out of the corner the SDK draws in.** While tldraw draws its notice or its watermark in the board's
+  corner, the dock leaves both corners free, so it stays centred and the notice stays whole. The page reads the corner
+  from what is drawn; nothing of the SDK's is moved, covered or hidden.
+- **The chat takes 32 % by default** (it was 40 %). A split you dragged is kept.
+- **The board's fit rule is unchanged**: every node in view, clear of the dock, never closer than 100 %. At 1440 × 900
+  the board went from 777 × 595 to 898 × 784, so a new board opens at 87 % where it opened at 65 %.
+
+Also in this round: a tool with nothing behind it is not drawn (Chat's Attach, Files' Attach to chat and Runs' Export
+receipts said "not in this build"), and the footer offers Export and Import only on the page that holds the open
+Canvas.
+
 ## Who may do what
 
 - The routes behind the page (`/api/master/*`) answer the **operator** only (the launch token's holder). A signed-in

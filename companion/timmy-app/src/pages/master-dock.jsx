@@ -491,8 +491,37 @@ function DockButton({ id, on, toggle = false, disabled = false, why = '', onPres
 }
 
 /** The dock: tldraw's `Toolbar` component for the Master board. */
+/**
+ * Round R25: whether tldraw draws something of its own in the board's bottom corner (its notice, or its watermark). Read
+ * from the page as it is (the SDK decides what it draws and when: not on a board under 700 px, for one), never assumed
+ * from a state. The dock uses it only to keep out of that corner: nothing of the SDK's is moved, covered or hidden.
+ */
+function useSdkCorner(editor) {
+  const [taken, setTaken] = useState(false);
+  useEffect(() => {
+    const container = editor.getContainer();
+    const read = () => {
+      const el = container.querySelector('[class*="tl-watermark"]');
+      const drawn = el ? (el.querySelector('button, img, a') || el).getBoundingClientRect() : null;
+      setTaken(!!drawn && drawn.width > 0 && drawn.height > 0);
+    };
+    read();
+    // (the SDK adds its element beside the canvas, and changes it when the board's width crosses its own "mobile" line;
+    // however often the board's own nodes change, the corner is read at most once a frame)
+    let frame = 0;
+    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; read(); }); };
+    const added = new MutationObserver(soon);
+    added.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-mobile', 'data-unlicensed'] });
+    const resized = new ResizeObserver(soon);
+    resized.observe(container);
+    return () => { added.disconnect(); resized.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, [editor]);
+  return taken;
+}
+
 export function MasterDock() {
   const editor = useEditor();
+  const sdkCorner = useSdkCorner(editor);
   const tool = useValue('timmy dock: tool', () => editor.getCurrentToolId(), [editor]);
   const zoom = useValue('timmy dock: zoom', () => Math.round(editor.getZoomLevel() * 100), [editor]);
   const askable = useValue('timmy dock: something to ask about', () => editor.getSelectedShapes().some((s) => isOwn(s)), [editor]);
@@ -533,7 +562,7 @@ export function MasterDock() {
   };
   const waits = (kind) => tool === 'timmy-place' && !!want && want.kind === kind;
   return (
-    <div className="tx-dock-wrap" {...keepOut}>
+    <div className="tx-dock-wrap" data-corner={sdkCorner ? 'taken' : undefined} {...keepOut}>
       {hint ? <p className="tx-dock-hint" role="status">{hint}</p> : null}
       <div className="tx-dock" role="group" aria-label="The board’s tools" data-tool={tool} data-waits={want ? want.kind : ''}>
         <DockButton id="pick" toggle on={tool === 'select'} onPress={() => editor.setCurrentTool('select')} />

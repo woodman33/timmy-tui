@@ -29,7 +29,9 @@ export const PAGES = Object.freeze([
   // round R23 (the operator's order of 2026-12-09): the dual master screen, the agent's chat and the run's nodes side by side
   { id: 'master', group: 'start', glyph: '◧', title: 'Master', kicker: 'START / CHAT + EVERY HARNESS',
     lead: 'The agent’s chat on the left and the run on the right: a terminal node per harness session, the tool calls and the receipts. / skills, @ integrations, + a harness.',
-    context: 'The run' },
+    // (round R25) a lean page: its work takes the page's height, so the frame draws no footer there, and no records bar
+    // while the records are closed: the page's own summary line opens the records and says the licence state
+    context: 'The run', lean: true },
   // the four launch mini-apps, each its owner's app, hosted through Timmy's frame gateway (or waiting, in words)
   { id: 'card-lab', group: 'apps', glyph: '▧', title: 'Image Analysis', kicker: 'APP / IMAGE',
     lead: 'Scan, inspect and analyze images with the native Rive scanner and capture workflow, then research and decide on what it found.',
@@ -98,6 +100,8 @@ export const PAGES = Object.freeze([
 
 export const pageOf = (id) => PAGES.find((p) => p.id === id) || PAGES[0];
 export const isPage = (id) => PAGES.some((p) => p.id === id);
+/** Round R25: whether a page is lean (the frame keeps its footer and its closed records bar out of that page's way). */
+export const isLean = (id) => Boolean(pageOf(id).lean);
 
 /**
  * Round R24: the short menu (the operator's "small, vertical permanent menu"): the five pages the Master screen works

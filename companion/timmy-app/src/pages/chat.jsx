@@ -1,7 +1,7 @@
 // R12 (the finish brief): Chat — Timmy's main screen. The conversation and one composer (one Send; Stop reachable while a turn
 // runs) in the work area; the model choice (OpenRouter · Ollama · Cloudflare), the agent's AgentConsole face and the route in the
-// context column; the chat's tools on the tools row (each goes to the page that does it, or says it is not in this build). Every
-// turn is the real agent's (POST /api/chat/turn, contract C3).
+// context column; the chat's tools on the tools row (each goes to the page that does it; round R25: a tool with nothing
+// behind it is not drawn). Every turn is the real agent's (POST /api/chat/turn, contract C3).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Markdown } from '../md.jsx';
 import { ActionFace, ConsoleFace } from '../rive.jsx';
@@ -269,7 +269,6 @@ export default function ChatPage() {
       context={<Context theme={theme} />} contextTitle="Agent & model"
       tools={<>
         <span className="ta-toolsrow-k">CHAT TOOLS</span>
-        <Tool glyph="⎘" label="Attach" why="not in this build" />
         <Tool glyph="⚙" label="Tools" onClick={() => goTo('tools')} />
         <Tool glyph="⇶" label="Plan & run" onClick={() => goTo('workflows')} />
         <Tool glyph="⚑" label="Permissions" onClick={() => goTo('settings')} />
