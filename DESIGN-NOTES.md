@@ -1,7 +1,7 @@
 # VoxVision & Multi-Engine Swarm Architecture — Design Notes
 
 > **Session context:** Architecture & roadmap notes from the December 12, 2026 design session.
-> **Baseline audited:** `timmy-next` branch (head `92092b27`, 1,866 commits ahead of `main`).
+> **Baseline audited:** `timmy-next` branch (head `7858e42`, post-PR #127, 1,870 commits ahead of `main`).
 > **Governance:** Companion to [`AGENTS.md`](AGENTS.md), [`DOCTRINE.md`](DOCTRINE.md), [`DESIGN.md`](DESIGN.md), and [`decisions.md`](decisions.md). This document is a design & roadmap specification; it does not claim unbuilt capabilities are implemented or lift any standing gate or HOLD.
 > **Geometry disclaimer (DOCTRINE §15):** *Timmy can compute and verify dimensions of generated CAD. Converting that CAD cannot establish the dimensions or density of a physical object.*
 
@@ -27,31 +27,33 @@ Timmy is evolving toward a unified **spatial-aware, multi-engine creative swarm*
 | **In-Process Multi-Agent** | `src/agent/multi-agent.ts` (`AgentSwarm`, `PROFILES`) | **Skeleton only.** Defines model-agnostic `orchestrator`, `code-review`, `research`, `generate`, `chat` profiles; code explicitly notes no surface wires it today. | Superseded for 3D swarms by UPMD slot contracts + FastMCP Blackboard; keep additive compatibility. |
 | **Engine Room & Fleet** | `lanes/engine-room/node.mjs`, `fleet/fleet.json`, `fleet/nodes.example.json`, `src/fleet/`, `lanes/engines/` (`houdini/`, `unreal/`, `blender/`, `usd/`, `defold/`, `unity/`, `godot/`, `cocos/`), `workers/unreal/timmy_unreal.py` + `unreal_readback.py`, `templates/unreal-starter/` | **Partially proven.** Tailscale SSH DGX Spark lifecycle (`probe\|join\|ollama\|pick\|pull\|serve\|register\|prove`), Houdini 22.0.429 templates (`karma-still`, `procedural-asset`, `usd-export`) & Blender/USD proven; `timmy_unreal.py` exercised on UE 5.8.2 with two-pass readback (`lanes/engines/unreal/env-lock.json` still `installed: false` on default Mac profile); **no FAB adapter yet**. | Wire DGX Spark workers for `fVDB`/depth/segmentation offload, add FAB catalog/import adapter, and wrap Houdini/FAB/Unreal behind Code Mode + UPMD contracts. |
 | **Edge Commander & Code Mode** | `lanes/commander/cli.mjs`, `workers/ai-proxy/src/commander.ts`, `workers/ai-proxy/src/code.ts`, `workers/ai-proxy/package.json` | **Implemented.** Cloudflare Agents SDK (`agents` `^0.22.0`) SQLite Durable Object per room (`turns`, `memory`, `receipts`, `swarms`), WebSocket feed, handoff hold tokens, spend cap/kill switch, and `@cloudflare/codemode` (`^0.5.1`) `DynamicWorkerExecutor` running single `async () => …` scripts. | Extend Code Mode to 2-tool `search` + `execute` (~1k-token overhead) across 2,000+ engine APIs; add local Python FastMCP 3.1 `CodeMode` (Monty sandbox). |
-| **Master Auto-Node Board** | `companion/timmy-app/src/pages/master.jsx`, `master-nodes.jsx`, `master-dock.jsx`, `src/companion/master.ts`, `src/session/` (`TmuxEngine`, `session.cue`, `harnesses.ts`) | **Exercised (headless Chromium + tmux).** Dual-pane REPL + licensed `tldraw` 5.5.2 board; auto-spawns `TOOL`/`PLUGIN` (`timmy-tool`, up to 12) and `ASKED` (`timmy-plan`) nodes with operator-only **Open** / **Dismiss** gates; `TEST` nodes (`timmy-test`) for Control Room copy-runs; `Note` Branch/Add/Harvest limbs. | Add `BindingUtil` typed ports/wires for Houdini → FAB → Unreal slot handoffs, wire VoxVision/Roboflow auto-nodes, and surface `.intent` / blackboard state on the board. |
-| **Rive UI on tldraw** | `src/companion/assets/rive/timmy-ui/timmy-ui.riv` (`CONTRACT.json`, `create-controls.py`), `src/companion/client/rive-bindings.js`, `companion/timmy-app/src/rive.jsx`, `companion/studio-canvas/src/rive-shape.js` | **Drawn & tested.** Contract v2 `.riv` (93 KB, 7 artboards: `AgentConsole`, `ProviderCard`, `ActionButton`, `ActionButtonGlacier`, +3 previews) rendered inside tldraw `HTMLContainer` shapes using `@rive-app/canvas` (`^2.36.0`). State machine `TimmyUI` has `State` `0..4` (`Idle`, `Working/Checking`, `Approval`, `Stopped`, `Failed`) — **no `verified` pose**. | Migrate from imperative state-machine inputs (`useStateMachineInput` pattern) to Rive Data Binding / View Models (`useViewModelInstanceEnum`, `onTrigger`, `useGlobalViewModelInstance`), add a `verified` pose, and enforce WebGL context limits. |
+| **Master Auto-Node Board** | `companion/timmy-app/src/pages/master.jsx`, `master-nodes.jsx`, `master-dock.jsx`, `master-store.js`, `master-words.js`, `src/companion/master.ts`, `src/companion/runlog.ts`, `src/session/` (`TmuxEngine`, `session.cue`, `harnesses.ts`) | **Exercised (`7858e42` / post-PR #127).** Dual-pane REPL + licensed `tldraw` 5.5.2 board; auto-spawns `TOOL`/`PLUGIN` (`timmy-tool`, up to 12), `ASKED` (`timmy-plan`) with operator-only **Open** / **Dismiss** gates, `TEST` (`timmy-test`), `Note` Branch/Add/Harvest limbs, plus up to 50 organic `LIVE` nodes (`timmy-live`) driven over `POST /api/master/log` + `GET /api/master/log/stream` SSE. | Add `BindingUtil` typed ports/wires for Houdini → FAB → Unreal slot handoffs, wire VoxVision/Roboflow auto-nodes, and surface CUE `.intent` / blackboard state on the board. |
+| **Organic Auto-Spawn Pipeline & Agent Pass** | `src/utils/agent-passport.ts`, `src/drop/index.ts`, `src/taskforge/intent.ts`, `src/companion/runlog.ts`, `src/companion/server.ts`, `companion/timmy-app/src/live-rive-pool.js`, `tests/organic-autospawn-pipeline.test.ts` | **Verified on `timmy-next` (`7858e42`, post-PR #127; 12/12 Vitest passing in `tests/organic-autospawn-pipeline.test.ts`).** Ships Agent Pass variable-only credential isolation (`ap_tok_*` proxy tokens + allowlist env stripping), `inbox-<agentId>` + `intents/` runtime hot-drop watcher, JSON/YAML/frontmatter `.intent` parser + `runIntentPipeline` Predict–Verify–Recode loop, `POST /api/master/log` SSE broadcast, and 50-node `SharedLiveRivePool`. | Bridge `taskforge.intent/0.1` JSON/YAML/frontmatter contracts into CUE (`timmy.intent/1`) `cue vet` validation, wire broker-side proxy token resolution into FastMCP Blackboard / 3D workers, and attach spatial verifiers to `runIntentPipeline`. |
+| **Rive UI on tldraw** | `src/companion/assets/rive/timmy-ui/timmy-ui.riv` (`CONTRACT.json`, `create-controls.py`), `src/companion/client/rive-bindings.js`, `companion/timmy-app/src/rive.jsx`, `companion/timmy-app/src/live-rive-pool.js`, `companion/studio-canvas/src/rive-shape.js` | **Drawn & tested (`7858e42`).** Contract v2 `.riv` (93 KB, 7 artboards: `AgentConsole`, `ProviderCard`, `ActionButton`, `ActionButtonGlacier`, +3 previews) rendered inside tldraw `HTMLContainer` shapes via `@rive-app/canvas` (`^2.36.0`), plus `SharedLiveRivePool` reusing one offscreen 2D canvas (0 per-node WebGL contexts) across up to 50 `LIVE` nodes. `TimmyUI` has `State` `0..4` — **no `verified` pose**. | Migrate interactive cards from imperative state-machine inputs (`useStateMachineInput` pattern) to Rive Data Binding / View Models (`useViewModelInstanceEnum`, `onTrigger`, `useGlobalViewModelInstance`), and add a `verified` pose. |
 | **VoxVision, Geo & Roboflow** | `src/vox/` (`record.ts`, `preview.ts`, `rrd-cli.ts`, `projection.ts`, …), `companion/timmy-app/src/pages/voxvision.jsx`, `src/workbench/voxvision-tab.ts`, `lanes/geo/voxel_score.py`, `src/vision/`, `src/agent/vision-tools.ts`, `scripts/vision-bridge.py`, `scripts/roboflow-bridge.py`, `scripts/roboflow-mcp-server.ts`, `src/utils/roboflow*.ts` | **Separate subsystems.** Read-only VoxVision page (`timmy.vox/1` records from `/inspect`, `/measure`, `/detect`, `/compare`), Rerun CLI 0.38.1 inspection (`rrd-cli.ts`), metric voxel/Chamfer/F-score@τ scorer (`voxel_score.py`), OpenCV `Look`, and standalone Roboflow stdio MCP server (`roboflow_upload`, `roboflow_detect`, `roboflow_sample`). As `src/vox/preview.ts` states, **SAM 3, Depth Anything 3, and mask-to-voxel grids are not yet built**, and neither subsystem is wired into Master auto-nodes. | Build Battleship adaptive voxelization + Hermite Dual Contouring + `fVDB` + `SAM 3`/`RF-DETR` + `Rerun` streaming and connect spatial verdicts directly into Master nodes & blackboard gates. |
-| **OpenHands, UPMD & Zellij** | `workers/openhands/timmy_openhands.py`, `src/code-agents/openhands.ts`, `src/workflows/upmd.ts`, `workers/upmd/pty_run.py`, `templates/tray-workflow/WORKFLOW.md`, `src/agent/zellij.ts`, `src/agent/layouts/layout-timmy.kdl` | **Foundations present.** OpenHands runs single-shot Docker copy-runs (unexercised against live Docker in CI); `upmd` 0.2.7 parses `[name:…, deps:…]` code fences; isolated `ZellijManager` + KDL layout exist (Master sessions currently use `tmux` only). | Add Predict–Analyze–Recode OpenHands loop + conversation-fork hypothesis audit; extend UPMD with YAML frontmatter slot contracts; unify into a 1-second local Light Core. |
+| **OpenHands, UPMD & Zellij** | `src/taskforge/intent.ts` (`runIntentPipeline`, `createOpenHandsPredictor`), `workers/openhands/timmy_openhands.py`, `src/code-agents/openhands.ts`, `src/workflows/upmd.ts`, `workers/upmd/pty_run.py`, `templates/tray-workflow/WORKFLOW.md`, `src/agent/zellij.ts`, `src/agent/layouts/layout-timmy.kdl` | **Pipeline verified; container & UPMD extensions pending (`7858e42`).** `runIntentPipeline` + `createOpenHandsPredictor` (HTTP/CLI + deterministic local fallback) is verified in `tests/organic-autospawn-pipeline.test.ts` (12/12 Vitest passing); `workers/openhands/timmy_openhands.py` runs single-shot Docker copy-runs (unexercised against live Docker in CI); `upmd` 0.2.7 parses `[name:…, deps:…]` fences; isolated `ZellijManager` + KDL layout exist (`tmux` remains the active Master session engine). | Anchor spatial Predict–Analyze–Recode verifiers, containerized execution, and conversation-fork hypothesis audits on `runIntentPipeline`; extend UPMD with YAML frontmatter slot contracts; unify into a 1-second local Light Core. |
 
 ### Target End-to-End Architecture
 
 ```mermaid
 flowchart TB
   subgraph Truth["Single Source of Truth & Governance"]
-    INT[".intent Files<br/>intents/*.intent.cue / .ncl<br/>(Planned · cue vet / nickel typecheck)"]
+    INT[".intent Files<br/>JSON/YAML/Frontmatter Parser (Existing · 7858e42)<br/>→ CUE / Nickel Bridge (Planned · cue vet)"]
+    AP["Agent Pass Vault<br/>Scoped ap_tok_* Proxy Tokens & Env Stripping<br/>(Existing · agent-passport.ts)"]
     RCP[".timmy/receipts/runs.jsonl<br/>Mixed Stream: Hash-Chained Receipts + Bus Events<br/>(Existing)"]
   end
 
   subgraph ControlPlane["Visual Control Plane (companion/timmy-app · timmy-next)"]
-    REPL["Master REPL Chat<br/>/ skills · @ catalog · + nodes<br/>(Existing · master.jsx)"]
-    TLD["tldraw 5.5.2 Board<br/>TOOL / ASKED / TEST / Port BindingUtil<br/>(Existing base + Planned ports)"]
-    RIVE["Rive UI (timmy-ui.riv)<br/>@rive-app/canvas or Offscreen WebGL2<br/>View Models + verified pose<br/>(Existing v2 → Planned v3)"]
+    REPL["Master REPL Chat & POST /api/master/log SSE<br/>/ skills · @ catalog · + nodes · live stream<br/>(Existing · master.jsx, runlog.ts)"]
+    TLD["tldraw 5.5.2 Board<br/>TOOL / ASKED / TEST / 50 LIVE / Port BindingUtil<br/>(Existing base + LIVE · Planned ports)"]
+    RIVE["Rive UI (timmy-ui.riv)<br/>SharedLiveRivePool 2D (Existing) →<br/>v3 View Models + verified pose (Planned)"]
     REPL <--> TLD
     TLD --> RIVE
   end
 
   subgraph PreFlight["Predict–Analyze–Recode Loop (OpenHands SDK)"]
-    PRED["Predictor Agent<br/>PLAN.md + Spatial Prediction Manifest<br/>(Planned on timmy_openhands.py)"]
-    VER["Verifier / Analyzer<br/>Critic + /goal judge + PreToolUse hooks<br/>(Planned)"]
+    PRED["Predictor Agent<br/>runIntentPipeline + createOpenHandsPredictor (Existing)<br/>→ PLAN.md + Spatial Manifest (Planned)"]
+    VER["Verifier / Analyzer<br/>defaultIntentVerifier (Existing) →<br/>Critic + /goal judge + PreToolUse hooks (Planned)"]
     AUDIT["Post-Run Hypothesis Audit<br/>Immutable Event Log + Conversation Forking<br/>(Planned)"]
     PRED -->|"Predicted bounds / polycount / scripts"| VER
     VER -->|"Constraint violation → Recode"| PRED
@@ -88,6 +90,8 @@ flowchart TB
 
   INT --> VER
   INT --> BB
+  AP -->|"Isolated Env + $AGENT_PASS_* Refs"| PRED
+  AP -->|"Planned Broker Proxy Resolution"| CM
   REPL -->|"Operator Open / Dismiss Gate"| TLD
   TLD -->|"gate: approved_to_run"| BB
   VER -->|"Verified Plan"| BB
@@ -213,11 +217,29 @@ scene: #SceneIntent & {
 }
 ```
 
+### Shipped JSON/YAML/Frontmatter Intent Parser → CUE Validation Bridge
+
+Commit `7858e42` (PR #127) already ships the author-facing `.intent` intake parser in `src/taskforge/intent.ts` (verified in `tests/organic-autospawn-pipeline.test.ts`), accepting three drop-in formats under `intents/`:
+
+- **JSON** (`.intent` / `.json`),
+- **Flat & 1-level nested YAML-like key/value files** (`parseSimpleYaml`, dependency-free), and
+- **Markdown YAML frontmatter + prompt body** (`--- ... ---\n<body>`).
+
+`parseIntentText()` / `parseIntentFile()` normalize these formats through `validateIntentObject()` into a typed `IntentContract` (`schema_version: 'taskforge.intent/0.1'`, `id`, `goal`, `agent`, `credentials`, `maxRecodes`, `predictor`, `verify: { checks, expectContains }`, optional `target`, and `context`), returning structured `errors[]` on invalid contracts.
+
+To bridge this shipped drop-file intake layer cleanly into strict CUE (`timmy.intent/1`) and Nickel scene contracts without sacrificing low-friction authoring, end-to-end validation runs as a three-stage funnel:
+
+1. **Intake & canonical normalization (shipped in `src/taskforge/intent.ts`):** `startIntentWatcher()` / `src/drop/index.ts` reads dropped `intents/*.intent` files, parses JSON, YAML, or frontmatter via `parseIntentFile()`, validates required TaskForge fields via `validateIntentObject()`, and emits a canonical JSON representation alongside the raw file SHA-256.
+2. **CUE / Nickel contract vetting (planned bridge):**
+   - Simple `taskforge.intent/0.1` intents can proceed directly through `runIntentPipeline()` (maintaining backward compatibility with the 12-test organic autospawn suite).
+   - Multi-engine spatial contracts (`timmy.intent/1`, whether authored directly in `.intent.cue`/`.intent.ncl` or translated from JSON/YAML/frontmatter) are piped into `cue vet -c schemas/intent.cue <canonical.json>` (or `nickel typecheck`) to enforce cross-field frame units, bounds, polycount/clearance invariants, conditional `reference_truth` checks, and `budgets.max_usd`.
+3. **Bootstrap slot verification & Agent Pass handoff:** Only after contract vetting succeeds does the blackboard hash-pin the validated contract bytes (`intent_sha256`), mark the root `scene_intent` slot `verified`, resolve `contract.credentials` via `resolveAgentPassport()`, and dispatch downstream Predictor/Verifier or engine-slot claims.
+
 ---
 
 ## 4. Predict–Analyze–Recode Loop with OpenHands SDK
 
-Today, `workers/openhands/timmy_openhands.py` (with `src/code-agents/openhands.ts` and the Master board's `TEST` node) executes a single-shot OpenHands container (`timmy-openhands:1.21.0`) on an isolated copy of the project with `NeverConfirm`, streaming JSONL events (`action`, `observation`, `result`). Invoking Houdini, FAB, or Unreal directly on unverified agent code is slow and expensive. The planned architecture wraps engine execution in a **Predict–Analyze–Recode** loop using the OpenHands SDK:
+Today, `src/taskforge/intent.ts` (`7858e42`, PR #127) already implements and tests a live **Predict–Verify–Recode** loop (`runIntentPipeline` + `createOpenHandsPredictor`), while `workers/openhands/timmy_openhands.py` (with `src/code-agents/openhands.ts` and the Master board's `TEST` node) executes a single-shot OpenHands container (`timmy-openhands:1.21.0`) on an isolated copy of the project with `NeverConfirm`, streaming JSONL events (`action`, `observation`, `result`). Invoking Houdini, FAB, or Unreal directly on unverified agent code is slow and expensive. The planned architecture extends this verified loop into full spatial pre-flight verification using the OpenHands SDK:
 
 ### Role Mapping
 
@@ -242,6 +264,19 @@ Today, `workers/openhands/timmy_openhands.py` (with `src/code-agents/openhands.t
    - Compares the Predictor's pre-run `prediction.json` against actual post-run readback and VoxVision measurements.
    - Because the OpenHands SDK persists an **immutable event log**, any divergence (e.g., predicted polycount 180k vs. actual 520k, or unexpected collision in Unreal readback) triggers a **conversation fork** at the exact pre-execution event index.
    - The audit fork diagnoses why the hypothesis missed without mutating the primary run history, emitting a checked lesson candidate (`templates/tray-workflow/WORKFLOW.md` `/lesson add` pattern) tied to exact artifact hashes.
+
+### Anchoring the OpenHands Roadmap on the Verified Intent Pipeline
+
+Rather than building the OpenHands loop from scratch, the roadmap builds directly on the verified `runIntentPipeline()` implementation shipped in `src/taskforge/intent.ts` (`7858e42`, PR #127; 12/12 Vitest passing in `tests/organic-autospawn-pipeline.test.ts`):
+
+- **What is already verified today:**
+  - `runIntentPipeline(contract, options)` executes the bounded `1 + contract.maxRecodes` Predict → Verify → Recode state machine end to end.
+  - Resolves credentials through Agent Pass (`resolveAgentPassport` + `buildIsolatedAgentEnv`) before invoking `createOpenHandsPredictor`, which supports live OpenHands HTTP (`OPENHANDS_API_URL`), OpenHands CLI (`OPENHANDS_CLI`), and a deterministic `localFallbackPredict` (`predictor: 'auto' | 'local'`), while failing honestly (`agent.error`) when `predictor: 'openhands'` has no configured endpoint or receives an HTTP 500 error.
+  - Runs `defaultIntentVerifier` (or an injected `options.verifier`), emits redacted `agent.start` → `intent.predict` → `intent.verify` → `intent.recode` (on retry) → `agent.done` / `agent.error` events to `.timmy/receipts/runs.jsonl` and `POST /api/master/log` SSE, writes `.intent-result.json`, and seals a receipt via `appendReceipt`.
+- **Incremental OpenHands roadmap anchored on `runIntentPipeline`:**
+  1. **Spatial `options.verifier` plugins:** Plug CUE-backed `PreToolUse` hooks and local/frontier Critic judges into `IntentPipelineOptions.verifier` so `intent.verify` scores predicted bounds, polycount, clearances, and collision risks before touching Houdini, FAB, or Unreal.
+  2. **Containerized Executor handoff (`workers/openhands/timmy_openhands.py`):** Connect verified `runIntentPipeline` outputs—behind operator-minted `gate: approved_to_run` tokens—to Docker-isolated OpenHands and 3D engine execution with two-pass native readback (`unreal_readback.py`, `lanes/geo/voxel_score.py`).
+  3. **Post-run conversation-fork audits:** Feed observed post-run readback back into an OpenHands SDK conversation fork at the pre-execution event index to diagnose prediction drift and emit checked lessons.
 
 ---
 
@@ -365,13 +400,45 @@ gate: approved_to_run
 
 ---
 
-## 6. Visual Control Plane: Rive UI on tldraw SDK
+## 6. Agent Pass Credential Isolation
+
+To prevent multi-engine workers, spawned harnesses, and LLM prompts from ever handling raw secrets, commit `7858e42` (PR #127) implements **Agent Pass variable-only credential isolation** in `src/utils/agent-passport.ts` (integrated with clearance tiers `T0`–`T4` in `src/utils/agentpass.ts`, wired into `src/drop/index.ts` and `src/taskforge/intent.ts`, and verified in `tests/organic-autospawn-pipeline.test.ts`):
+
+- **Scoped proxy token minting (`resolveAgentPassport` & `AgentPassportVault`):**
+  - Resolves requested credentials from `DEFAULT_CREDENTIAL_KEYS` (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ROBOFLOW_API_KEY`, `OPENHANDS_API_KEY`, `TASKFORGE_API_KEY`, `CLOUDFLARE_API_TOKEN`, `GITHUB_TOKEN`), explicit `requestedKeys`, or host `AGENT_PASS_*` variables into an immutable `AgentPassport` (`schema_version: 'agent-passport/0.1'`, default 15-minute TTL).
+  - For each present credential, the process-local sealed `AgentPassportVault` (`sharedPassportVault`, whose `toJSON()` exposes only `{ activeTokens }`) mints an HMAC-SHA256-derived, expiring opaque proxy token (`ap_tok_<32-hex>`) bound to `(passportId, agentId, keyName)` and returns two projections:
+    - `envRefs`: non-secret variable references (`$AGENT_PASS_<NAME>`) safe for prompts, configs, logs, and `passportSummary()` receipts.
+    - `proxyTokens`: `AGENT_PASS_<NAME>=ap_tok_...` entries for the isolated worker environment.
+  - Only the trusted broker/proxy boundary may call `vault.resolve(token, expectedAgentId)` (enforcing TTL expiry and exact `agentId` match); passports can be revoked immediately via `vault.revokePassport(passportId)`.
+- **Strict allowlist stripping of raw API keys (`buildIsolatedAgentEnv`):**
+  - Constructs spawned worker environments from a strict case-insensitive allowlist of non-secret host variables (`SAFE_HOST_ENV_KEYS`, covering Unix + Windows basics such as `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `SYSTEMROOT`, `COMSPEC`, etc.) plus explicit caller `allowEnvKeys`.
+  - Unconditionally strips `DEFAULT_CREDENTIAL_KEYS`, `passport.boundKeys`, and any variable matching secret/auth patterns (`_API_KEY`, `_SECRET`, `_TOKEN`, `_PASSWORD`, `_PASSWD`, `_PRIVATE_KEY`, `_CREDENTIAL`, `DATABASE_URL`, `AUTH`), injecting only `AGENT_PASS_ID`, `AGENT_PASS_AGENT`, `AGENT_PASS_CLEARANCE`, and opaque `AGENT_PASS_<NAME>=ap_tok_...` tokens.
+- **Defense-in-depth log & receipt redaction (`redactPassportSecrets` & `sanitizePayloadForLog`):**
+  - Before any string or JSON payload reaches prompts, `.timmy/receipts/runs.jsonl`, `POST /api/master/log`, or SSE broadcasts, vault-tracked raw secrets (longest-first) and common secret prefixes (`sk-or-v1-...`, `sk-...`, `gh*...`, `Bearer ...`) are scrubbed to `[REDACTED:AGENT_PASS]`.
+- **Planned swarm extension:** Extend trusted broker-side `vault.resolve()` proxying to the FastMCP Blackboard, Code Mode sandboxes, and Houdini/FAB/Unreal worker bridges so raw API keys remain strictly outside agent containers and 3D engine runtimes.
+
+---
+
+## 7. Visual Control Plane: Rive UI on tldraw SDK
 
 ### Current Baseline on `timmy-next`
 
-- **Canvas:** `companion/timmy-app/src/pages/master.jsx` and `master-nodes.jsx` render custom `BaseBoxShapeUtil` nodes (`timmy-agent`, `timmy-session`, `timmy-tool`, `timmy-plan`, `timmy-test`, `timmy-note`, `timmy-log`, `timmy-tag`) inside tldraw `5.5.2` `HTMLContainer`s, with Timmy's custom dock (`master-dock.jsx`).
-- **Rive mounting:** `companion/timmy-app/src/rive.jsx` delegates to `window.TimmyRive` (`src/companion/client/rive-bindings.js`), loading `/assets/rive/timmy-ui/timmy-ui.riv` (`CONTRACT.json` v2) via `@rive-app/canvas` (`^2.36.0`) served from the same origin (`/vendor/rive/rive.js + rive.wasm`, CDN disabled).
+- **Canvas:** `companion/timmy-app/src/pages/master.jsx` and `master-nodes.jsx` render custom `BaseBoxShapeUtil` nodes (`timmy-agent`, `timmy-session`, `timmy-tool`, `timmy-live`, `timmy-plan`, `timmy-test`, `timmy-note`, `timmy-log`, `timmy-tag`) inside tldraw `5.5.2` `HTMLContainer`s, with Timmy's custom dock (`master-dock.jsx`).
+- **Rive mounting:** `companion/timmy-app/src/rive.jsx` delegates to `window.TimmyRive` (`src/companion/client/rive-bindings.js`), loading `/assets/rive/timmy-ui/timmy-ui.riv` (`CONTRACT.json` v2) via `@rive-app/canvas` (`^2.36.0`) served from the same origin (`/vendor/rive/rive.js + rive.wasm`, CDN disabled), while `timmy-live` nodes share a single offscreen 2D canvas via `SharedLiveRivePool` (`companion/timmy-app/src/live-rive-pool.js`).
 - **Current limitation:** `TimmyUI` uses legacy imperative state-machine inputs (`State` Number `0..4`, `Hover`, `Pressed`, `ReducedMotion`) plus runtime `artboard.textRun(name)` overrides, and has **no `verified` pose** (`connected` stays `State 0 Idle` while HTML text carries the word).
+
+### Implemented Live Master Log SSE Stream & 50-Node Shared Offscreen Rive Canvas Pool
+
+Commit `7858e42` (PR #127) implements and verifies (`tests/organic-autospawn-pipeline.test.ts`, 12/12 Vitest passing) the real-time event transport and 50-node Rive rendering pool behind organic `LIVE` nodes on the Master board:
+
+- **Live Master Log Ingest & SSE Stream (`src/companion/runlog.ts`, `src/companion/server.ts`, `companion/timmy-app/src/master-store.js`):**
+  - `POST /api/master/log` (`RUN_LOG`) validates incoming `{ v: 1, ts?, kind, payload }` envelopes via `validateIngestEvent()` (returning `400` on malformed bodies), scrubs home paths (`scrubHomes`) and secrets (`sanitizePayloadForLog`), stamps `project_id` in shared `TIMMY_STORE` mode, appends to `.timmy/receipts/runs.jsonl`, and broadcasts immediately to subscribed project SSE clients (`201 { ok: true, event, clients }`).
+  - `GET /api/master/log/stream` (`RUN_LOG_STREAM`, also served on `GET /api/master/log?stream=1` or `Accept: text/event-stream`) maintains per-project SSE streams with keep-alive `: ping` heartbeats and clean shutdown teardown (`runLog.closeAll()`).
+  - Runtime hot-drop watchers (`src/drop/index.ts`, wired into `startCompanionServer` in `src/companion/server.ts`) broadcast `agent.start`, `intent.predict`, `intent.verify`, `intent.recode`, `agent.done`, and `agent.error` events straight to SSE clients so `LIVE` nodes spawn and transition in real time without polling lag.
+- **50-Node Organic `LIVE` Nodes & `SharedLiveRivePool` (`companion/timmy-app/src/live-rive-pool.js`, `master-nodes.jsx`, `master-words.js`):**
+  - Incoming `agent.start` events queue lightweight `timmy-live` (`LIVE_SHAPE`, `236×122`) nodes through `createLiveSpawnQueue()` with `100–300 ms` staggered pop jitter and `organicClusterPlace()` golden-angle polar clustering + collision-nudge repulsion (no rigid grid), capped at `LIVE_NODES_MAX = 50` with completed/LRU eviction (`ensureLiveNode`).
+  - `SharedLiveRivePool` (`getSharedRivePool()`) instantiates **at most one** shared detached offscreen 2D `<canvas>` (`160×96`, falling back to `OffscreenCanvas` in workers) and **zero** per-node WebGL contexts (`stats().canvasCount <= 1`, `stats().webglContexts === 0`) across all 50 simultaneous `LIVE` nodes.
+  - Loads `/assets/rive/timmy-ui/timmy-ui.riv` (`AgentConsole`, state machine `TimmyUI`) once, drives lifecycle poses (`birth`, `working`, `idle`/`done`, `failed`/`error` via `triggerBirthToIdle`), caches reusable data-URL snapshots per phase (`frameFor(phase)`), respects `prefers-reduced-motion`, and degrades cleanly to pure HTML/CSS state when Rive WASM is absent (SSR/headless/tests).
 
 ### Avoiding Chrome's 16-Context WebGL Cap
 
@@ -406,21 +473,21 @@ Today `master-nodes.jsx` links nodes using standard tldraw `arrow` shapes (`link
 
 ---
 
-## 7. Light-Core vs. Heavy-Architecture Gap Assessment & Next Steps
+## 8. Light-Core vs. Heavy-Architecture Gap Assessment & Next Steps
 
 ### Honest Gap Assessment
 
-Inspecting `main` vs. `timmy-next` reveals a clear architectural split:
+Inspecting `main` vs. `timmy-next` (`7858e42`, post-PR #127) reveals a clear architectural split:
 
 1. **Heavy distributed infrastructure already exists—but is fragmented across branches and lanes:**
-   - `timmy-next` is **1,866 commits ahead of `main`**, while `main` does not yet contain `companion/timmy-app/` (the Master screen), `src/session/`, `src/vox/`, or `src/workflows/`.
-   - Heavy distributed components exist across `timmy-next` and order branches: Cloudflare Agents SDK `Commander` & `Timmy` Durable Objects (`workers/ai-proxy/`), `@cloudflare/codemode` Dynamic Worker execution, CUE-vetted multi-topology swarms (`lanes/swarm/`), Tailscale DGX Engine Room (`lanes/engine-room/node.mjs`), and licensed tldraw + Rive Master UI.
+   - `timmy-next` is **1,870 commits ahead of `main`**, while `main` does not yet contain `companion/timmy-app/` (the Master screen), `src/session/`, `src/vox/`, `src/workflows/`, `src/taskforge/`, or `src/utils/agent-passport.ts`.
+   - Heavy distributed components exist across `timmy-next` and order branches: Cloudflare Agents SDK `Commander` & `Timmy` Durable Objects (`workers/ai-proxy/`), `@cloudflare/codemode` Dynamic Worker execution, CUE-vetted multi-topology swarms (`lanes/swarm/`), Tailscale DGX Engine Room (`lanes/engine-room/node.mjs`), licensed tldraw + Rive Master UI with `POST /api/master/log` SSE & `SharedLiveRivePool`, and the verified organic autospawn `.intent` / Agent Pass pipeline (`7858e42`).
 2. **Missing 1-second local "Light Core":**
    - Neither `main` nor `timmy-next` currently provides a zero-friction, 1-second local startup loop uniting **Zellij KDL (`src/agent/layouts/layout-timmy.kdl`) + UPMD frontmatter workflows (`src/workflows/upmd.ts`) + one local FastMCP server + Git snapshot/undo** without requiring Cloudflare edge tokens, separate companion servers, or manual tmux wiring.
    - `src/session/session.cue` lists `zellij` as a named-only engine while `TmuxEngine` is the only implemented session backend.
 3. **VoxVision & Roboflow are disconnected from the Master control plane:**
    - `companion/timmy-app/src/pages/voxvision.jsx` is a separate read-only table ("This page reads records; it runs nothing"), `scripts/roboflow-mcp-server.ts` runs as a standalone stdio server, and `lanes/geo/voxel_score.py` is a CLI scorer. None of them automatically spawn or update nodes on the Master tldraw canvas (`master-nodes.jsx`).
-   - `SAM 3`, `Depth Anything 3`, `fVDB`, FAB integration, FastMCP 3.1 Monty Code Mode, and OpenHands Predict–Analyze–Recode loops are **not yet implemented**.
+   - `SAM 3`, `Depth Anything 3`, `fVDB`, FAB integration, FastMCP 3.1 Monty Code Mode, and full spatial Critic / conversation-fork OpenHands loops (beyond the verified `runIntentPipeline` base in `src/taskforge/intent.ts`) are **not yet implemented**.
 
 ### Phased Roadmap
 
@@ -436,15 +503,15 @@ Inspecting `main` vs. `timmy-next` reveals a clear architectural split:
 
 #### Phase 2 — FastMCP Blackboard, Code Mode & `.intent` Validation
 
-- **`.intent` contract layer:** Add `schemas/intent.cue` (and optional Nickel mirror) + `intents/` directory; wire mandatory `cue vet` / `nickel typecheck` pre-flight validation into the Light Core and Master board.
+- **`.intent` CUE bridge:** Add `schemas/intent.cue` (and optional Nickel mirror) bridging the shipped JSON/YAML/frontmatter parser (`src/taskforge/intent.ts`) into mandatory `cue vet` / `nickel typecheck` pre-flight validation and `scene_intent` bootstrap verification.
 - **4-Tool FastMCP Blackboard:** Implement `read_state`, `claim_slot`, `publish_artifact`, and `post_delta` over SQLite (with fencing tokens, atomic budget reservations, idempotency keys, durable verification queue, and cascading invalidation) + immutable `artifacts/<scene_id>/<slot>/rev-<n>/` folders, appending hash-chained receipt entries to `.timmy/receipts/runs.jsonl`.
 - **2-Tool Code Mode (`search` + `execute`):**
   - Keep schema overhead ~1,000 tokens across Houdini, FAB, Unreal, and VoxVision APIs.
-  - Reuse `@cloudflare/codemode` (`workers/ai-proxy/src/code.ts`) for edge JS isolates and integrate **FastMCP 3.1 `CodeMode` (Monty sandbox)** for local Python/3D orchestration.
+  - Reuse `@cloudflare/codemode` (`workers/ai-proxy/src/code.ts`) for edge JS isolates and integrate **FastMCP 3.1 `CodeMode` (Monty sandbox)** for local Python/3D orchestration with broker-side Agent Pass token resolution (`src/utils/agent-passport.ts`).
 
 #### Phase 3 — OpenHands Predict–Analyze–Recode, 3D Engine Swarm, VoxVision fVDB/Rerun & Rive View Models
 
-- **OpenHands Predict–Analyze–Recode:** Extend `workers/openhands/timmy_openhands.py` and `timmy-test` with Predictor (`PLAN.md` + `prediction.json`), Verifier (`PreToolUse` hooks + `/goal` Critic looping recodes pre-engine), and post-run hypothesis audits via immutable event logs & conversation forking.
+- **OpenHands Predict–Analyze–Recode:** Anchor spatial `PLAN.md` + `prediction.json` manifests, `PreToolUse` + `/goal` Critic verifiers, Docker-isolated execution (`workers/openhands/timmy_openhands.py` + `timmy-test`), and conversation-fork hypothesis audits onto the verified `runIntentPipeline` base (`src/taskforge/intent.ts`).
 - **Multi-Engine Swarm Execution:** Activate the Houdini (`terrain_mesh`), FAB (`prop_kit`, new adapter), and Unreal (`final_level`, wiring `workers/unreal/timmy_unreal.py` + `unreal_readback.py`) UPMD contracts on the blackboard behind `gate: approved_to_run`.
 - **VoxVision Adaptive Voxel Loop:** Build Depth Anything 3 / Depth Pro + `SAM 3` / `RF-DETR` → Battleship uncertainty heat map → sub-voxel Hermite Dual Contouring / SVO slabs / SDF bricks on `fVDB`, benchmarked on M5 Max (128 GB, `128³`–`512³`) with DGX Spark tailnet offload (`lanes/engine-room/node.mjs`), streaming `.rrd` diagnostics to `Rerun` and scoring via `lanes/geo/voxel_score.py`.
 - **Rive v3 View Models & tldraw `BindingUtil` Ports:** Recompile `timmy-ui.riv` with Data Binding View Models (`useViewModelInstanceEnum`, `onTrigger` for `Open`/`Approve`/`Dismiss`, `useGlobalViewModelInstance`, and the new `verified` pose), migrate companion mounts to `@rive-app/react-canvas` (or `@rive-app/react-webgl2` with `useOffscreenRenderer: true`) — or imperative JS View Model bindings where `@rive-app/canvas` stays — and wire tldraw `BindingUtil` port connectors for live Houdini → FAB → Unreal → VoxVision slot handoffs.
