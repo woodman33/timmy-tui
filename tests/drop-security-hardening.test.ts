@@ -235,7 +235,7 @@ describe('hardening 3: low-privilege watcher user + locked inbox permissions', (
     expect(mac.brokerUser).toBe('timmy-broker');
     const plist = Object.entries(mac.files).find(([p]) => p.endsWith('.plist'))![1];
     expect(plist).toContain('<key>UserName</key><string>timmy-watcher</string>');
-    expect(mac.rootCommands.join('\n')).toContain('dscl . -create /Users/timmy-watcher UserShell /usr/bin/false');
+    expect(mac.rootCommands.join('\n')).toContain(`dscl . -create /Users/${mac.watcherUser} UserShell /usr/bin/false`);
     expect(mac.rootCommands.join('\n')).toContain('chmod 0700');
     const wrapper = Object.entries(mac.files).find(([p]) => p.endsWith('run-drop-watcher.sh'))![1];
     expect(wrapper).toContain('refusing to run the drop watcher as root');
