@@ -9,6 +9,9 @@
  *
  * Now, while the Hand is the tool, what is on the desk does not take the pointer; with Arrange it does, as before.
  *
+ * (That failure had a second cause, found on 2026-12-12 and corrected in that test: the card it panned to was whichever
+ * card came last in the page, and one of the seven lies below the rows the view is on, out of reach of a drag along them.)
+ *
  * Real: the companion, its routes, the app's bundle, tldraw. FAKE, labelled: the model, a scripted stand-in for Ollama
  * (tests/fixtures/fake-ollama-chat.ts) that is only listed here, never asked.
  */
