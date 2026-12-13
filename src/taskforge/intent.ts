@@ -86,8 +86,10 @@ export interface MasterLogPoster {
 }
 
 export interface IntentPipelineOptions {
-  /** Project/store directory for receipts and bus events. */
+  /** Project/store directory for receipts and bus events (undefined uses TIMMY_STORE when set). */
   dir?: string;
+  /** Optional project id stamped onto emitted bus events and receipts (for shared TIMMY_STORE mode). */
+  projectId?: string;
   /** Output directory for `.intent-result.json` artifacts. */
   outDir?: string;
   /** Environment variables (for Agent Pass resolution and OpenHands endpoint config). */
@@ -340,6 +342,9 @@ export function validateIntentObject(
 
 export function parseIntentFile(filePath: string): ParseIntentResult {
   try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink()) return { ok: false, errors: ['symbolic links are not accepted in intents/'] };
+    if (!st.isFile()) return { ok: false, errors: ['intent path must be a regular file'] };
     const raw = readFileSync(filePath, 'utf8');
     return parseIntentText(raw, basename(filePath));
   } catch (e) {
@@ -410,61 +415,63 @@ export function createOpenHandsPredictor(opts: {
 
   return {
     async predict(input) {
-      if (input.contract.predictor === 'local' || (!endpoint && !cliBin)) {
+      if (input.contract.predictor === 'local') {
         return localFallbackPredict(input);
       }
 
-      if (endpoint) {
-        try {
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'X-Agent-Pass-Id': input.passport.passportId,
-            'X-Agent-Pass-Agent': input.passport.agentId,
-          };
-          const ohProxyTok = input.passport.proxyTokens.AGENT_PASS_OPENHANDS_API_KEY;
-          if (ohProxyTok) headers['X-Agent-Pass-Token'] = ohProxyTok;
-
-          const body = {
-            intent: input.contract,
-            attempt: input.attempt,
-            passport: passportSummary(input.passport),
-            previousVerification: input.previousVerification ?? null,
-          };
-          const res = await fetchFn(`${endpoint}/predict`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(body),
-          });
-          if (res.ok) {
-            const data = (await res.json()) as Record<string, unknown>;
-            return {
-              mode: 'openhands-http',
-              attempt: input.attempt,
-              summary: typeof data.summary === 'string' && data.summary.trim()
-                ? data.summary.trim()
-                : `OpenHands prediction for ${input.contract.id} (attempt ${input.attempt})`,
-              steps: Array.isArray(data.steps) ? data.steps.map(String) : [`OpenHands attempt ${input.attempt}`],
-              proposedOutput: typeof data.proposedOutput === 'string'
-                ? data.proposedOutput
-                : typeof data.output === 'string'
-                  ? data.output
-                  : JSON.stringify(data),
-              confidence: typeof data.confidence === 'number' ? data.confidence : 0.85,
-              recodeApplied: input.attempt > 1,
-            };
-          }
-        } catch {
-          // Fall through cleanly to local fallback if HTTP endpoint is unreachable.
+      if (!endpoint && !cliBin) {
+        if (input.contract.predictor === 'openhands') {
+          throw new Error('OpenHands predictor requested, but neither OPENHANDS_API_URL nor OPENHANDS_CLI is configured');
         }
         return localFallbackPredict(input);
       }
 
-      if (cliBin) {
-        const cliResult = await runOpenHandsCliPredictor(cliBin, input);
-        if (cliResult) return cliResult;
+      if (endpoint) {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Agent-Pass-Id': input.passport.passportId,
+          'X-Agent-Pass-Agent': input.passport.agentId,
+        };
+        const ohProxyTok = input.passport.proxyTokens.AGENT_PASS_OPENHANDS_API_KEY;
+        if (ohProxyTok) headers['X-Agent-Pass-Token'] = ohProxyTok;
+
+        const body = {
+          intent: input.contract,
+          attempt: input.attempt,
+          passport: passportSummary(input.passport),
+          previousVerification: input.previousVerification ?? null,
+        };
+        const res = await fetchFn(`${endpoint}/predict`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          throw new Error(`OpenHands HTTP predictor returned HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as Record<string, unknown>;
+        return {
+          mode: 'openhands-http',
+          attempt: input.attempt,
+          summary: typeof data.summary === 'string' && data.summary.trim()
+            ? data.summary.trim()
+            : `OpenHands prediction for ${input.contract.id} (attempt ${input.attempt})`,
+          steps: Array.isArray(data.steps) ? data.steps.map(String) : [`OpenHands attempt ${input.attempt}`],
+          proposedOutput: typeof data.proposedOutput === 'string'
+            ? data.proposedOutput
+            : typeof data.output === 'string'
+              ? data.output
+              : JSON.stringify(data),
+          confidence: typeof data.confidence === 'number' ? data.confidence : 0.85,
+          recodeApplied: input.attempt > 1,
+        };
       }
 
-      return localFallbackPredict(input);
+      const cliResult = await runOpenHandsCliPredictor(cliBin, input);
+      if (!cliResult) {
+        throw new Error(`OpenHands CLI predictor (${cliBin}) failed or returned empty output`);
+      }
+      return cliResult;
     },
   };
 }
@@ -547,8 +554,9 @@ export function defaultIntentVerifier(input: {
     });
   }
 
+  const combinedText = `${prediction.proposedOutput}\n${prediction.steps.join('\n')}`.toLowerCase();
   for (const declared of contract.verify.checks) {
-    const found = prediction.proposedOutput.toLowerCase().includes(declared.toLowerCase()) || prediction.steps.length > 0;
+    const found = combinedText.includes(declared.toLowerCase());
     checks.push({
       check: declared,
       passed: found,
@@ -606,7 +614,10 @@ export async function runIntentPipeline(
   const events: BusEvent[] = [];
 
   const emit = async (kind: string, payload: Record<string, unknown>): Promise<BusEvent> => {
-    const cleanPayload = sanitizePayloadForLog(payload, redactOpts);
+    const withProject = options.projectId && !payload.project_id
+      ? { ...payload, project_id: options.projectId }
+      : payload;
+    const cleanPayload = sanitizePayloadForLog(withProject, redactOpts);
     const ev = publish(kind, cleanPayload, options.dir);
     events.push(ev);
     if (options.onEvent) options.onEvent(ev);
@@ -736,6 +747,7 @@ export async function runIntentPipeline(
       subject: `intent.result ${contract.id} · ${verified ? 'verified' : 'failed'} (${attempts} attempt${attempts === 1 ? '' : 's'})`,
       policy: 'auto',
       status: verified ? 'ok' : 'failed',
+      ...(options.projectId ? { project_id: options.projectId } : {}),
       ...(verified ? {} : { error_class: 'intent_verify_failed' }),
       spans: [{ name: `taskforge.intent ${contract.id}`, kind: 'invoke_agent' }],
       artifacts: outPath ? [`intents/${basename(outPath)}`] : [],

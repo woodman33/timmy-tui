@@ -1248,6 +1248,18 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
   let activeDropWatcher: { stop(): void; root: string } | null = null;
   if (shouldStartDropWatcher) {
     try {
+      const resolveDropStore = () => {
+        const projectRoot = follower.current().root;
+        const envNow = { ...chatEnv() };
+        const useSharedStore = Boolean(envNow.TIMMY_STORE);
+        let pid: string | undefined;
+        try { pid = projectId(projectRoot); } catch { pid = undefined; }
+        return {
+          receiptDir: useSharedStore ? undefined : projectRoot,
+          projectId: pid,
+          broadcastRoot: projectRoot,
+        };
+      };
       activeDropWatcher = startDropWatcher(
         (outcome) => {
           dropCfg.onOutcome?.(outcome);
@@ -1256,9 +1268,11 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
         {
           settleMs: dropCfg.settleMs ?? 250,
           ensureIntentsDir: dropCfg.ensureIntentsDir ?? true,
-          receiptDir: follower.current().root,
+          resolveStore: resolveDropStore,
           env: { ...chatEnv() },
-          onEvent: (ev) => { runLog.broadcast(follower.current().root, ev); },
+          onEvent: (ev, broadcastRoot) => {
+            if (broadcastRoot) runLog.broadcast(broadcastRoot, ev);
+          },
           onIntentOutcome: dropCfg.onIntentOutcome,
           spawnAgent: dropCfg.spawnAgent,
           openhandsUrl: dropCfg.openhandsUrl,

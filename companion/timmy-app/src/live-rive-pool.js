@@ -40,21 +40,25 @@ class SharedLiveRivePool {
     this.phaseCounts = { birth: 0, working: 0, idle: 0, done: 0, failed: 0, error: 0 };
   }
 
-  /** Ensure at most ONE shared offscreen 2D canvas exists (never WebGL, never per-node). */
+  /**
+   * Ensure at most ONE shared detached offscreen 2D canvas exists (never WebGL, never per-node).
+   * Prefers a detached HTML <canvas> (supports synchronous toDataURL snapshots); falls back to
+   * OffscreenCanvas in Worker contexts without `document`.
+   */
   ensureCanvas() {
     if (this.canvas) return this.canvas;
-    if (typeof OffscreenCanvas !== 'undefined') {
-      try {
-        this.canvas = new OffscreenCanvas(CANVAS_W, CANVAS_H);
-        return this.canvas;
-      } catch { /* fallback below */ }
-    }
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const el = document.createElement('canvas');
       el.width = CANVAS_W;
       el.height = CANVAS_H;
       this.canvas = el;
       return this.canvas;
+    }
+    if (typeof OffscreenCanvas !== 'undefined') {
+      try {
+        this.canvas = new OffscreenCanvas(CANVAS_W, CANVAS_H);
+        return this.canvas;
+      } catch { /* headless fallback */ }
     }
     return null;
   }
@@ -135,11 +139,26 @@ class SharedLiveRivePool {
   }
 
   captureFrame(phaseKey) {
-    if (!this.canvas || typeof this.canvas.toDataURL !== 'function') return;
-    try {
-      const url = this.canvas.toDataURL('image/png');
-      if (url && url.startsWith('data:image/')) this.frames.set(phaseKey, url);
-    } catch { /* OffscreenCanvas or tainted canvas */ }
+    if (!this.canvas) return;
+    if (typeof this.canvas.toDataURL === 'function') {
+      try {
+        const url = this.canvas.toDataURL('image/png');
+        if (url && url.startsWith('data:image/')) this.frames.set(phaseKey, url);
+      } catch { /* tainted canvas */ }
+      return;
+    }
+    if (typeof this.canvas.convertToBlob === 'function' && typeof FileReader !== 'undefined') {
+      this.canvas.convertToBlob({ type: 'image/png' }).then((blob) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
+            this.frames.set(phaseKey, reader.result);
+            this.notify();
+          }
+        };
+        reader.readAsDataURL(blob);
+      }).catch(() => { /* ignore offscreen snapshot error */ });
+    }
   }
 
   frameFor(phase) {

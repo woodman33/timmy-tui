@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +17,8 @@ import {
 } from '../src/drop/index.js';
 import {
   createOpenHandsPredictor,
+  defaultIntentVerifier,
+  parseIntentFile,
   parseIntentText,
   runIntentPipeline,
   type IntentDropOutcome,
@@ -52,6 +54,10 @@ describe('Agent Pass variable-only credential isolation', () => {
       PATH: '/usr/bin:/bin',
       OPENROUTER_API_KEY: rawKey,
       CUSTOM_PROVIDER_API_KEY: 'custom-secret-abcdef123456',
+      AWS_SECRET_ACCESS_KEY: 'aws-secret-must-not-leak',
+      NPM_TOKEN: 'npm-token-must-not-leak',
+      DB_PASSWORD: 'db-password-must-not-leak',
+      UNRELATED_HOST_VAR: 'should-not-copy',
       SAFE_FLAG: 'enabled',
     };
     const passport = resolveAgentPassport('sam', fakeEnv, { vault, requestedKeys: ['CUSTOM_PROVIDER_API_KEY'], ttlMs: 60_000 });
@@ -60,9 +66,14 @@ describe('Agent Pass variable-only credential isolation', () => {
     expect(passport.envRefs.CUSTOM_PROVIDER_API_KEY).toBe('$AGENT_PASS_CUSTOM_PROVIDER_API_KEY');
     expect(passport.proxyTokens.AGENT_PASS_OPENROUTER_API_KEY).toMatch(/^ap_tok_[0-9a-f]{32}$/);
 
-    const isolated = buildIsolatedAgentEnv(passport, fakeEnv);
+    const isolated = buildIsolatedAgentEnv(passport, fakeEnv, ['SAFE_FLAG']);
     expect(isolated.OPENROUTER_API_KEY).toBeUndefined();
     expect(isolated.CUSTOM_PROVIDER_API_KEY).toBeUndefined();
+    expect(isolated.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(isolated.NPM_TOKEN).toBeUndefined();
+    expect(isolated.DB_PASSWORD).toBeUndefined();
+    expect(isolated.UNRELATED_HOST_VAR).toBeUndefined();
+    expect(isolated.PATH).toBe('/usr/bin:/bin');
     expect(isolated.SAFE_FLAG).toBe('enabled');
     expect(isolated.AGENT_PASS_ID).toBe(passport.passportId);
     expect(isolated.AGENT_PASS_OPENROUTER_API_KEY).toBe(passport.proxyTokens.AGENT_PASS_OPENROUTER_API_KEY);
@@ -150,6 +161,16 @@ describe('Folder-convention hot-drop (`inbox-<agentId>`) + Agent Pass token isol
     const boardRaw = readFileSync(result.out!, 'utf8');
     expect(boardRaw).not.toContain(rawKey);
     expect(boardRaw).toContain('$AGENT_PASS_OPENROUTER_API_KEY');
+
+    // Identical re-drop generates a fresh unique runId, and a failed spawn reports status 'spawn_failed'.
+    const second = await processInboxDropAsync(file, 'sam', drop, {
+      receiptDir,
+      env: fakeEnv,
+      vault,
+      spawnAgent: () => ({ ok: false, error: 'agent exited 1' }),
+    });
+    expect(second.runId).not.toBe(result.runId);
+    expect(second.status).toBe('spawn_failed');
   });
 });
 
@@ -387,6 +408,57 @@ describe('TaskForge .intent parser & Predict-Verify-Recode loop (with OpenHands 
 
     const bad = parseIntentText(JSON.stringify({ agent: 'nobody' }));
     expect(bad.ok).toBe(false);
+
+    // Reject symlinks in intents/
+    const outside = join(tmp, 'secret.txt');
+    const link = join(tmp, 'evil.intent');
+    writeFileSync(outside, JSON.stringify({ goal: 'exfiltrate' }), 'utf8');
+    symlinkSync(outside, link);
+    const sym = parseIntentFile(link);
+    expect(sym.ok).toBe(false);
+    if (!sym.ok) expect(sym.errors[0]).toMatch(/symbolic link/i);
+
+    // defaultIntentVerifier genuinely fails unaddressed declared checks
+    const c = parseIntentText(JSON.stringify({ goal: 'Check bounds', verify: { checks: ['must mention Z_BOUNDS'] } }));
+    expect(c.ok).toBe(true);
+    if (c.ok) {
+      const vFail = defaultIntentVerifier({
+        contract: c.contract,
+        attempt: 1,
+        prediction: { mode: 'local-fallback', attempt: 1, summary: 's', steps: ['unrelated step'], proposedOutput: 'unrelated output', confidence: 0.5, recodeApplied: false },
+      });
+      expect(vFail.passed).toBe(false);
+    }
+  });
+
+  it('fails honestly (agent.error) when predictor="openhands" has no endpoint or HTTP endpoint returns 500', async () => {
+    const parsed = parseIntentText(JSON.stringify({ id: 'oh-fail', agent: 'oh-strict', goal: 'Need real OpenHands', predictor: 'openhands' }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const missingRes = await runIntentPipeline(parsed.contract, {
+      dir: tmp,
+      env: {},
+      predictor: createOpenHandsPredictor({ env: {} }),
+    });
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.events.map((e) => e.kind)).toContain('agent.error');
+
+    const failServer = createServer((_req, res) => { res.writeHead(500); res.end('boom'); });
+    await new Promise<void>((resolve) => failServer.listen(0, '127.0.0.1', () => resolve()));
+    const port = (failServer.address() as { port: number }).port;
+    try {
+      const errRes = await runIntentPipeline(parsed.contract, {
+        dir: tmp,
+        env: { OPENHANDS_API_URL: `http://127.0.0.1:${port}` },
+        predictor: createOpenHandsPredictor({ env: { OPENHANDS_API_URL: `http://127.0.0.1:${port}` } }),
+      });
+      expect(errRes.ok).toBe(false);
+      expect(errRes.error).toContain('HTTP 500');
+      expect(errRes.events.map((e) => e.kind)).toContain('agent.error');
+    } finally {
+      await new Promise<void>((resolve) => failServer.close(() => resolve()));
+    }
   });
 
   it('runs Predict -> Verify (fail) -> Recode -> Predict -> Verify (pass) via OpenHands HTTP adapter without leaking keys', async () => {
@@ -473,6 +545,18 @@ describe('Master board LIVE nodes: 50-node cap, 100-300ms pop jitter, organic po
     expect(live[0].runId).toBe('run-6');
     expect(live.find((x: any) => x.runId === 'run-54')).toMatchObject({ status: 'idle', phase: 'idle', stage: 'done' });
     expect(live.find((x: any) => x.runId === 'run-55')).toMatchObject({ status: 'failed', phase: 'failed', stage: 'error' });
+
+    // Retained older SSE agent.start never rewinds a newer polled agent.done row
+    const polledRows = [
+      { source: 'bus', tag: 'agent.start', at: '2026-12-13T05:00:01Z', summary: 'started', word: 'working', ref: { agent: 'sam', run: 'run-r1', status: 'working' } },
+      { source: 'bus', tag: 'agent.done', at: '2026-12-13T05:00:05Z', summary: 'done', word: 'ok', ref: { agent: 'sam', run: 'run-r1', status: 'ok' } },
+    ];
+    const staleSse = [
+      { v: 1, ts: '2026-12-13T05:00:01Z', kind: 'agent.start', payload: { agentId: 'sam', runId: 'run-r1', status: 'working' } },
+    ];
+    const merged = liveAgentState(polledRows, staleSse);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ runId: 'run-r1', status: 'idle', phase: 'idle', stage: 'done' });
   });
 
   it('staggers spawns with 100-300ms random jitter and places 50 nodes organically without overlap or rigid grid', () => {

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, watch } from 'fs';
 import { join, basename, dirname } from 'path';
 import { homedir } from 'os';
@@ -140,7 +141,7 @@ const TOOLS: Record<string, { id: 'roboflow' | 'sceneforge' | 'defold'; label: s
 };
 
 /** What became of the work a drop's rule or folder-convention handler took. */
-export type DropStatus = 'unrouted' | 'not_configured' | 'not_started' | 'spawned' | 'intent_done' | 'intent_failed';
+export type DropStatus = 'unrouted' | 'not_configured' | 'not_started' | 'spawned' | 'spawn_failed' | 'intent_done' | 'intent_failed';
 
 export interface SpawnedInboxAgentContext {
   readonly agentId: string;
@@ -154,17 +155,30 @@ export interface SpawnedInboxAgentContext {
   readonly promptPreview: string;
 }
 
+export interface ResolvedDropStore {
+  /** Directory passed to appendReceipt/publish (undefined uses TIMMY_STORE when set). */
+  receiptDir: string | undefined;
+  /** Optional project id stamped on events/receipts so shared TIMMY_STORE attributes them cleanly. */
+  projectId?: string;
+  /** Project root used to route SSE broadcasts consistently with the written log. */
+  broadcastRoot?: string;
+}
+
 export interface DropRuntimeOptions {
   /** Override store directory for receipts/bus events (defaults to drop dir or cwd). */
   receiptDir?: string;
+  /** Optional project id stamped on events/receipts (for shared TIMMY_STORE mode). */
+  projectId?: string;
+  /** Dynamic per-operation store/project resolver so writes and broadcasts stay aligned across project switches. */
+  resolveStore?: () => ResolvedDropStore;
   /** Environment variables used for Agent Pass resolution. */
   env?: Record<string, string | undefined>;
   /** Custom Agent Pass vault (optional, for test isolation). */
   vault?: AgentPassportVault;
   /** Optional POST target for `/api/master/log`. */
   masterLog?: MasterLogPoster;
-  /** Optional event hook called for every published bus event. */
-  onEvent?: (ev: BusEvent) => void;
+  /** Optional event hook called for every published bus event (with the operation's broadcastRoot when resolved). */
+  onEvent?: (ev: BusEvent, broadcastRoot?: string) => void;
   /** Optional custom spawned-agent runner for `inbox-<agentId>` drops. */
   spawnAgent?: (ctx: SpawnedInboxAgentContext) => Promise<{ ok: boolean; summary?: string; error?: string }> | { ok: boolean; summary?: string; error?: string };
   /** Optional callback for TaskForge `.intent` drop outcomes. */
@@ -218,23 +232,27 @@ export async function processInboxDropAsync(
   dir?: string,
   opts: DropRuntimeOptions = {},
 ): Promise<DropResult> {
-  const receiptDir = opts.receiptDir ?? dir;
+  const target = opts.resolveStore ? opts.resolveStore() : { receiptDir: opts.receiptDir ?? dir, projectId: opts.projectId };
+  const receiptDir = target.receiptDir;
+  const projectTag = target.projectId;
+  const broadcastRoot = target.broadcastRoot;
   const env = opts.env ?? process.env;
   const lane = basename(dirname(file));
   const name = basename(file);
   const at = `${lane}/${name}`;
   const sha = shaOfFile(file);
-  const runId = `drop_${agentId}_${sha.slice(0, 8)}`;
+  const runId = `drop_${agentId}_${sha.slice(0, 8)}_${randomBytes(3).toString('hex')}`;
 
-  const passport = resolveAgentPassport(agentId, env, { dir: receiptDir, vault: opts.vault });
+  const passport = resolveAgentPassport(agentId, env, { dir: broadcastRoot ?? receiptDir, vault: opts.vault });
   const isolatedEnv = buildIsolatedAgentEnv(passport, env);
   const redactOpts = { env, vault: opts.vault };
   const promptPreview = readSafePreview(file, redactOpts);
 
   const emit = async (kind: string, payload: Record<string, unknown>): Promise<BusEvent> => {
-    const clean = sanitizePayloadForLog(payload, redactOpts);
+    const withProject = projectTag && !payload.project_id ? { ...payload, project_id: projectTag } : payload;
+    const clean = sanitizePayloadForLog(withProject, redactOpts);
     const ev = publish(kind, clean, receiptDir);
-    if (opts.onEvent) opts.onEvent(ev);
+    if (opts.onEvent) opts.onEvent(ev, broadcastRoot);
     await postToMasterLog(ev, opts.masterLog);
     return ev;
   };
@@ -244,6 +262,7 @@ export async function processInboxDropAsync(
     subject: `drop.intake ${at}`,
     policy: 'auto',
     status: 'ok',
+    ...(projectTag ? { project_id: projectTag } : {}),
     path: at,
     sha,
     lane,
@@ -294,6 +313,7 @@ export async function processInboxDropAsync(
     }
   }
 
+  const dropStatus: DropStatus = execOk ? 'spawned' : 'spawn_failed';
   const outDir = join(outRoot(), lane);
   mkdirSync(outDir, { recursive: true });
   const board = sanitizePayloadForLog({
@@ -304,7 +324,7 @@ export async function processInboxDropAsync(
     sha,
     template: `inbox-agent:${agentId}`,
     rule: '*',
-    status: 'spawned' as DropStatus,
+    status: dropStatus,
     why: execOk ? execSummary : execError || `agent ${agentId} failed`,
     armed: false,
     tool: 'agent-pass',
@@ -320,6 +340,7 @@ export async function processInboxDropAsync(
     subject: `drop.result ${at}`,
     policy: 'auto',
     status: execOk ? 'ok' : 'failed',
+    ...(projectTag ? { project_id: projectTag } : {}),
     ...(execOk ? {} : { error_class: 'agent_error' }),
     lane,
     agent_id: agentId,
@@ -337,7 +358,7 @@ export async function processInboxDropAsync(
     agentId,
     runId,
     sha,
-    status: execOk ? 'spawned' : 'failed',
+    status: dropStatus,
     passportId: passport.passportId,
     credentialRefs: passport.envRefs,
     out: outAt,
@@ -379,7 +400,7 @@ export async function processInboxDropAsync(
     file,
     sha,
     template: `inbox-agent:${agentId}`,
-    status: 'spawned',
+    status: dropStatus,
     out: outPath,
     rule: '*',
     why: execOk ? execSummary : execError || `agent ${agentId} failed`,
@@ -399,22 +420,26 @@ export function processInboxDrop(
   dir?: string,
   opts: DropRuntimeOptions = {},
 ): DropResult {
-  const receiptDir = opts.receiptDir ?? dir;
+  const target = opts.resolveStore ? opts.resolveStore() : { receiptDir: opts.receiptDir ?? dir, projectId: opts.projectId };
+  const receiptDir = target.receiptDir;
+  const projectTag = target.projectId;
+  const broadcastRoot = target.broadcastRoot;
   const env = opts.env ?? process.env;
   const lane = basename(dirname(file));
   const name = basename(file);
   const at = `${lane}/${name}`;
   const sha = shaOfFile(file);
-  const runId = `drop_${agentId}_${sha.slice(0, 8)}`;
+  const runId = `drop_${agentId}_${sha.slice(0, 8)}_${randomBytes(3).toString('hex')}`;
 
-  const passport = resolveAgentPassport(agentId, env, { dir: receiptDir, vault: opts.vault });
+  const passport = resolveAgentPassport(agentId, env, { dir: broadcastRoot ?? receiptDir, vault: opts.vault });
   const redactOpts = { env, vault: opts.vault };
   const summary = `spawned ${agentId} for ${name} via Agent Pass (${passport.passportId})`;
 
   const emitSync = (kind: string, payload: Record<string, unknown>): void => {
-    const clean = sanitizePayloadForLog(payload, redactOpts);
+    const withProject = projectTag && !payload.project_id ? { ...payload, project_id: projectTag } : payload;
+    const clean = sanitizePayloadForLog(withProject, redactOpts);
     const ev = publish(kind, clean, receiptDir);
-    if (opts.onEvent) opts.onEvent(ev);
+    if (opts.onEvent) opts.onEvent(ev, broadcastRoot);
     if (opts.masterLog) void postToMasterLog(ev, opts.masterLog);
   };
 
@@ -423,6 +448,7 @@ export function processInboxDrop(
     subject: `drop.intake ${at}`,
     policy: 'auto',
     status: 'ok',
+    ...(projectTag ? { project_id: projectTag } : {}),
     path: at,
     sha,
     lane,
@@ -534,14 +560,17 @@ export function processDrop(file: string, dir?: string, opts?: DropRuntimeOption
   if (inboxAgent) {
     return processInboxDrop(file, inboxAgent, dir, opts);
   }
-  const receiptDir = opts?.receiptDir ?? dir;
+  const target = opts?.resolveStore ? opts.resolveStore() : { receiptDir: opts?.receiptDir ?? dir, projectId: opts?.projectId };
+  const receiptDir = target.receiptDir;
+  const projectTag = target.projectId;
+  const broadcastRoot = target.broadcastRoot;
   const name = basename(file);
   // Receipts and events name the file by where it sits in the drop folder (lane/name), never by a full path.
   const at = `${lane}/${name}`;
   const sha = shaOfFile(file);
-  const intake = appendReceipt('runs', { kind: 'run', subject: `drop.intake ${at}`, policy: 'human-gated', status: 'ok', path: at, sha, lane, spans: [], artifacts: [] } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
-  const intakeEv = publish('drop.intake', { lane, path: at, sha }, receiptDir);
-  if (opts?.onEvent) opts.onEvent(intakeEv);
+  const intake = appendReceipt('runs', { kind: 'run', subject: `drop.intake ${at}`, policy: 'human-gated', status: 'ok', ...(projectTag ? { project_id: projectTag } : {}), path: at, sha, lane, spans: [], artifacts: [] } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
+  const intakeEv = publish('drop.intake', { lane, path: at, sha, ...(projectTag ? { project_id: projectTag } : {}) }, receiptDir);
+  if (opts?.onEvent) opts.onEvent(intakeEv, broadcastRoot);
   if (opts?.masterLog) void postToMasterLog(intakeEv, opts.masterLog);
   const rule = matchRule(lane, file, root);
   const template = rule?.template ?? null;
@@ -573,9 +602,9 @@ export function processDrop(file: string, dir?: string, opts?: DropRuntimeOption
   const outPath = join(outDir, `${name}.board.json`);
   writeFileSync(outPath, JSON.stringify(board, null, 2), 'utf8');
   const outAt = `${lane}/${name}.board.json`; // under the out folder
-  const result = appendReceipt('runs', { kind: 'run', subject: `drop.result ${at}`, policy: 'auto', status: 'failed', error_class: status, lane, sha, template, rule: rule?.glob ?? null, out: outAt, spans: [], artifacts: [outAt] } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
-  const resEv = publish('drop.result', { lane, sha, status, out: outAt }, receiptDir);
-  if (opts?.onEvent) opts.onEvent(resEv);
+  const result = appendReceipt('runs', { kind: 'run', subject: `drop.result ${at}`, policy: 'auto', status: 'failed', error_class: status, ...(projectTag ? { project_id: projectTag } : {}), lane, sha, template, rule: rule?.glob ?? null, out: outAt, spans: [], artifacts: [outAt] } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
+  const resEv = publish('drop.result', { lane, sha, status, out: outAt, ...(projectTag ? { project_id: projectTag } : {}) }, receiptDir);
+  if (opts?.onEvent) opts.onEvent(resEv, broadcastRoot);
   if (opts?.masterLog) void postToMasterLog(resEv, opts.masterLog);
   return { lane, file, sha, template, status, out: outPath, rule: rule?.glob ?? null, why, armed: armed.ok, receipts: { intake: intake.hash, result: result.hash } };
 }
@@ -671,13 +700,18 @@ export function startDropWatcher(
         handed.set(p, sig);
 
         if (isIntents) {
+          if (st.isSymbolicLink()) { cb({ ok: false, file: p, reason: 'a symbolic link: the intents folder takes the file itself' }); continue; }
+          if (!st.isFile()) { cb({ ok: false, file: p, reason: 'not a regular file' }); continue; }
+          try { accessSync(p, constants.R_OK); } catch (err) { cb({ ok: false, file: p, reason: cannotRead(err) }); continue; }
+          const store = opts.resolveStore ? opts.resolveStore() : { receiptDir: opts.receiptDir ?? dir, projectId: opts.projectId };
           void processIntentFile(p, {
-            dir: opts.receiptDir ?? dir,
+            dir: store.receiptDir,
+            projectId: store.projectId,
             outDir: join(outRoot(), INTENTS_FOLDER),
             env: opts.env,
             vault: opts.vault,
             masterLog: opts.masterLog,
-            onEvent: opts.onEvent,
+            onEvent: opts.onEvent ? (ev) => opts.onEvent!(ev, store.broadcastRoot) : undefined,
             openhandsUrl: opts.openhandsUrl,
             openhandsCli: opts.openhandsCli,
             predictor: opts.predictor,

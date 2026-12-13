@@ -337,19 +337,48 @@ function normalizeLiveEvent(item) {
   return null;
 }
 
+const STAGE_RANK = Object.freeze({
+  'agent.start': 1,
+  'intent.predict': 2,
+  'intent.verify': 3,
+  'intent.recode': 4,
+  'drop.result': 5,
+  'agent.done': 6,
+  'agent.error': 6,
+});
+
 /**
  * Derive lightweight LIVE nodes from both GET /api/master/log rows and live SSE envelopes.
- * Spawns one LIVE entry per `agent.start` event and updates its status/phase on `intent.*`,
- * `drop.result`, `agent.done`, and `agent.error`. Capped at `cap` (default LIVE_NODES_MAX = 50).
+ * Merges and sorts events chronologically (never letting stale retained SSE events rewind a
+ * completed/failed run), spawns one LIVE entry per `agent.start`, and caps at `cap` (default 50).
  */
 export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
   const byKey = new Map();
   const ordered = [];
-  const all = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
-
-  for (const raw of all) {
-    const ev = normalizeLiveEvent(raw);
+  const rawList = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
+  const normalized = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const ev = normalizeLiveEvent(rawList[i]);
     if (!ev) continue;
+    const ms = Date.parse(ev.at);
+    normalized.push({ ev, ms: Number.isFinite(ms) ? ms : null, seq: i });
+  }
+  normalized.sort((a, b) => {
+    if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
+    if (a.ev.key === b.ev.key) {
+      const ra = STAGE_RANK[a.ev.kind] || 0;
+      const rb = STAGE_RANK[b.ev.kind] || 0;
+      if (ra !== rb) return ra - rb;
+    }
+    return a.seq - b.seq;
+  });
+
+  const seen = new Set();
+  for (const { ev, ms } of normalized) {
+    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}`;
+    if (ev.at && seen.has(dedupeKey)) continue;
+    if (ev.at) seen.add(dedupeKey);
+
     let entry = byKey.get(ev.key);
     if (!entry) {
       // Only spawn a LIVE node when agent.start is observed (or when a direct update arrives for an already-tracked run).
@@ -370,6 +399,8 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
         receipt: '',
         startedAt: ev.at,
         updatedAt: ev.at,
+        _updatedMs: ms,
+        _terminal: false,
         steps: 1,
       };
       byKey.set(ev.key, entry);
@@ -377,7 +408,13 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
       continue;
     }
 
+    // Never allow a stale or replayed non-terminal event to rewind a completed/errored run.
+    const isTerminalEvent = ev.kind === 'agent.done' || ev.kind === 'agent.error';
+    if (entry._terminal && !isTerminalEvent) continue;
+    if (ms !== null && entry._updatedMs !== null && ms < entry._updatedMs) continue;
+
     entry.updatedAt = ev.at || entry.updatedAt;
+    if (ms !== null) entry._updatedMs = ms;
     if (ev.folder && !entry.folder) entry.folder = ev.folder;
     if (ev.intentId && !entry.intentId) entry.intentId = ev.intentId;
     if (ev.passportId && !entry.passportId) entry.passportId = ev.passportId;
@@ -399,7 +436,7 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
       case 'intent.verify':
         entry.stage = 'verify';
         entry.status = ev.passed === false || ev.status === 'failed' ? 'retrying' : 'working';
-        entry.phase = ev.passed === false || ev.status === 'failed' ? 'working' : 'working';
+        entry.phase = 'working';
         break;
       case 'intent.recode':
         entry.stage = 'recode';
@@ -411,20 +448,23 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
         entry.stage = 'done';
         entry.status = failed ? 'failed' : 'idle';
         entry.phase = failed ? 'failed' : 'idle';
+        entry._terminal = true;
         break;
       }
       case 'agent.error':
         entry.stage = 'error';
         entry.status = 'failed';
         entry.phase = 'failed';
+        entry._terminal = true;
         break;
       default:
         break;
     }
   }
 
+  const cleaned = ordered.map(({ _updatedMs: _u, _terminal: _t, ...rest }) => rest);
   const limit = Math.max(1, Number(cap) || LIVE_NODES_MAX);
-  return ordered.length > limit ? ordered.slice(-limit) : ordered;
+  return cleaned.length > limit ? cleaned.slice(-limit) : cleaned;
 }
 
 const boxOverlaps = (a, b, pad) =>

@@ -195,20 +195,44 @@ export function resolveAgentPassport(
   });
 }
 
+/** Safe non-secret host environment variables permitted in isolated spawned agent environments. */
+export const SAFE_HOST_ENV_KEYS: readonly string[] = Object.freeze([
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'NO_COLOR',
+  'CI',
+  'TZ',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'NODE_ENV',
+]);
+
 /**
  * Build a sanitized environment object for a spawned agent process.
- * Strips every bound raw credential key and exposes ONLY Agent Pass metadata + opaque proxy tokens.
+ * Uses a strict allowlist of safe non-secret host variables (never copying arbitrary host env
+ * such as AWS_SECRET_ACCESS_KEY, NPM_TOKEN, or password vars) and exposes ONLY Agent Pass
+ * metadata + opaque scoped proxy tokens (`AGENT_PASS_<NAME>=ap_tok_...`).
  */
 export function buildIsolatedAgentEnv(
   passport: AgentPassport,
   baseEnv: Record<string, string | undefined> = {},
+  allowEnvKeys: readonly string[] = [],
 ): Record<string, string> {
   const out: Record<string, string> = {};
   const blocked = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys]);
-  for (const [k, v] of Object.entries(baseEnv)) {
-    if (typeof v !== 'string') continue;
-    if (blocked.has(k) || /(?:_API_KEY|_SECRET_KEY|_ACCESS_TOKEN|_PRIVATE_KEY)$/i.test(k)) continue;
-    out[k] = v;
+  const allowed = new Set<string>([...SAFE_HOST_ENV_KEYS, ...allowEnvKeys]);
+  for (const k of allowed) {
+    if (blocked.has(k) || /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIAL|DATABASE_URL|AUTH)/i.test(k)) continue;
+    const v = baseEnv[k];
+    if (typeof v === 'string') out[k] = v;
   }
   out.AGENT_PASS_ID = passport.passportId;
   out.AGENT_PASS_AGENT = passport.agentId;
