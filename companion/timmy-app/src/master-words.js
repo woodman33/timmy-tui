@@ -305,6 +305,7 @@ function normalizeLiveEvent(item) {
       status: String(p.status || ''),
       passed: typeof p.passed === 'boolean' ? p.passed : null,
       attempt: Number.isInteger(p.attempt) ? p.attempt : null,
+      busLine: null,
       mode: String(p.mode || ''),
       receipt: String(p.receipt || ''),
       summary: String(p.words || p.summary || p.error || p.goal || ''),
@@ -316,6 +317,7 @@ function normalizeLiveEvent(item) {
     const agentId = String(ref.agent || '').trim();
     const runId = String(ref.run || '').trim();
     if (!agentId && !runId) return null;
+    const busLine = typeof item.key === 'string' && /^bus:\d+$/.test(item.key) ? Number.parseInt(item.key.slice(4), 10) : null;
     return {
       at: String(item.at || ''),
       kind: item.tag,
@@ -328,7 +330,8 @@ function normalizeLiveEvent(item) {
       passportId: String(ref.passport || ''),
       status: String(ref.status || item.word || ''),
       passed: item.tag === 'intent.verify' ? (ref.status !== 'failed' && item.tone !== 'failure') : null,
-      attempt: null,
+      attempt: Number.isInteger(ref.attempt) ? ref.attempt : null,
+      busLine,
       mode: '',
       receipt: String(item.hash || ''),
       summary: String(item.summary || ''),
@@ -347,6 +350,77 @@ const BOUNDARY_RANK = Object.freeze({
   'agent.error': 2,
 });
 
+const ATTEMPT_STAGE_RANK = Object.freeze({
+  'intent.recode': 0,
+  'intent.predict': 1,
+  'intent.verify': 2,
+  'drop.result': 3,
+});
+
+function prepareLiveStream(items, sortBusLines) {
+  const out = [];
+  if (!Array.isArray(items)) return out;
+  for (let i = 0; i < items.length; i += 1) {
+    const ev = normalizeLiveEvent(items[i]);
+    if (!ev) continue;
+    const parsed = Date.parse(ev.at);
+    out.push({ ev, ms: Number.isFinite(parsed) ? parsed : null, orig: i });
+  }
+  if (sortBusLines) {
+    out.sort((a, b) => {
+      const ma = a.ms ?? Number.POSITIVE_INFINITY;
+      const mb = b.ms ?? Number.POSITIVE_INFINITY;
+      if (ma !== mb) return ma - mb;
+      const la = a.ev.busLine ?? Number.POSITIVE_INFINITY;
+      const lb = b.ev.busLine ?? Number.POSITIVE_INFINITY;
+      if (la !== lb) return la - lb;
+      return a.orig - b.orig;
+    });
+  }
+  const attemptState = new Map();
+  for (const item of out) {
+    const { ev } = item;
+    const boundary = BOUNDARY_RANK[ev.kind] ?? 1;
+    item.boundary = boundary;
+    if (boundary === 0) {
+      attemptState.set(ev.key, { attempt: 1, lastStage: -1 });
+      item.attempt = 0;
+      item.stage = 0;
+      continue;
+    }
+    if (boundary === 2) {
+      item.attempt = 0;
+      item.stage = 0;
+      continue;
+    }
+    const stage = ATTEMPT_STAGE_RANK[ev.kind] ?? 99;
+    let st = attemptState.get(ev.key);
+    if (!st) {
+      st = { attempt: 1, lastStage: -1 };
+      attemptState.set(ev.key, st);
+    }
+    if (ev.attempt !== null) {
+      if (ev.attempt > st.attempt) {
+        st.attempt = ev.attempt;
+        st.lastStage = stage;
+      } else if (ev.attempt === st.attempt) {
+        st.lastStage = Math.max(st.lastStage, stage);
+      }
+      item.attempt = ev.attempt;
+    } else {
+      if (ev.kind === 'intent.recode') {
+        st.attempt = st.lastStage === -1 ? 2 : st.attempt + 1;
+      } else if (stage <= st.lastStage) {
+        st.attempt += 1;
+      }
+      st.lastStage = stage;
+      item.attempt = st.attempt;
+    }
+    item.stage = stage;
+  }
+  return out;
+}
+
 /**
  * Derive lightweight LIVE nodes from both GET /api/master/log rows and live SSE envelopes.
  * Merges and sorts events chronologically (preserving multi-attempt ordering and never letting
@@ -356,30 +430,38 @@ const BOUNDARY_RANK = Object.freeze({
 export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
   const byKey = new Map();
   const ordered = [];
-  const rawList = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
-  const normalized = [];
-  for (let i = 0; i < rawList.length; i += 1) {
-    const ev = normalizeLiveEvent(rawList[i]);
-    if (!ev) continue;
-    const ms = Date.parse(ev.at);
-    normalized.push({ ev, ms: Number.isFinite(ms) ? ms : null, seq: i });
+  const normalized = [
+    ...prepareLiveStream(rows, true),
+    ...prepareLiveStream(liveEvents, false),
+  ];
+  const keyOrder = new Map();
+  for (let i = 0; i < normalized.length; i += 1) {
+    normalized[i].seq = i;
+    if (normalized[i].ev.kind === 'agent.start' && !keyOrder.has(normalized[i].ev.key)) {
+      keyOrder.set(normalized[i].ev.key, keyOrder.size);
+    }
+  }
+  for (const item of normalized) {
+    if (!keyOrder.has(item.ev.key)) keyOrder.set(item.ev.key, keyOrder.size);
+    item.keyOrder = keyOrder.get(item.ev.key);
   }
   normalized.sort((a, b) => {
-    if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
-    if (a.ev.key === b.ev.key) {
-      const ba = BOUNDARY_RANK[a.ev.kind] ?? 1;
-      const bb = BOUNDARY_RANK[b.ev.kind] ?? 1;
-      if (ba !== bb) return ba - bb;
-      if (a.ev.attempt !== null && b.ev.attempt !== null && a.ev.attempt !== b.ev.attempt) {
-        return a.ev.attempt - b.ev.attempt;
-      }
-    }
+    const ma = a.ms ?? Number.POSITIVE_INFINITY;
+    const mb = b.ms ?? Number.POSITIVE_INFINITY;
+    if (ma !== mb) return ma - mb;
+    if (a.boundary !== b.boundary) return a.boundary - b.boundary;
+    if (a.keyOrder !== b.keyOrder) return a.keyOrder - b.keyOrder;
+    if (a.attempt !== b.attempt) return a.attempt - b.attempt;
+    if (a.stage !== b.stage) return a.stage - b.stage;
+    const la = a.ev.busLine ?? Number.POSITIVE_INFINITY;
+    const lb = b.ev.busLine ?? Number.POSITIVE_INFINITY;
+    if (la !== lb) return la - lb;
     return a.seq - b.seq;
   });
 
   const seen = new Set();
-  for (const { ev, ms } of normalized) {
-    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}\u0000${ev.attempt ?? ''}\u0000${ev.status}`;
+  for (const { ev, ms, boundary, attempt } of normalized) {
+    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}\u0000${boundary === 1 ? attempt : ''}\u0000${ev.status}`;
     if (ev.at && seen.has(dedupeKey)) continue;
     if (ev.at) seen.add(dedupeKey);
 

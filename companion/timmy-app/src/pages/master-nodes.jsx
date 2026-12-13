@@ -998,52 +998,63 @@ export function ensureLiveNode(editor, agent, opts = {}) {
 export function createLiveSpawnQueue(editor, opts = {}) {
   const rng = opts.rng || Math.random;
   const pending = new Map();
-  const timers = new Set();
+  let timer = null;
   let latestActiveKeys = new Set();
-  let nextSlotAt = 0;
+  let latestDismissed = null;
   let stopped = false;
+
+  const scheduleNext = () => {
+    if (stopped || timer || pending.size === 0) return;
+    const delay = spawnJitterMs(rng);
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped) return;
+      while (pending.size > 0) {
+        const [key, latest] = pending.entries().next().value;
+        pending.delete(key);
+        if (!latest || !latestActiveKeys.has(key) || (latestDismissed && latestDismissed.has(key)) || liveNodeOf(editor, key)) {
+          continue;
+        }
+        const made = ensureLiveNode(editor, latest, { rng, activeKeys: latestActiveKeys });
+        if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
+        break;
+      }
+      scheduleNext();
+    }, delay);
+  };
 
   const sync = (agents, dismissedSet = null) => {
     if (stopped || !editor) return;
+    latestDismissed = dismissedSet;
     latestActiveKeys = new Set((agents || []).map((a) => String(a.key || a.runId || a.agentId || '')).filter(Boolean));
     for (const k of [...pending.keys()]) {
-      if (!latestActiveKeys.has(k)) pending.delete(k);
+      if (!latestActiveKeys.has(k) || (dismissedSet && dismissedSet.has(k))) pending.delete(k);
     }
     for (const a of agents || []) {
       const key = String(a.key || a.runId || a.agentId || '');
       if (!key || (dismissedSet && dismissedSet.has(key))) continue;
       if (liveNodeOf(editor, key)) {
+        pending.delete(key);
         ensureLiveNode(editor, a, { rng, activeKeys: latestActiveKeys });
         continue;
       }
-      if (pending.has(key)) {
-        pending.set(key, a);
-        continue;
-      }
       pending.set(key, a);
-      const jitter = spawnJitterMs(rng);
-      const now = Date.now();
-      const at = Math.max(now, nextSlotAt) + jitter;
-      nextSlotAt = at;
-      const delay = Math.max(0, at - now);
-      const timer = setTimeout(() => {
-        timers.delete(timer);
-        if (stopped) return;
-        const latest = pending.get(key);
-        pending.delete(key);
-        if (!latest || !latestActiveKeys.has(key) || (dismissedSet && dismissedSet.has(key))) return;
-        const made = ensureLiveNode(editor, latest, { rng, activeKeys: latestActiveKeys });
-        if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
-      }, delay);
-      timers.add(timer);
+    }
+    if (pending.size === 0 && timer) {
+      clearTimeout(timer);
+      timer = null;
+    } else {
+      scheduleNext();
     }
   };
 
   const stop = () => {
     stopped = true;
     pending.clear();
-    for (const t of timers) clearTimeout(t);
-    timers.clear();
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
   };
 
   return { sync, stop };

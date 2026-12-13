@@ -225,6 +225,7 @@ export interface LogRef {
   intent?: string;
   stage?: string;
   passport?: string;
+  attempt?: number;
 }
 
 const idText = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined);
@@ -251,6 +252,7 @@ export function refOf(e: LogEvent): LogRef | undefined {
     const intent = idText(p.intentId ?? p.intent, 80); if (intent) ref.intent = intent;
     const passport = idText(p.passportId, 80); if (passport) ref.passport = passport;
     const status = idText(p.status, 24); if (status) ref.status = status;
+    if (Number.isInteger(p.attempt) && (p.attempt as number) >= 0) ref.attempt = p.attempt as number;
     const stage = idText(e.tag.split('.').slice(1).join('.'), 32); if (stage) ref.stage = stage;
   } else {
     if (o.via !== SESSION_VIA) return undefined;

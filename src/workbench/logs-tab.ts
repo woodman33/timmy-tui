@@ -385,7 +385,12 @@ export function readLogs(i: LogsReadInput): LogsData {
     });
   }
   const time = (e: LogEvent): number => { const t = Date.parse(e.at); return Number.isFinite(t) ? t : 0; };
-  all.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0) || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+  const busLine = (e: LogEvent): number => (e.source === 'bus' && e.key.startsWith('bus:') ? Number.parseInt(e.key.slice(4), 10) || 0 : 0);
+  all.sort((a, b) =>
+    time(b) - time(a)
+    || (b.seq ?? 0) - (a.seq ?? 0)
+    || (a.source === 'bus' && b.source === 'bus' ? busLine(b) - busLine(a) : 0)
+    || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
   const events = all.slice(0, max);
 
   // the operations and jobs the listed rows name

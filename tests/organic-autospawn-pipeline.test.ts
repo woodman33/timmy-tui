@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentPassportVault,
   buildIsolatedAgentEnv,
@@ -24,7 +24,8 @@ import {
   type IntentDropOutcome,
 } from '../src/taskforge/intent.js';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
-import { RUN_LOG, RUN_LOG_STREAM, validateIngestEvent } from '../src/companion/runlog.js';
+import { RUN_LOG, RUN_LOG_STREAM, refOf, validateIngestEvent } from '../src/companion/runlog.js';
+import { readLogs } from '../src/workbench/logs-tab.js';
 import { verifyChain } from '../src/utils/receipts.js';
 import {
   LIVE_NODES_MAX,
@@ -34,6 +35,7 @@ import {
   organicClusterPlace,
   spawnJitterMs,
 } from '../companion/timmy-app/src/master-words.js';
+import { createLiveSpawnQueue } from '../companion/timmy-app/src/pages/master-nodes.jsx';
 import { getSharedRivePool, resetSharedRivePool } from '../companion/timmy-app/src/live-rive-pool.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -617,5 +619,126 @@ describe('Master board LIVE nodes: 50-node cap, 100-300ms pop jitter, organic po
     expect(stats.currentPhase).toBe('idle');
     expect(stats.transitions.some((t: any) => t.phase === 'birth' && t.pressed === true && t.state === 1)).toBe(true);
     expect(stats.transitions.some((t: any) => t.phase === 'idle' && t.pressed === false && t.state === 0)).toBe(true);
+  });
+
+  it('preserves same-millisecond stage ordering across rows, incomplete SSE, and bus line digit boundaries', () => {
+    const ts = '2026-12-13T05:10:00.123Z';
+
+    // 1. Incomplete SSE after disconnect (only attempt 1 predict) must not rewind newer same-ms polled rows
+    const rowsWithoutAttempt = [
+      { key: 'bus:9', source: 'bus', tag: 'agent.start', at: ts, summary: 'started', word: 'working', ref: { agent: 'coder', run: 'run-same-ms', status: 'working' } },
+      { key: 'bus:10', source: 'bus', tag: 'intent.predict', at: ts, summary: 'pred 1', word: 'predicted', ref: { agent: 'coder', run: 'run-same-ms', status: 'predicted' } },
+      { key: 'bus:11', source: 'bus', tag: 'intent.verify', at: ts, summary: 'ver 1 fail', word: 'failed', tone: 'failure', ref: { agent: 'coder', run: 'run-same-ms', status: 'failed' } },
+      { key: 'bus:12', source: 'bus', tag: 'intent.recode', at: ts, summary: 'recode 2', word: 'working', ref: { agent: 'coder', run: 'run-same-ms', status: 'working' } },
+      { key: 'bus:13', source: 'bus', tag: 'intent.predict', at: ts, summary: 'pred 2', word: 'predicted', ref: { agent: 'coder', run: 'run-same-ms', status: 'predicted' } },
+    ];
+    const incompleteSse = [
+      { v: 1, ts, kind: 'agent.start', payload: { agentId: 'coder', runId: 'run-same-ms', status: 'working' } },
+      { v: 1, ts, kind: 'intent.predict', payload: { agentId: 'coder', runId: 'run-same-ms', attempt: 1, status: 'predicted' } },
+      { v: 1, ts, kind: 'intent.verify', payload: { agentId: 'coder', runId: 'run-same-ms', attempt: 1, passed: false, status: 'failed' } },
+    ];
+    const merged = liveAgentState(rowsWithoutAttempt, incompleteSse);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ runId: 'run-same-ms', stage: 'predict', status: 'working', summary: 'pred 2' });
+
+    // 2. Single-attempt same-ms rows at verify vs incomplete SSE at predict must stay on verify/retrying
+    const verifyRows = rowsWithoutAttempt.slice(0, 3);
+    const predictOnlySse = incompleteSse.slice(0, 2);
+    const verifyMerged = liveAgentState(verifyRows, predictOnlySse);
+    expect(verifyMerged[0]).toMatchObject({ runId: 'run-same-ms', stage: 'verify', status: 'retrying' });
+
+    // 3. readLogs + refOf preserve numeric bus:<line> order across 9 -> 10 boundary and propagate ref.attempt
+    const dir = mkdtempSync(join(tmpdir(), 'timmy-same-ms-rows-'));
+    try {
+      const receiptsDir = join(dir, '.timmy', 'receipts');
+      mkdirSync(receiptsDir, { recursive: true });
+      const lines: string[] = [];
+      // Pad 7 earlier lines so the run spans lines 8..13 (crossing 9 -> 10)
+      for (let i = 1; i <= 7; i += 1) {
+        lines.push(JSON.stringify({ v: 1, ts: '2026-12-13T05:09:00.000Z', kind: 'chat.turn.start', payload: { words: `pad-${i}` } }));
+      }
+      lines.push(
+        JSON.stringify({ v: 1, ts, kind: 'agent.start', payload: { agentId: 'coder', runId: 'run-bus-digit', status: 'working', words: 'start' } }),
+        JSON.stringify({ v: 1, ts, kind: 'intent.predict', payload: { agentId: 'coder', runId: 'run-bus-digit', attempt: 1, status: 'predicted', words: 'p1' } }),
+        JSON.stringify({ v: 1, ts, kind: 'intent.verify', payload: { agentId: 'coder', runId: 'run-bus-digit', attempt: 1, passed: false, status: 'failed', words: 'v1' } }),
+        JSON.stringify({ v: 1, ts, kind: 'intent.recode', payload: { agentId: 'coder', runId: 'run-bus-digit', attempt: 2, status: 'working', words: 'r2' } }),
+        JSON.stringify({ v: 1, ts, kind: 'intent.predict', payload: { agentId: 'coder', runId: 'run-bus-digit', attempt: 2, status: 'predicted', words: 'p2' } }),
+        JSON.stringify({ v: 1, ts, kind: 'intent.verify', payload: { agentId: 'coder', runId: 'run-bus-digit', attempt: 2, passed: true, status: 'verified', words: 'v2' } }),
+      );
+      writeFileSync(join(receiptsDir, 'runs.jsonl'), lines.join('\n') + '\n', 'utf8');
+
+      const data = readLogs({ home: join(dir, 'home'), root: dir, env: { ...process.env, TIMMY_STORE: undefined } });
+      const polled = data.events.slice().reverse().map((e) => ({
+        key: e.key, source: e.source, at: e.at, tag: e.tag, summary: e.summary, word: e.status.word, tone: e.status.tone, ref: refOf(e),
+      }));
+      const runRows = polled.filter((r) => r.ref?.run === 'run-bus-digit');
+      expect(runRows.map((r) => `${r.key}:${r.tag}:${r.ref?.attempt ?? ''}`)).toEqual([
+        'bus:8:agent.start:',
+        'bus:9:intent.predict:1',
+        'bus:10:intent.verify:1',
+        'bus:11:intent.recode:2',
+        'bus:12:intent.predict:2',
+        'bus:13:intent.verify:2',
+      ]);
+      const derived = liveAgentState(polled, []);
+      expect(derived[0]).toMatchObject({ runId: 'run-bus-digit', stage: 'verify', status: 'working', summary: 'v2' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not delay replacement LIVE nodes behind cancelled pending spawns', () => {
+    vi.useFakeTimers();
+    try {
+      const shapes = new Map<string, any>();
+      const fakeEditor = {
+        getCurrentPageShapes: () => [...shapes.values()],
+        getShape: (id: string) => shapes.get(id) || null,
+        getShapePageBounds: (id: string) => {
+          const s = shapes.get(id);
+          return s ? { x: s.x, y: s.y, w: s.props?.w ?? 236, h: s.props?.h ?? 122 } : null;
+        },
+        createShape: (s: any) => { shapes.set(s.id, s); },
+        updateShape: (s: any) => {
+          const prev = shapes.get(s.id);
+          if (prev) shapes.set(s.id, { ...prev, props: { ...prev.props, ...s.props } });
+        },
+        deleteShape: (id: string) => { shapes.delete(id); },
+        run: (fn: () => void) => fn(),
+      };
+
+      const spawned: string[] = [];
+      const queue = createLiveSpawnQueue(fakeEditor, {
+        rng: () => 0.5, // 200ms deterministic jitter
+        onSpawn: (node: any) => { spawned.push(node.props.runId); },
+      });
+
+      // Burst 1: queue 50 pending nodes (would occupy ~10s of serialized slots if cancelled timers weren't reclaimed)
+      const burst1 = Array.from({ length: 50 }, (_, i) => ({
+        key: `old-${i + 1}`, runId: `old-${i + 1}`, agentId: `old-${i + 1}`, status: 'working', phase: 'working', stage: 'start',
+      }));
+      queue.sync(burst1);
+
+      // Before the first timer fires, replace the entire 50-node window with 50 newer nodes
+      vi.advanceTimersByTime(50);
+      const burst2 = Array.from({ length: 50 }, (_, i) => ({
+        key: `new-${i + 1}`, runId: `new-${i + 1}`, agentId: `new-${i + 1}`, status: 'working', phase: 'working', stage: 'start',
+      }));
+      queue.sync(burst2);
+
+      // First replacement node spawns within <= 300ms (not delayed 5-15s behind cancelled burst1 slots)
+      vi.advanceTimersByTime(250);
+      expect(spawned[0]).toBe('new-1');
+      expect(spawned.some((id) => id.startsWith('old-'))).toBe(false);
+
+      // Dropping all remaining pending keys clears the timer cleanly
+      queue.sync([]);
+      vi.advanceTimersByTime(5000);
+      expect(spawned).toEqual(['new-1']);
+
+      queue.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
