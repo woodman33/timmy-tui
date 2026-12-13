@@ -213,6 +213,16 @@ export const SAFE_HOST_ENV_KEYS: readonly string[] = Object.freeze([
   'USER',
   'LOGNAME',
   'NODE_ENV',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'SYSTEMDRIVE',
+  'APPDATA',
+  'LOCALAPPDATA',
 ]);
 
 /**
@@ -227,12 +237,14 @@ export function buildIsolatedAgentEnv(
   allowEnvKeys: readonly string[] = [],
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  const blocked = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys]);
-  const allowed = new Set<string>([...SAFE_HOST_ENV_KEYS, ...allowEnvKeys]);
-  for (const k of allowed) {
-    if (blocked.has(k) || /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIAL|DATABASE_URL|AUTH)/i.test(k)) continue;
-    const v = baseEnv[k];
-    if (typeof v === 'string') out[k] = v;
+  const blocked = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys].map((k) => k.toUpperCase()));
+  const allowed = new Set<string>([...SAFE_HOST_ENV_KEYS, ...allowEnvKeys].map((k) => k.toUpperCase()));
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (typeof v !== 'string') continue;
+    const upper = k.toUpperCase();
+    if (!allowed.has(upper)) continue;
+    if (blocked.has(upper) || /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIAL|DATABASE_URL|AUTH)/i.test(k)) continue;
+    out[k] = v;
   }
   out.AGENT_PASS_ID = passport.passportId;
   out.AGENT_PASS_AGENT = passport.agentId;

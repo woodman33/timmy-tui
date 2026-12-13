@@ -11,6 +11,7 @@ import {
 } from '../src/utils/agent-passport.js';
 import {
   parseInboxAgentFolder,
+  processInboxDrop,
   processInboxDropAsync,
   startDropWatcher,
   type DropOutcome,
@@ -24,8 +25,9 @@ import {
   type IntentDropOutcome,
 } from '../src/taskforge/intent.js';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
-import { RUN_LOG, RUN_LOG_STREAM, validateIngestEvent } from '../src/companion/runlog.js';
-import { verifyChain } from '../src/utils/receipts.js';
+import { RUN_LOG, RUN_LOG_STREAM, refOf, validateIngestEvent } from '../src/companion/runlog.js';
+import { readChain, verifyChain } from '../src/utils/receipts.js';
+import { saveAgentPass } from '../src/utils/agentpass.js';
 import {
   LIVE_NODES_MAX,
   LIVE_SPAWN_JITTER_MAX_MS,
@@ -35,6 +37,7 @@ import {
   spawnJitterMs,
 } from '../companion/timmy-app/src/master-words.js';
 import { getSharedRivePool, resetSharedRivePool } from '../companion/timmy-app/src/live-rive-pool.js';
+import { LIVE_SHAPE, createLiveSpawnQueue } from '../companion/timmy-app/src/pages/master-nodes.jsx';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(ok: () => boolean, ms = 12_000): Promise<void> {
@@ -52,6 +55,11 @@ describe('Agent Pass variable-only credential isolation', () => {
     const rawKey = ['sk', 'or', 'v1', 'supersecretkeyvalue1234567890'].join('-');
     const fakeEnv = {
       PATH: '/usr/bin:/bin',
+      SystemRoot: 'C:\\Windows',
+      windir: 'C:\\Windows',
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+      PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      USERPROFILE: 'C:\\Users\\timmy',
       OPENROUTER_API_KEY: rawKey,
       CUSTOM_PROVIDER_API_KEY: 'custom-secret-abcdef123456',
       AWS_SECRET_ACCESS_KEY: 'aws-secret-must-not-leak',
@@ -74,6 +82,11 @@ describe('Agent Pass variable-only credential isolation', () => {
     expect(isolated.DB_PASSWORD).toBeUndefined();
     expect(isolated.UNRELATED_HOST_VAR).toBeUndefined();
     expect(isolated.PATH).toBe('/usr/bin:/bin');
+    expect(isolated.SystemRoot).toBe('C:\\Windows');
+    expect(isolated.windir).toBe('C:\\Windows');
+    expect(isolated.ComSpec).toBe('C:\\Windows\\System32\\cmd.exe');
+    expect(isolated.PATHEXT).toBe('.COM;.EXE;.BAT;.CMD');
+    expect(isolated.USERPROFILE).toBe('C:\\Users\\timmy');
     expect(isolated.SAFE_FLAG).toBe('enabled');
     expect(isolated.AGENT_PASS_ID).toBe(passport.passportId);
     expect(isolated.AGENT_PASS_OPENROUTER_API_KEY).toBe(passport.proxyTokens.AGENT_PASS_OPENROUTER_API_KEY);
@@ -171,6 +184,52 @@ describe('Folder-convention hot-drop (`inbox-<agentId>`) + Agent Pass token isol
     });
     expect(second.runId).not.toBe(result.runId);
     expect(second.status).toBe('spawn_failed');
+
+    // Sync processInboxDrop stamps project_id on both intake and result receipts
+    const syncRes = processInboxDrop(file, 'sam', drop, {
+      receiptDir,
+      projectId: 'proj_sync_123',
+      env: fakeEnv,
+      vault,
+    });
+    const chain = readChain('runs', receiptDir);
+    const syncIntake = chain.find((r) => r.hash === syncRes.receipts.intake);
+    const syncResult = chain.find((r) => r.hash === syncRes.receipts.result);
+    expect(syncIntake?.project_id).toBe('proj_sync_123');
+    expect(syncResult?.project_id).toBe('proj_sync_123');
+  });
+
+  it('resolves intent passport clearance from broadcastRoot in shared TIMMY_STORE mode', async () => {
+    const prevStore = process.env.TIMMY_STORE;
+    const sharedStore = mkdtempSync(join(tmpdir(), 'timmy-shared-intent-store-'));
+    const projectRoot = mkdtempSync(join(tmpdir(), 'timmy-shared-intent-proj-'));
+    saveAgentPass({ provider: 'local', levels: { 'clearance-bot': 'T3' } }, projectRoot);
+    process.env.TIMMY_STORE = sharedStore;
+    const events: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const outcomes: IntentDropOutcome[] = [];
+    const watcher = startDropWatcher(() => {}, drop, {
+      settleMs: 50,
+      ensureIntentsDir: true,
+      resolveStore: () => ({ receiptDir: undefined, projectId: 'proj_shared', broadcastRoot: projectRoot }),
+      onEvent: (ev) => events.push({ kind: ev.kind, payload: ev.payload }),
+      onIntentOutcome: (o) => outcomes.push(o),
+    });
+    try {
+      writeFileSync(
+        join(drop, 'intents', 'clearance-check.intent'),
+        JSON.stringify({ id: 'clr-1', agent: 'clearance-bot', goal: 'Check shared-store clearance', predictor: 'local' }),
+        'utf8',
+      );
+      await until(() => outcomes.some((o) => o.ok && o.result.intentId === 'clr-1'), 10_000);
+      const startEv = events.find((e) => e.kind === 'agent.start' && e.payload.intentId === 'clr-1');
+      expect(startEv?.payload.clearance).toBe('T3');
+    } finally {
+      watcher.stop();
+      if (prevStore === undefined) delete process.env.TIMMY_STORE;
+      else process.env.TIMMY_STORE = prevStore;
+      rmSync(sharedStore, { recursive: true, force: true });
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 });
 
@@ -557,6 +616,46 @@ describe('Master board LIVE nodes: 50-node cap, 100-300ms pop jitter, organic po
     const merged = liveAgentState(polledRows, staleSse);
     expect(merged).toHaveLength(1);
     expect(merged[0]).toMatchObject({ runId: 'run-r1', status: 'idle', phase: 'idle', stage: 'done' });
+
+    // Same-millisecond multi-attempt Predict-Verify-Recode preserves attempt order and does not drop later attempts
+    const sameTs = '2026-12-13T05:00:09.123Z';
+    const pvrSse = [
+      { v: 1, ts: sameTs, kind: 'agent.start', payload: { agentId: 'pvr', runId: 'run-pvr', status: 'working' } },
+      { v: 1, ts: sameTs, kind: 'intent.predict', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 1, status: 'predicted' } },
+      { v: 1, ts: sameTs, kind: 'intent.verify', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 1, passed: false, status: 'failed' } },
+      { v: 1, ts: sameTs, kind: 'intent.recode', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 2, status: 'working' } },
+      { v: 1, ts: sameTs, kind: 'intent.predict', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 2, status: 'predicted' } },
+    ];
+    const atPredict2 = liveAgentState([], pvrSse);
+    expect(atPredict2).toHaveLength(1);
+    expect(atPredict2[0]).toMatchObject({ runId: 'run-pvr', stage: 'predict', status: 'working', steps: 5 });
+
+    const atVerify2 = liveAgentState([], [
+      ...pvrSse,
+      { v: 1, ts: sameTs, kind: 'intent.verify', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 2, passed: true, status: 'verified' } },
+    ]);
+    expect(atVerify2).toHaveLength(1);
+    expect(atVerify2[0]).toMatchObject({ runId: 'run-pvr', stage: 'verify', status: 'working', steps: 6 });
+
+    // Polled rows (with refOf extracting attempt) + overlapping SSE collapse duplicates while preserving newer same-ms attempts
+    const pvrRef = refOf({
+      key: 'bus:1',
+      source: 'bus',
+      at: sameTs,
+      tag: 'intent.verify',
+      summary: 'verify failed',
+      status: { word: 'failed', tone: 'failure' },
+      raw: { where: 'runs.jsonl:1', text: JSON.stringify({ v: 1, ts: sameTs, kind: 'intent.verify', payload: { agentId: 'pvr', runId: 'run-pvr', attempt: 1, passed: false, status: 'failed' } }) },
+    });
+    expect(pvrRef?.attempt).toBe(1);
+    const polledAttempt1 = [
+      { source: 'bus', tag: 'agent.start', at: sameTs, summary: 'started', word: 'working', ref: { agent: 'pvr', run: 'run-pvr', status: 'working' } },
+      { source: 'bus', tag: 'intent.predict', at: sameTs, summary: 'p1', word: 'predicted', ref: { agent: 'pvr', run: 'run-pvr', attempt: 1, status: 'predicted' } },
+      { source: 'bus', tag: 'intent.verify', at: sameTs, summary: 'v1', word: 'failed', tone: 'failure', ref: pvrRef },
+    ];
+    const mergedPvr = liveAgentState(polledAttempt1, pvrSse);
+    expect(mergedPvr).toHaveLength(1);
+    expect(mergedPvr[0]).toMatchObject({ runId: 'run-pvr', stage: 'predict', status: 'working', steps: 5 });
   });
 
   it('staggers spawns with 100-300ms random jitter and places 50 nodes organically without overlap or rigid grid', () => {
@@ -617,5 +716,48 @@ describe('Master board LIVE nodes: 50-node cap, 100-300ms pop jitter, organic po
     expect(stats.currentPhase).toBe('idle');
     expect(stats.transitions.some((t: any) => t.phase === 'birth' && t.pressed === true && t.state === 1)).toBe(true);
     expect(stats.transitions.some((t: any) => t.phase === 'idle' && t.pressed === false && t.state === 0)).toBe(true);
+  });
+
+  it('cancels stale pending LIVE spawns that leave the active window before their jitter timer fires', async () => {
+    const shapes = new Map<string, any>();
+    const fakeEditor = {
+      run: (fn: () => void) => fn(),
+      getCurrentPageShapes: () => [...shapes.values()],
+      getShape: (id: string) => shapes.get(id) ?? null,
+      getShapePageBounds: (id: string) => {
+        const s = shapes.get(id);
+        return s ? { x: s.x, y: s.y, w: s.props?.w ?? 200, h: s.props?.h ?? 100 } : null;
+      },
+      createShape: (s: any) => { shapes.set(s.id, s); },
+      updateShape: (s: any) => {
+        const prev = shapes.get(s.id);
+        if (prev) shapes.set(s.id, { ...prev, props: { ...prev.props, ...s.props } });
+      },
+      deleteShape: (id: string) => { shapes.delete(id); },
+      createBindings: () => {},
+    };
+
+    const spawned: string[] = [];
+    const queue = createLiveSpawnQueue(fakeEditor, {
+      rng: () => 0, // 100ms per slot
+      onSpawn: (node: any) => spawned.push(node.props.runId),
+    });
+    try {
+      // Queue a burst where run-stale-1 and run-stale-2 are delayed behind stacked jitter
+      queue.sync([
+        { key: 'run-stale-1', runId: 'run-stale-1', agentId: 'a1', status: 'working' },
+        { key: 'run-stale-2', runId: 'run-stale-2', agentId: 'a2', status: 'working' },
+      ]);
+      // Before timers fire, window advances and drops both stale keys, keeping only run-fresh
+      queue.sync([
+        { key: 'run-fresh', runId: 'run-fresh', agentId: 'a3', status: 'working' },
+      ]);
+      await sleep(350);
+      const liveRunIds = [...shapes.values()].filter((s) => s.type === LIVE_SHAPE).map((s) => s.props.runId);
+      expect(liveRunIds).toEqual(['run-fresh']);
+      expect(spawned).toEqual(['run-fresh']);
+    } finally {
+      queue.stop();
+    }
   });
 });

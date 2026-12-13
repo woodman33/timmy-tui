@@ -328,7 +328,7 @@ function normalizeLiveEvent(item) {
       passportId: String(ref.passport || ''),
       status: String(ref.status || item.word || ''),
       passed: item.tag === 'intent.verify' ? (ref.status !== 'failed' && item.tone !== 'failure') : null,
-      attempt: null,
+      attempt: Number.isInteger(ref.attempt) ? ref.attempt : null,
       mode: '',
       receipt: String(item.hash || ''),
       summary: String(item.summary || ''),
@@ -337,14 +337,20 @@ function normalizeLiveEvent(item) {
   return null;
 }
 
-const STAGE_RANK = Object.freeze({
+const LIFECYCLE_BUCKET = Object.freeze({
   'agent.start': 1,
+  'intent.recode': 2,
+  'intent.predict': 2,
+  'intent.verify': 2,
+  'drop.result': 3,
+  'agent.done': 4,
+  'agent.error': 4,
+});
+
+const INTENT_STEP_RANK = Object.freeze({
+  'intent.recode': 1,
   'intent.predict': 2,
   'intent.verify': 3,
-  'intent.recode': 4,
-  'drop.result': 5,
-  'agent.done': 6,
-  'agent.error': 6,
 });
 
 /**
@@ -355,29 +361,81 @@ const STAGE_RANK = Object.freeze({
 export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
   const byKey = new Map();
   const ordered = [];
-  const rawList = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
+  const rowList = Array.isArray(rows) ? rows : [];
+  const sseList = Array.isArray(liveEvents) ? liveEvents : [];
   const normalized = [];
-  for (let i = 0; i < rawList.length; i += 1) {
-    const ev = normalizeLiveEvent(rawList[i]);
-    if (!ev) continue;
-    const ms = Date.parse(ev.at);
-    normalized.push({ ev, ms: Number.isFinite(ms) ? ms : null, seq: i });
-  }
+  const rowSigCounts = new Map();
+  const firstSeqOfKey = new Map();
+  const attemptGroupComplete = new Map();
+
+  const sigOf = (ev, includeAttempt = true) =>
+    `${ev.key}\u0000${ev.kind}\u0000${ev.at}\u0000${includeAttempt && ev.attempt !== null ? ev.attempt : ''}`;
+
+  const pushItem = (raw, fromRow) => {
+    const ev = normalizeLiveEvent(raw);
+    if (!ev) return;
+    const parsedMs = Date.parse(ev.at);
+    const ms = Number.isFinite(parsedMs) ? parsedMs : null;
+    const seq = normalized.length;
+    normalized.push({ ev, ms, sortMs: ms === null ? Number.POSITIVE_INFINITY : ms, seq, fromRow });
+    if (!firstSeqOfKey.has(ev.key)) firstSeqOfKey.set(ev.key, seq);
+    if (fromRow && ev.at) {
+      const sig = sigOf(ev, true);
+      rowSigCounts.set(sig, (rowSigCounts.get(sig) || 0) + 1);
+    }
+    if (LIFECYCLE_BUCKET[ev.kind] === 2) {
+      const gk = `${ev.key}\u0000${ms === null ? '' : ms}`;
+      const prev = attemptGroupComplete.get(gk);
+      const hasAttempt = ev.attempt !== null;
+      attemptGroupComplete.set(gk, prev === undefined ? hasAttempt : prev && hasAttempt);
+    }
+  };
+
+  for (let i = 0; i < rowList.length; i += 1) pushItem(rowList[i], true);
+  for (let i = 0; i < sseList.length; i += 1) pushItem(sseList[i], false);
+
   normalized.sort((a, b) => {
-    if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
-    if (a.ev.key === b.ev.key) {
-      const ra = STAGE_RANK[a.ev.kind] || 0;
-      const rb = STAGE_RANK[b.ev.kind] || 0;
-      if (ra !== rb) return ra - rb;
+    if (a.sortMs !== b.sortMs) return a.sortMs - b.sortMs;
+    const ka = firstSeqOfKey.get(a.ev.key);
+    const kb = firstSeqOfKey.get(b.ev.key);
+    if (ka !== kb) return ka - kb;
+    const ba = LIFECYCLE_BUCKET[a.ev.kind] || 0;
+    const bb = LIFECYCLE_BUCKET[b.ev.kind] || 0;
+    if (ba !== bb) return ba - bb;
+    if (ba === 2) {
+      const gk = `${a.ev.key}\u0000${a.ms === null ? '' : a.ms}`;
+      if (attemptGroupComplete.get(gk)) {
+        if (a.ev.attempt !== b.ev.attempt) return a.ev.attempt - b.ev.attempt;
+        const sa = INTENT_STEP_RANK[a.ev.kind] || 0;
+        const sb = INTENT_STEP_RANK[b.ev.kind] || 0;
+        if (sa !== sb) return sa - sb;
+      }
     }
     return a.seq - b.seq;
   });
 
-  const seen = new Set();
-  for (const { ev, ms } of normalized) {
-    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}`;
-    if (ev.at && seen.has(dedupeKey)) continue;
-    if (ev.at) seen.add(dedupeKey);
+  const seenSse = new Set();
+  for (const { ev, ms, fromRow } of normalized) {
+    if (!fromRow && ev.at) {
+      const exactSig = sigOf(ev, true);
+      const exactCount = rowSigCounts.get(exactSig) || 0;
+      if (exactCount > 0) {
+        rowSigCounts.set(exactSig, exactCount - 1);
+        continue;
+      }
+      if (ev.attempt !== null) {
+        const wildcardSig = sigOf(ev, false);
+        const wildcardCount = rowSigCounts.get(wildcardSig) || 0;
+        if (wildcardCount > 0) {
+          rowSigCounts.set(wildcardSig, wildcardCount - 1);
+          continue;
+        }
+      }
+      if (ev.attempt !== null || LIFECYCLE_BUCKET[ev.kind] !== 2) {
+        if (seenSse.has(exactSig)) continue;
+        seenSse.add(exactSig);
+      }
+    }
 
     let entry = byKey.get(ev.key);
     if (!entry) {

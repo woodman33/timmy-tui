@@ -88,6 +88,8 @@ export interface MasterLogPoster {
 export interface IntentPipelineOptions {
   /** Project/store directory for receipts and bus events (undefined uses TIMMY_STORE when set). */
   dir?: string;
+  /** Project root used to look up Agent Pass clearance in `.timmy/agentpass.json` (defaults to `dir`). */
+  clearanceDir?: string;
   /** Optional project id stamped onto emitted bus events and receipts (for shared TIMMY_STORE mode). */
   projectId?: string;
   /** Output directory for `.intent-result.json` artifacts. */
@@ -605,7 +607,7 @@ export async function runIntentPipeline(
   const env = options.env ?? process.env;
   const passport = resolveAgentPassport(contract.agent, env, {
     requestedKeys: contract.credentials,
-    dir: options.dir,
+    dir: options.clearanceDir ?? options.dir,
     vault: options.vault,
   });
   const isolatedEnv = buildIsolatedAgentEnv(passport, env);

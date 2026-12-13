@@ -948,6 +948,7 @@ export function ensureLiveNode(editor, agent, opts = {}) {
   const runKey = String(agent.key || agent.runId || agent.agentId || '');
   if (!runKey) return null;
   let node = liveNodeOf(editor, runKey);
+  if (!node && opts.activeKeys && !opts.activeKeys.has(runKey)) return null;
   const props = {
     agentId: String(agent.agentId || runKey).slice(0, 80),
     runId: String(agent.runId || runKey).slice(0, 120),
@@ -998,18 +999,36 @@ export function ensureLiveNode(editor, agent, opts = {}) {
 export function createLiveSpawnQueue(editor, opts = {}) {
   const rng = opts.rng || Math.random;
   const pending = new Map();
-  const timers = new Set();
+  const timers = new Map();
   let latestActiveKeys = new Set();
+  let latestDismissed = null;
   let nextSlotAt = 0;
   let stopped = false;
 
+  const cancelPending = (key) => {
+    pending.delete(key);
+    const t = timers.get(key);
+    if (t) {
+      clearTimeout(t);
+      timers.delete(key);
+    }
+  };
+
   const sync = (agents, dismissedSet = null) => {
     if (stopped || !editor) return;
+    latestDismissed = dismissedSet;
     latestActiveKeys = new Set((agents || []).map((a) => String(a.key || a.runId || a.agentId || '')).filter(Boolean));
+    for (const key of [...pending.keys()]) {
+      if (!latestActiveKeys.has(key) || (latestDismissed && latestDismissed.has(key))) {
+        cancelPending(key);
+      }
+    }
+    if (pending.size === 0) nextSlotAt = 0;
     for (const a of agents || []) {
       const key = String(a.key || a.runId || a.agentId || '');
-      if (!key || (dismissedSet && dismissedSet.has(key))) continue;
+      if (!key || (latestDismissed && latestDismissed.has(key))) continue;
       if (liveNodeOf(editor, key)) {
+        cancelPending(key);
         ensureLiveNode(editor, a, { rng, activeKeys: latestActiveKeys });
         continue;
       }
@@ -1024,22 +1043,22 @@ export function createLiveSpawnQueue(editor, opts = {}) {
       nextSlotAt = at;
       const delay = Math.max(0, at - now);
       const timer = setTimeout(() => {
-        timers.delete(timer);
+        timers.delete(key);
         if (stopped) return;
         const latest = pending.get(key);
         pending.delete(key);
-        if (!latest || (dismissedSet && dismissedSet.has(key))) return;
+        if (!latest || !latestActiveKeys.has(key) || (latestDismissed && latestDismissed.has(key))) return;
         const made = ensureLiveNode(editor, latest, { rng, activeKeys: latestActiveKeys });
         if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
       }, delay);
-      timers.add(timer);
+      timers.set(key, timer);
     }
   };
 
   const stop = () => {
     stopped = true;
     pending.clear();
-    for (const t of timers) clearTimeout(t);
+    for (const t of timers.values()) clearTimeout(t);
     timers.clear();
   };
 
