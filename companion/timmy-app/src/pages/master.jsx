@@ -53,7 +53,7 @@ import { OP_SHAPE, addOperationNode, createOpUtil, operations } from './op-node.
 import { DOCK_OPTIONS, DOCK_OVERLAYS, DOCK_OVERRIDES, DOCK_TOOLS, MasterDock, isOwn, watchBoard } from './master-dock.jsx';
 import {
   LIVE_SHAPE, MASTER_UTILS, SESSION_SHAPE, TOOL_SHAPE, createLiveSpawnQueue, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
-  firstNodes, fitBoard, placeNear, planNodeOf, planNodes, removePlanNode, runOrders, sessionNodeOf, showNode, toolNodeOf,
+  firstNodes, fitBoard, isEvictingLiveShape, placeNear, planNodeOf, planNodes, removePlanNode, runOrders, sessionNodeOf, showNode, toolNodeOf,
 } from './master-nodes.jsx';
 import { BARK, LEAF } from '../master-limbs.js';
 import './master.css';
@@ -585,7 +585,7 @@ export default function MasterPage() {
       if (source !== 'user') return;
       if (shape.type === SESSION_SHAPE && shape.props.session) dismissed.current.add(shape.props.session);
       else if (shape.type === TOOL_SHAPE && shape.props.tool) dismissedTools.current.add(shape.props.tool);
-      else if (shape.type === LIVE_SHAPE && (shape.props.runId || shape.props.agentId)) dismissedLive.current.add(shape.props.runId || shape.props.agentId);
+      else if (shape.type === LIVE_SHAPE && !isEvictingLiveShape(shape.id) && (shape.props.runId || shape.props.agentId)) dismissedLive.current.add(shape.props.runId || shape.props.agentId);
     });
   }, [editor]);
 

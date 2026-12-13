@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +17,8 @@ import {
 } from '../src/drop/index.js';
 import {
   createOpenHandsPredictor,
+  defaultIntentVerifier,
+  parseIntentFile,
   parseIntentText,
   runIntentPipeline,
   type IntentDropOutcome,
@@ -533,5 +535,325 @@ describe('Master board LIVE nodes: 50-node cap, 100-300ms pop jitter, organic po
     expect(stats.currentPhase).toBe('idle');
     expect(stats.transitions.some((t: any) => t.phase === 'birth' && t.pressed === true && t.state === 1)).toBe(true);
     expect(stats.transitions.some((t: any) => t.phase === 'idle' && t.pressed === false && t.state === 0)).toBe(true);
+  });
+
+  it('does not let stale SSE agent.start events rewind completed or failed agents from polled rows', () => {
+    const t1 = '2026-12-13T05:00:00.000Z';
+    const t2 = '2026-12-13T05:00:01.000Z';
+    const rows = [
+      { source: 'bus', tag: 'agent.start', at: t1, summary: 'started', word: 'working', tone: 'text', ref: { agent: 'sam', run: 'run-a', status: 'working' } },
+      { source: 'bus', tag: 'agent.done', at: t2, summary: 'done', word: 'ok', tone: 'text', ref: { agent: 'sam', run: 'run-a', status: 'ok' } },
+      { source: 'bus', tag: 'agent.start', at: t1, summary: 'started', word: 'working', tone: 'text', ref: { agent: 'bot', run: 'run-same-ms', status: 'working' } },
+      { source: 'bus', tag: 'agent.error', at: t1, summary: 'failed', word: 'failed', tone: 'failure', ref: { agent: 'bot', run: 'run-same-ms', status: 'failed' } },
+    ];
+    const staleSse = [
+      { v: 1, ts: t1, kind: 'agent.start', payload: { agentId: 'sam', runId: 'run-a', status: 'working', file: 'task.txt' } },
+      { v: 1, ts: t1, kind: 'agent.start', payload: { agentId: 'bot', runId: 'run-same-ms', status: 'working' } },
+    ];
+
+    const live = liveAgentState(rows, staleSse);
+    expect(live.find((x: any) => x.runId === 'run-a')).toMatchObject({ status: 'idle', phase: 'idle', stage: 'done', file: 'task.txt' });
+    expect(live.find((x: any) => x.runId === 'run-same-ms')).toMatchObject({ status: 'failed', phase: 'failed', stage: 'error' });
+  });
+
+  it('captures shared Rive snapshots via OffscreenCanvas.convertToBlob and resolves latest birth target phase', async () => {
+    const origOffscreen = (globalThis as any).OffscreenCanvas;
+    class FakeOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(w: number, h: number) { this.width = w; this.height = h; }
+      async convertToBlob() { return new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }); }
+    }
+    (globalThis as any).OffscreenCanvas = FakeOffscreenCanvas;
+    try {
+      const pool = getSharedRivePool();
+      const canvas = pool.ensureCanvas();
+      expect(canvas).toBeInstanceOf(FakeOffscreenCanvas);
+      pool.captureFrame('idle');
+      await until(() => Boolean(pool.frameFor('idle')), 2_000);
+      expect(pool.frameFor('idle')).toMatch(/^data:image\/png;base64,/);
+
+      let latest = 'working';
+      const cancel = pool.triggerBirthToIdle(() => latest, 20);
+      latest = 'failed';
+      await sleep(40);
+      cancel();
+      expect(pool.stats().currentPhase).toBe('failed');
+    } finally {
+      (globalThis as any).OffscreenCanvas = origOffscreen;
+    }
+  });
+});
+
+describe('Regression coverage: env isolation, verifier, OpenHands fail-closed, symlinks, shared store, drop status & run identity', () => {
+  it('strips host secrets from buildIsolatedAgentEnv and OpenHands CLI child env', async () => {
+    const vault = new AgentPassportVault();
+    const fakeEnv = {
+      PATH: process.env.PATH || '/usr/bin:/bin',
+      SAFE_FLAG: 'enabled',
+      AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      AWS_SESSION_TOKEN: 'FwoGZXIvYXdzEBYaDExampleSessionToken',
+      NPM_TOKEN: 'npm_1234567890abcdef1234567890abcdef',
+      DB_PASSWORD: 'super-secret-db-password',
+      STRIPE_SECRET: 'rk_live_1234567890abcdef',
+      DATABASE_URL: 'postgres://admin:secretpass@db.internal:5432/app',
+      AGENT_PASS_HOST_RAW: 'should-not-leak-from-host',
+      OPENHANDS_API_KEY: 'sk-oh-host-secret-1234567890',
+    };
+    const passport = resolveAgentPassport('cli-agent', fakeEnv, { vault });
+    const isolated = buildIsolatedAgentEnv(passport, fakeEnv);
+    expect(isolated.SAFE_FLAG).toBe('enabled');
+    expect(isolated.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(isolated.AWS_SESSION_TOKEN).toBeUndefined();
+    expect(isolated.NPM_TOKEN).toBeUndefined();
+    expect(isolated.DB_PASSWORD).toBeUndefined();
+    expect(isolated.STRIPE_SECRET).toBeUndefined();
+    expect(isolated.DATABASE_URL).toBeUndefined();
+    expect(isolated.OPENHANDS_API_KEY).toBeUndefined();
+    expect(isolated.AGENT_PASS_HOST_RAW).not.toBe('should-not-leak-from-host');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'timmy-cli-env-'));
+    try {
+      const cli = join(tmp, 'fake-oh.mjs');
+      writeFileSync(
+        cli,
+        `#!${process.execPath}\nconst keys = Object.keys(process.env).sort();\nconsole.log(JSON.stringify({ summary: 'cli-ok', steps: ['checked'], proposedOutput: JSON.stringify(keys) }));\n`,
+        'utf8',
+      );
+      chmodSync(cli, 0o755);
+      const parsed = parseIntentText(JSON.stringify({ id: 'cli-env-check', goal: 'Check env', predictor: 'openhands' }));
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const res = await runIntentPipeline(parsed.contract, {
+        dir: tmp,
+        env: { ...fakeEnv, ARBITRARY_HOST_CUSTOM_VAR: 'secret-value-123' },
+        vault,
+        openhandsCli: cli,
+      });
+      expect(res.ok).toBe(true);
+      const childKeys = JSON.parse(res.prediction!.proposedOutput) as string[];
+      expect(childKeys).not.toContain('AWS_SECRET_ACCESS_KEY');
+      expect(childKeys).not.toContain('NPM_TOKEN');
+      expect(childKeys).not.toContain('DB_PASSWORD');
+      expect(childKeys).not.toContain('ARBITRARY_HOST_CUSTOM_VAR');
+      expect(childKeys).toContain('AGENT_PASS_ID');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('requires declared verify.checks to be addressed in output or steps', () => {
+    const parsed = parseIntentText(JSON.stringify({
+      id: 'verify-checks',
+      goal: 'Ensure deterministic bounds',
+      verify: { checks: ['deterministic bounds'] },
+    }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const failed = defaultIntentVerifier({
+      contract: parsed.contract,
+      attempt: 1,
+      prediction: {
+        mode: 'openhands-http',
+        attempt: 1,
+        summary: 'unrelated',
+        steps: ['analyze file', 'write patch'],
+        proposedOutput: 'nothing relevant here',
+        confidence: 0.9,
+        recodeApplied: false,
+      },
+    });
+    expect(failed.passed).toBe(false);
+
+    const passedViaStep = defaultIntentVerifier({
+      contract: parsed.contract,
+      attempt: 1,
+      prediction: {
+        mode: 'openhands-http',
+        attempt: 1,
+        summary: 'ok',
+        steps: ['validate deterministic bounds on mesh'],
+        proposedOutput: 'patch applied',
+        confidence: 0.9,
+        recodeApplied: false,
+      },
+    });
+    expect(passedViaStep.passed).toBe(true);
+  });
+
+  it('fails closed instead of falling back locally when predictor is openhands and HTTP fails', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'timmy-oh-fail-'));
+    try {
+      const parsed = parseIntentText(JSON.stringify({
+        id: 'oh-strict',
+        goal: 'Strict OpenHands prediction',
+        predictor: 'openhands',
+        max_recodes: 0,
+      }));
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+
+      const failingPredictor = createOpenHandsPredictor({
+        openhandsUrl: 'http://127.0.0.1:9',
+        fetchImpl: async () => new Response('upstream error', { status: 502 }),
+      });
+      const res = await runIntentPipeline(parsed.contract, {
+        dir: tmp,
+        predictor: failingPredictor,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.verified).toBe(false);
+      expect(res.error).toContain('502');
+      expect(res.events.map((e) => e.kind)).toEqual(['agent.start', 'agent.error']);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('reports failed status on failed inbox spawns and assigns unique runIds to identical drops', async () => {
+    const box = mkdtempSync(join(tmpdir(), 'timmy-inbox-fail-'));
+    const prevDrop = process.env.TIMMY_DROP_ROOT;
+    const prevOut = process.env.TIMMY_OUT_ROOT;
+    try {
+      const drop = join(box, 'drop');
+      const out = join(box, 'out');
+      const store = join(box, 'store');
+      process.env.TIMMY_DROP_ROOT = drop;
+      process.env.TIMMY_OUT_ROOT = out;
+      mkdirSync(join(drop, 'inbox-sam'), { recursive: true });
+      const file = join(drop, 'inbox-sam', 'job.txt');
+      writeFileSync(file, 'same content\n', 'utf8');
+
+      const failedRes = await processInboxDropAsync(file, 'sam', drop, {
+        receiptDir: store,
+        spawnAgent: async () => ({ ok: false, error: 'agent crashed' }),
+      });
+      expect(failedRes.status).toBe('failed');
+      const board = JSON.parse(readFileSync(failedRes.out!, 'utf8'));
+      expect(board.status).toBe('failed');
+
+      const r1 = await processInboxDropAsync(file, 'sam', drop, { receiptDir: store });
+      const r2 = await processInboxDropAsync(file, 'sam', drop, { receiptDir: store });
+      expect(r1.status).toBe('spawned');
+      expect(r2.status).toBe('spawned');
+      expect(r1.runId).not.toBe(r2.runId);
+    } finally {
+      if (prevDrop === undefined) delete process.env.TIMMY_DROP_ROOT; else process.env.TIMMY_DROP_ROOT = prevDrop;
+      if (prevOut === undefined) delete process.env.TIMMY_OUT_ROOT; else process.env.TIMMY_OUT_ROOT = prevOut;
+      rmSync(box, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects symbolic links in parseIntentFile and startDropWatcher intents/', async () => {
+    const box = mkdtempSync(join(tmpdir(), 'timmy-intent-sym-'));
+    const prevDrop = process.env.TIMMY_DROP_ROOT;
+    const prevOut = process.env.TIMMY_OUT_ROOT;
+    try {
+      const drop = join(box, 'drop');
+      const out = join(box, 'out');
+      const secretFile = join(box, 'private.txt');
+      writeFileSync(secretFile, 'goal: TOP_SECRET_CONTENT\n', 'utf8');
+      process.env.TIMMY_DROP_ROOT = drop;
+      process.env.TIMMY_OUT_ROOT = out;
+      mkdirSync(join(drop, 'intents'), { recursive: true });
+      const linkPath = join(drop, 'intents', 'steal.intent');
+      symlinkSync(secretFile, linkPath);
+
+      const direct = parseIntentFile(linkPath);
+      expect(direct.ok).toBe(false);
+
+      const outcomes: DropOutcome[] = [];
+      const watcher = startDropWatcher((o) => outcomes.push(o), drop, { settleMs: 60, ensureIntentsDir: true });
+      try {
+        // Trigger fs.watch by touching another file or creating a second symlink after watcher starts.
+        const linkPath2 = join(drop, 'intents', 'steal2.intent');
+        symlinkSync(secretFile, linkPath2);
+        await until(() => outcomes.some((o) => !o.ok && o.file === linkPath2), 5_000);
+        const refused = outcomes.find((o) => !o.ok && o.file === linkPath2);
+        expect(refused && !refused.ok && refused.reason).toContain('symbolic link');
+      } finally {
+        watcher.stop();
+      }
+    } finally {
+      if (prevDrop === undefined) delete process.env.TIMMY_DROP_ROOT; else process.env.TIMMY_DROP_ROOT = prevDrop;
+      if (prevOut === undefined) delete process.env.TIMMY_OUT_ROOT; else process.env.TIMMY_OUT_ROOT = prevOut;
+      rmSync(box, { recursive: true, force: true });
+    }
+  });
+
+  it('writes watcher drop and intent events to TIMMY_STORE with project_id so GET /api/master/log lists them', async () => {
+    const kept = {
+      TIMMY_REPO: process.env.TIMMY_REPO,
+      TIMMY_STORE: process.env.TIMMY_STORE,
+      TIMMY_DROP_ROOT: process.env.TIMMY_DROP_ROOT,
+      TIMMY_OUT_ROOT: process.env.TIMMY_OUT_ROOT,
+    };
+    const box = mkdtempSync(join(tmpdir(), 'timmy-shared-store-'));
+    let srv: CompanionServer | null = null;
+    try {
+      const root = join(box, 'project');
+      const sharedStore = join(box, 'shared-store');
+      const drop = join(box, 'drop');
+      const out = join(box, 'out');
+      mkdirSync(root, { recursive: true });
+      mkdirSync(sharedStore, { recursive: true });
+      process.env.TIMMY_REPO = root;
+      process.env.TIMMY_STORE = sharedStore;
+      process.env.TIMMY_DROP_ROOT = drop;
+      process.env.TIMMY_OUT_ROOT = out;
+
+      const outcomes: DropOutcome[] = [];
+      const env = {
+        TIMMY_HOME: process.env.TIMMY_HOME,
+        TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR,
+        TIMMY_STORE: sharedStore,
+        PATH: process.env.PATH,
+      };
+      srv = await startCompanionServer(0, {
+        chatEnv: env,
+        workspace: { env },
+        dropWatcher: {
+          enabled: true,
+          dir: drop,
+          settleMs: 100,
+          ensureIntentsDir: true,
+          onOutcome: (o) => outcomes.push(o),
+        },
+      });
+      const origin = `http://127.0.0.1:${srv.port}`;
+      const token = /#t=([0-9a-f]{64})$/.exec(srv.url)![1];
+
+      mkdirSync(join(drop, 'inbox-shared'), { recursive: true });
+      writeFileSync(join(drop, 'inbox-shared', 'work.txt'), 'hello shared store\n', 'utf8');
+      await until(() => outcomes.some((o) => o.ok && o.result.agentId === 'shared'), 10_000);
+
+      writeFileSync(
+        join(drop, 'intents', 'shared-task.intent'),
+        'id: shared-task\nagent: shared-coder\ngoal: Verify shared store logging\npredictor: local\n',
+        'utf8',
+      );
+      await until(() => outcomes.some((o) => o.ok && o.result.agentId === 'shared-coder'), 10_000);
+
+      expect(existsSync(join(sharedStore, 'runs.jsonl'))).toBe(true);
+      expect(existsSync(join(root, '.timmy', 'receipts', 'runs.jsonl'))).toBe(false);
+
+      const logRes = await (await fetch(`${origin}${RUN_LOG}?max=200`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })).json() as any;
+      expect(logRes.ok).toBe(true);
+      const tags = logRes.events.map((e: any) => `${e.tag}:${e.ref?.agent || ''}`);
+      expect(tags).toContain('agent.start:shared');
+      expect(tags).toContain('agent.done:shared');
+      expect(tags).toContain('agent.start:shared-coder');
+      expect(tags).toContain('agent.done:shared-coder');
+    } finally {
+      await srv?.shutdown();
+      for (const [k, v] of Object.entries(kept)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(box, { recursive: true, force: true });
+    }
   });
 });

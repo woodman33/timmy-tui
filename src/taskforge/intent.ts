@@ -12,7 +12,19 @@
  * POSTs them to `/api/master/log`.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  watch,
+  writeFileSync,
+} from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { publish, type BusEvent } from '../bus/index.js';
@@ -86,8 +98,12 @@ export interface MasterLogPoster {
 }
 
 export interface IntentPipelineOptions {
-  /** Project/store directory for receipts and bus events. */
+  /** Project/store directory for receipts and bus events (`undefined` uses TIMMY_STORE when set). */
   dir?: string;
+  /** Project directory for Agent Pass clearance lookup (defaults to `dir`). */
+  clearanceDir?: string;
+  /** Project identity stamped onto receipts and bus events for shared-store filtering. */
+  projectId?: string;
   /** Output directory for `.intent-result.json` artifacts. */
   outDir?: string;
   /** Environment variables (for Agent Pass resolution and OpenHands endpoint config). */
@@ -340,9 +356,30 @@ export function validateIntentObject(
 
 export function parseIntentFile(filePath: string): ParseIntentResult {
   try {
-    const raw = readFileSync(filePath, 'utf8');
-    return parseIntentText(raw, basename(filePath));
+    const lst = lstatSync(filePath);
+    if (lst.isSymbolicLink()) {
+      return { ok: false, errors: ['refused symbolic link: .intent must be a regular file'] };
+    }
+    if (!lst.isFile()) {
+      return { ok: false, errors: ['refused non-regular file: .intent must be a regular file'] };
+    }
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+    const fd = openSync(filePath, flags);
+    try {
+      const fst = fstatSync(fd);
+      if (!fst.isFile()) {
+        return { ok: false, errors: ['refused non-regular file: .intent must be a regular file'] };
+      }
+      const raw = readFileSync(fd, 'utf8');
+      return parseIntentText(raw, basename(filePath));
+    } finally {
+      closeSync(fd);
+    }
   } catch (e) {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ELOOP') {
+      return { ok: false, errors: ['refused symbolic link: .intent must be a regular file'] };
+    }
     return { ok: false, errors: [`could not read .intent file: ${e instanceof Error ? e.message : String(e)}`] };
   }
 }
@@ -410,9 +447,18 @@ export function createOpenHandsPredictor(opts: {
 
   return {
     async predict(input) {
-      if (input.contract.predictor === 'local' || (!endpoint && !cliBin)) {
+      if (input.contract.predictor === 'local') {
         return localFallbackPredict(input);
       }
+      const requireOpenHands = input.contract.predictor === 'openhands';
+      if (!endpoint && !cliBin) {
+        if (requireOpenHands) {
+          throw new Error('OpenHands predictor requested, but neither OPENHANDS_API_URL nor OPENHANDS_CLI is configured');
+        }
+        return localFallbackPredict(input);
+      }
+
+      let lastError: Error | null = null;
 
       if (endpoint) {
         try {
@@ -453,20 +499,41 @@ export function createOpenHandsPredictor(opts: {
               recodeApplied: input.attempt > 1,
             };
           }
-        } catch {
-          // Fall through cleanly to local fallback if HTTP endpoint is unreachable.
+          lastError = new Error(`OpenHands HTTP predictor failed with status ${res.status}`);
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
         }
-        return localFallbackPredict(input);
       }
 
       if (cliBin) {
         const cliResult = await runOpenHandsCliPredictor(cliBin, input);
         if (cliResult) return cliResult;
+        lastError = lastError ?? new Error('OpenHands CLI predictor failed to produce a prediction');
+      }
+
+      if (requireOpenHands) {
+        throw lastError ?? new Error('OpenHands predictor failed');
       }
 
       return localFallbackPredict(input);
     },
   };
+}
+
+const CLI_SAFE_ENV_KEYS = new Set([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'TZ',
+  'TMPDIR', 'TMP', 'TEMP', 'NO_COLOR', 'FORCE_COLOR',
+  'SYSTEMROOT', 'COMSPEC', 'PATHEXT',
+]);
+
+function buildCliSpawnEnv(isolatedEnv: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(isolatedEnv)) {
+    if (k.startsWith('AGENT_PASS_') || CLI_SAFE_ENV_KEYS.has(k) || k.startsWith('LC_') || k.startsWith('XDG_')) {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 function runOpenHandsCliPredictor(
@@ -476,7 +543,7 @@ function runOpenHandsCliPredictor(
   return new Promise((resolve) => {
     try {
       const child = spawn(cliBin, ['--predict', '--intent-id', input.contract.id], {
-        env: input.isolatedEnv,
+        env: buildCliSpawnEnv(input.isolatedEnv),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -548,7 +615,10 @@ export function defaultIntentVerifier(input: {
   }
 
   for (const declared of contract.verify.checks) {
-    const found = prediction.proposedOutput.toLowerCase().includes(declared.toLowerCase()) || prediction.steps.length > 0;
+    const needle = declared.toLowerCase();
+    const found =
+      prediction.proposedOutput.toLowerCase().includes(needle) ||
+      prediction.steps.some((step) => step.toLowerCase().includes(needle));
     checks.push({
       check: declared,
       passed: found,
@@ -597,7 +667,7 @@ export async function runIntentPipeline(
   const env = options.env ?? process.env;
   const passport = resolveAgentPassport(contract.agent, env, {
     requestedKeys: contract.credentials,
-    dir: options.dir,
+    dir: options.clearanceDir ?? options.dir,
     vault: options.vault,
   });
   const isolatedEnv = buildIsolatedAgentEnv(passport, env);
@@ -606,7 +676,8 @@ export async function runIntentPipeline(
   const events: BusEvent[] = [];
 
   const emit = async (kind: string, payload: Record<string, unknown>): Promise<BusEvent> => {
-    const cleanPayload = sanitizePayloadForLog(payload, redactOpts);
+    const withProject = options.projectId && !payload.project_id ? { ...payload, project_id: options.projectId } : payload;
+    const cleanPayload = sanitizePayloadForLog(withProject, redactOpts);
     const ev = publish(kind, cleanPayload, options.dir);
     events.push(ev);
     if (options.onEvent) options.onEvent(ev);
@@ -736,6 +807,7 @@ export async function runIntentPipeline(
       subject: `intent.result ${contract.id} · ${verified ? 'verified' : 'failed'} (${attempts} attempt${attempts === 1 ? '' : 's'})`,
       policy: 'auto',
       status: verified ? 'ok' : 'failed',
+      ...(options.projectId ? { project_id: options.projectId } : {}),
       ...(verified ? {} : { error_class: 'intent_verify_failed' }),
       spans: [{ name: `taskforge.intent ${contract.id}`, kind: 'invoke_agent' }],
       artifacts: outPath ? [`intents/${basename(outPath)}`] : [],

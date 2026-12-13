@@ -86,6 +86,7 @@ export function connectMasterLogStream() {
   let stopped = false;
   let controller = null;
   let retryTimer = 0;
+  let connectedOnce = false;
 
   const open = async () => {
     if (stopped) return;
@@ -95,7 +96,10 @@ export function connectMasterLogStream() {
         `/api/master/log/stream${projectQuery()}`,
         (name, data) => {
           if (stopped) return;
-          if (name === 'log' && data && typeof data === 'object' && typeof data.kind === 'string') {
+          if (name === 'ready') {
+            if (connectedOnce) void readRunLog(true);
+            connectedOnce = true;
+          } else if (name === 'log' && data && typeof data === 'object' && typeof data.kind === 'string') {
             pushLiveEvent(data);
           }
         },

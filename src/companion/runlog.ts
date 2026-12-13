@@ -63,7 +63,7 @@ const short = (v: unknown): string => (typeof v === 'string' && v ? v.replace(/^
  * The store a project's events are in, by the reader's own rule (src/workbench/logs-tab.ts readLogs): TIMMY_STORE of the
  * user's environment when it is set, else the project's own. The recorder writes where the reader reads.
  */
-const storeDirOf = (root: string, env: Env): string | undefined => (env.TIMMY_STORE ? undefined : root);
+export const storeDirOf = (root: string, env: Env): string | undefined => (env.TIMMY_STORE ? undefined : root);
 
 // ── event validation for POST /api/master/log ───────────────────────────────────────────────────────────────────────────────
 

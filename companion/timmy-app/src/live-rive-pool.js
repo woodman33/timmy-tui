@@ -26,6 +26,26 @@ export const LIVE_RIVE_POSES = Object.freeze({
 const CANVAS_W = 160;
 const CANVAS_H = 96;
 
+async function blobToDataUrl(blob) {
+  if (typeof blob.arrayBuffer === 'function' && typeof btoa === 'function') {
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (!bytes.length) return '';
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return `data:${blob.type || 'image/png'};base64,${btoa(bin)}`;
+  }
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+  }
+  return '';
+}
+
 class SharedLiveRivePool {
   constructor() {
     this.canvas = null;
@@ -43,18 +63,18 @@ class SharedLiveRivePool {
   /** Ensure at most ONE shared offscreen 2D canvas exists (never WebGL, never per-node). */
   ensureCanvas() {
     if (this.canvas) return this.canvas;
-    if (typeof OffscreenCanvas !== 'undefined') {
-      try {
-        this.canvas = new OffscreenCanvas(CANVAS_W, CANVAS_H);
-        return this.canvas;
-      } catch { /* fallback below */ }
-    }
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const el = document.createElement('canvas');
       el.width = CANVAS_W;
       el.height = CANVAS_H;
       this.canvas = el;
       return this.canvas;
+    }
+    if (typeof OffscreenCanvas !== 'undefined') {
+      try {
+        this.canvas = new OffscreenCanvas(CANVAS_W, CANVAS_H);
+        return this.canvas;
+      } catch { /* fallback below */ }
     }
     return null;
   }
@@ -121,12 +141,14 @@ class SharedLiveRivePool {
 
   /**
    * Drive a birth -> target (`working` | `idle` | `failed`) transition through the shared TimmyUI state machine.
+   * `targetPhase` may be a phase string or a getter returning the latest phase when the timer fires.
    * Returns a cancel function for cleanup on unmount.
    */
   triggerBirthToIdle(targetPhase = 'idle', durationMs = 260) {
     this.applyPhase('birth');
-    const next = LIVE_RIVE_POSES[targetPhase] ? targetPhase : 'idle';
     const timer = setTimeout(() => {
+      const resolved = typeof targetPhase === 'function' ? targetPhase() : targetPhase;
+      const next = LIVE_RIVE_POSES[resolved] ? resolved : 'idle';
       this.applyPhase(next);
       this.notify();
     }, Math.max(16, durationMs));
@@ -135,11 +157,26 @@ class SharedLiveRivePool {
   }
 
   captureFrame(phaseKey) {
-    if (!this.canvas || typeof this.canvas.toDataURL !== 'function') return;
-    try {
-      const url = this.canvas.toDataURL('image/png');
-      if (url && url.startsWith('data:image/')) this.frames.set(phaseKey, url);
-    } catch { /* OffscreenCanvas or tainted canvas */ }
+    const canvasRef = this.canvas;
+    if (!canvasRef) return;
+    if (typeof canvasRef.toDataURL === 'function') {
+      try {
+        const url = canvasRef.toDataURL('image/png');
+        if (url && url.startsWith('data:image/')) this.frames.set(phaseKey, url);
+      } catch { /* tainted canvas */ }
+      return;
+    }
+    if (typeof canvasRef.convertToBlob === 'function') {
+      try {
+        void canvasRef.convertToBlob({ type: 'image/png' }).then(async (blob) => {
+          if (!blob || this.canvas !== canvasRef) return;
+          const url = await blobToDataUrl(blob);
+          if (this.canvas !== canvasRef || !url || !url.startsWith('data:image/')) return;
+          this.frames.set(phaseKey, url);
+          this.notify();
+        }).catch(() => { /* ignore offscreen capture errors */ });
+      } catch { /* OffscreenCanvas capture unavailable */ }
+    }
   }
 
   frameFor(phase) {

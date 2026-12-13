@@ -324,26 +324,49 @@ function ToolNode({ shape }) {
 
 function LiveNode({ shape }) {
   const p = shape.props;
+  const currentPhase = p.phase === 'failed' || p.status === 'failed' || p.status === 'error'
+    ? 'failed'
+    : p.status === 'working' || p.status === 'retrying'
+      ? 'working'
+      : 'idle';
+  const phaseRef = useRef(currentPhase);
+  phaseRef.current = currentPhase;
+  const birthCancelRef = useRef(null);
+  const mountedPhaseRef = useRef(currentPhase);
   const [born, setBorn] = useState(true);
   const [frameUrl, setFrameUrl] = useState(() => getSharedRivePool().frameFor(p.phase || 'birth'));
 
   // Birth-to-idle / target state machine transition on the ONE shared offscreen timmy-ui.riv canvas (0 per-node WebGL contexts).
   useEffect(() => {
+    mountedPhaseRef.current = phaseRef.current;
     const pool = getSharedRivePool();
-    const targetPhase = p.phase === 'failed' ? 'failed' : p.status === 'working' || p.status === 'retrying' ? 'working' : 'idle';
-    const cancel = pool.triggerBirthToIdle(targetPhase, 260);
-    const unsub = pool.subscribe(() => { setFrameUrl(pool.frameFor(targetPhase)); });
+    const cancel = pool.triggerBirthToIdle(() => phaseRef.current, 260);
+    birthCancelRef.current = cancel;
+    const unsub = pool.subscribe(() => {
+      const f = pool.frameFor(phaseRef.current);
+      if (f) setFrameUrl(f);
+    });
     const settle = setTimeout(() => setBorn(false), 320);
-    return () => { cancel(); unsub(); clearTimeout(settle); };
+    return () => {
+      cancel();
+      if (birthCancelRef.current === cancel) birthCancelRef.current = null;
+      unsub();
+      clearTimeout(settle);
+    };
   }, [shape.id]);
 
   useEffect(() => {
+    if (mountedPhaseRef.current === currentPhase) return;
+    mountedPhaseRef.current = currentPhase;
+    if (birthCancelRef.current) {
+      birthCancelRef.current();
+      birthCancelRef.current = null;
+    }
     const pool = getSharedRivePool();
-    const phase = p.phase === 'failed' ? 'failed' : p.status === 'working' || p.status === 'retrying' ? 'working' : 'idle';
-    pool.applyPhase(phase);
-    const f = pool.frameFor(phase);
+    pool.applyPhase(currentPhase);
+    const f = pool.frameFor(currentPhase);
     if (f) setFrameUrl(f);
-  }, [p.phase, p.status]);
+  }, [currentPhase]);
 
   const statusWord = liveStatusWord(p.status);
   const live = p.status === 'working' || p.status === 'retrying' || p.status === 'spawning';
@@ -903,16 +926,56 @@ export function ensureToolNode(editor, name) {
   return node;
 }
 
+const evictingLiveIds = new Set();
+let liveSpawnSeq = 0;
+
+/** Whether a LIVE shape is currently being removed by rolling-window cap eviction (not a user dismiss). */
+export const isEvictingLiveShape = (id) => evictingLiveIds.has(id);
+
+const liveKeyOfShape = (s) => (s && s.props ? String(s.props.runId || s.props.agentId || '') : '');
+const isWorkingLiveShape = (s) => {
+  const st = s && s.props ? String(s.props.status || '').toLowerCase() : '';
+  return st === 'working' || st === 'retrying' || st === 'spawning';
+};
+
+/** Pick the oldest/out-of-window LIVE shapes to evict so the board maintains a rolling window of LIVE_NODES_MAX. */
+function pickLiveEvictions(existingLive, count, activeKeys = null) {
+  if (count <= 0 || !existingLive.length) return [];
+  const ranked = existingLive.map((shape, idx) => {
+    const key = liveKeyOfShape(shape);
+    const inWindow = activeKeys && activeKeys.size ? (activeKeys.has(key) ? 1 : 0) : 1;
+    const working = isWorkingLiveShape(shape) ? 1 : 0;
+    const seq = shape && shape.meta && Number.isFinite(Number(shape.meta.liveSeq)) ? Number(shape.meta.liveSeq) : 0;
+    return { shape, inWindow, working, seq, idx };
+  });
+  ranked.sort((a, b) => (a.inWindow - b.inWindow) || (a.working - b.working) || (a.seq - b.seq) || (a.idx - b.idx));
+  return ranked.slice(0, count).map((r) => r.shape);
+}
+
+/** Remove a LIVE node and its spawned arrow from the board without marking it user-dismissed. */
+export function removeLiveNode(editor, node) {
+  if (!node) return;
+  evictingLiveIds.add(node.id);
+  try {
+    editor.run(() => {
+      const agent = agentNodeOf(editor);
+      if (agent) unlink(editor, agent.id, node.id, 'spawned');
+      editor.deleteShape(node.id);
+    }, { history: 'ignore' });
+  } finally {
+    evictingLiveIds.delete(node.id);
+  }
+}
+
 /**
  * Spawn or update a lightweight LIVE node for an `agent.start` / `agent.done` / `agent.error` lifecycle.
- * Capped at LIVE_NODES_MAX (50), placed organically around the Agent node's gravity center via polar/spiral jitter.
+ * Maintains a rolling cap of LIVE_NODES_MAX (50) by evicting oldest out-of-window/completed nodes,
+ * placed organically around the Agent node's gravity center via polar/spiral jitter.
  */
 export function ensureLiveNode(editor, agent, opts = {}) {
   const runKey = String(agent.key || agent.runId || agent.agentId || '');
   if (!runKey) return null;
   let node = liveNodeOf(editor, runKey);
-  const existingLive = liveNodes(editor);
-  if (!node && existingLive.length >= LIVE_NODES_MAX) return null;
   const props = {
     agentId: String(agent.agentId || runKey).slice(0, 80),
     runId: String(agent.runId || runKey).slice(0, 120),
@@ -932,13 +995,29 @@ export function ensureLiveNode(editor, agent, opts = {}) {
       }
       node = editor.getShape(node.id);
     } else {
+      const existingLive = liveNodes(editor);
+      const excess = existingLive.length - LIVE_NODES_MAX + 1;
+      if (excess > 0) {
+        const agentShapeForEvict = agentNodeOf(editor);
+        const toEvict = pickLiveEvictions(existingLive, excess, opts.activeKeys || null);
+        for (const old of toEvict) {
+          evictingLiveIds.add(old.id);
+          try {
+            if (agentShapeForEvict) unlink(editor, agentShapeForEvict.id, old.id, 'spawned');
+            editor.deleteShape(old.id);
+          } finally {
+            evictingLiveIds.delete(old.id);
+          }
+        }
+      }
       const agentShape = agentNodeOf(editor);
       const origin = agentShape ? editor.getShapePageBounds(agentShape.id) : null;
       const center = origin ? { x: origin.x + origin.w / 2, y: origin.y + origin.h / 2 } : { x: AGENT_SIZE.w / 2, y: AGENT_SIZE.h / 2 };
       const taken = editor.getCurrentPageShapes().filter((s) => s.type !== 'arrow').map((s) => editor.getShapePageBounds(s.id)).filter(Boolean);
-      const at = organicClusterPlace(taken, LIVE_SIZE, center, { index: existingLive.length, rng: opts.rng });
+      const seq = ++liveSpawnSeq;
+      const at = organicClusterPlace(taken, LIVE_SIZE, center, { index: liveNodes(editor).length, rng: opts.rng });
       const id = createShapeId();
-      editor.createShape({ id, type: LIVE_SHAPE, x: at.x, y: at.y, props: { ...LIVE_SIZE, ...props, phase: 'birth' } });
+      editor.createShape({ id, type: LIVE_SHAPE, x: at.x, y: at.y, meta: { liveSeq: seq }, props: { ...LIVE_SIZE, ...props, phase: 'birth' } });
       node = editor.getShape(id);
     }
     const agentShape = agentNodeOf(editor);
@@ -950,22 +1029,35 @@ export function ensureLiveNode(editor, agent, opts = {}) {
 /**
  * Staggered organic spawn queue for incoming LIVE agent events:
  *   - Updates already-mounted LIVE nodes immediately (status/stage/done/error).
+ *   - Evicts out-of-window / oldest LIVE nodes once the 50-node rolling cap is reached.
  *   - Staggers brand-new `agent.start` spawns with 100–300ms random jitter per node so bursts pop organically.
  */
 export function createLiveSpawnQueue(editor, opts = {}) {
   const rng = opts.rng || Math.random;
   const pending = new Map();
   const timers = new Set();
+  let activeKeys = new Set();
   let nextSlotAt = 0;
   let stopped = false;
 
   const sync = (agents, dismissedSet = null) => {
     if (stopped || !editor) return;
+    const nextActive = new Set();
+    for (const a of agents || []) {
+      const key = String(a.key || a.runId || a.agentId || '');
+      if (!key || (dismissedSet && dismissedSet.has(key))) continue;
+      nextActive.add(key);
+    }
+    activeKeys = nextActive;
+    for (const key of [...pending.keys()]) {
+      if (!activeKeys.has(key)) pending.delete(key);
+    }
+
     for (const a of agents || []) {
       const key = String(a.key || a.runId || a.agentId || '');
       if (!key || (dismissedSet && dismissedSet.has(key))) continue;
       if (liveNodeOf(editor, key)) {
-        ensureLiveNode(editor, a, { rng });
+        ensureLiveNode(editor, a, { rng, activeKeys });
         continue;
       }
       if (pending.has(key)) {
@@ -983,8 +1075,8 @@ export function createLiveSpawnQueue(editor, opts = {}) {
         if (stopped) return;
         const latest = pending.get(key);
         pending.delete(key);
-        if (!latest || (dismissedSet && dismissedSet.has(key))) return;
-        const made = ensureLiveNode(editor, latest, { rng });
+        if (!latest || !activeKeys.has(key) || (dismissedSet && dismissedSet.has(key))) return;
+        const made = ensureLiveNode(editor, latest, { rng, activeKeys });
         if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
       }, delay);
       timers.add(timer);

@@ -32,6 +32,27 @@ const RAW_SECRET_PATTERNS: readonly RegExp[] = Object.freeze([
   /\bBearer\s+[A-Za-z0-9._-]{24,}\b/g,
 ]);
 
+/** Environment variable name patterns that commonly hold host credentials or secrets. */
+const SECRET_ENV_KEY_RE =
+  /(?:^|_)(?:API_?KEY|ACCESS_?KEY|SECRET(?:_?KEY)?|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PGPASSWORD|PRIVATE_?KEY|SIGNING_?KEY|ENCRYPTION_?KEY|MASTER_?KEY|SESSION_?KEY|CLIENT_?KEY|TLS_?KEY|SSH_?KEY|SERVICE_?KEY|AUTH_?(?:KEY|TOKEN|SECRET|PASS|PASSWORD|HEADER|CONFIG|CREDENTIALS?)|AUTHORIZATION|BASIC_AUTH|PROXY_AUTH|CREDENTIALS?|COOKIE|BEARER|JWT|PAT|OAUTH)(?:$|_)|(?:_PASS|_PWD|_KEY|_CRED|_CREDS)$/i;
+const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const URL_CREDENTIALS_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/i;
+
+export function isSecretEnvKey(key: string): boolean {
+  return SECRET_ENV_KEY_RE.test(key);
+}
+
+function hasSecretEnvValue(value: string): boolean {
+  if (PEM_PRIVATE_KEY_RE.test(value) || URL_CREDENTIALS_RE.test(value)) return true;
+  for (const pattern of RAW_SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    const hit = pattern.test(value);
+    pattern.lastIndex = 0;
+    if (hit) return true;
+  }
+  return false;
+}
+
 export interface AgentPassportOptions {
   /** Specific credential env variable names to expose as pass-through references. */
   requestedKeys?: readonly string[];
@@ -207,7 +228,7 @@ export function buildIsolatedAgentEnv(
   const blocked = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys]);
   for (const [k, v] of Object.entries(baseEnv)) {
     if (typeof v !== 'string') continue;
-    if (blocked.has(k) || /(?:_API_KEY|_SECRET_KEY|_ACCESS_TOKEN|_PRIVATE_KEY)$/i.test(k)) continue;
+    if (blocked.has(k) || /^AGENT_PASS_/i.test(k) || isSecretEnvKey(k) || hasSecretEnvValue(v)) continue;
     out[k] = v;
   }
   out.AGENT_PASS_ID = passport.passportId;
@@ -241,7 +262,7 @@ export function redactPassportSecrets(
     }
     for (const [k, v] of Object.entries(opts.env)) {
       if (typeof v !== 'string' || v.trim().length < 6) continue;
-      if (/(?:_API_KEY|_SECRET_KEY|_ACCESS_TOKEN|_PRIVATE_KEY)$/i.test(k)) candidates.add(v.trim());
+      if (isSecretEnvKey(k)) candidates.add(v.trim());
     }
   }
   // Replace longer secrets first so partial overlaps don't leave trailing fragments.

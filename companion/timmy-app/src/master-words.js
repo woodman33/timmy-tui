@@ -337,6 +337,22 @@ function normalizeLiveEvent(item) {
   return null;
 }
 
+const LIVE_STAGE_RANK = Object.freeze({
+  'agent.start': 0,
+  'drop.result': 1,
+  'intent.predict': 1,
+  'intent.verify': 1,
+  'intent.recode': 1,
+  'agent.done': 2,
+  'agent.error': 2,
+});
+
+const parseLiveTs = (at) => {
+  if (!at) return null;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? ms : null;
+};
+
 /**
  * Derive lightweight LIVE nodes from both GET /api/master/log rows and live SSE envelopes.
  * Spawns one LIVE entry per `agent.start` event and updates its status/phase on `intent.*`,
@@ -345,11 +361,36 @@ function normalizeLiveEvent(item) {
 export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
   const byKey = new Map();
   const ordered = [];
-  const all = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
+  const normalized = [];
+  let idx = 0;
 
-  for (const raw of all) {
-    const ev = normalizeLiveEvent(raw);
-    if (!ev) continue;
+  const collect = (items, source) => {
+    let lastFiniteTs = 0;
+    for (const raw of Array.isArray(items) ? items : []) {
+      const ev = normalizeLiveEvent(raw);
+      if (!ev) continue;
+      const exactTs = parseLiveTs(ev.at);
+      if (exactTs !== null) lastFiniteTs = exactTs;
+      normalized.push({
+        ev,
+        source,
+        exactTs,
+        sortTs: exactTs !== null ? exactTs : lastFiniteTs,
+        rank: LIVE_STAGE_RANK[ev.kind] ?? 1,
+        idx: idx++,
+      });
+    }
+  };
+
+  collect(rows, 'row');
+  collect(liveEvents, 'live');
+  normalized.sort((a, b) => (a.sortTs - b.sortTs) || (a.rank - b.rank) || (a.idx - b.idx));
+
+  const seenRowEvents = new Set();
+
+  for (const item of normalized) {
+    const { ev, source, exactTs } = item;
+    const eventSig = exactTs !== null ? `${ev.key}\0${ev.kind}\0${exactTs}` : (ev.at ? `${ev.key}\0${ev.kind}\0${ev.at}` : '');
     let entry = byKey.get(ev.key);
     if (!entry) {
       // Only spawn a LIVE node when agent.start is observed (or when a direct update arrives for an already-tracked run).
@@ -371,16 +412,43 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
         startedAt: ev.at,
         updatedAt: ev.at,
         steps: 1,
+        _updatedAtMs: exactTs,
       };
+      if (source === 'row' && eventSig) seenRowEvents.add(eventSig);
       byKey.set(ev.key, entry);
       ordered.push(entry);
       continue;
     }
 
-    entry.updatedAt = ev.at || entry.updatedAt;
     if (ev.folder && !entry.folder) entry.folder = ev.folder;
+    if (ev.file && !entry.file) entry.file = ev.file;
     if (ev.intentId && !entry.intentId) entry.intentId = ev.intentId;
     if (ev.passportId && !entry.passportId) entry.passportId = ev.passportId;
+    if (ev.receipt && !entry.receipt) entry.receipt = ev.receipt;
+
+    if (source === 'live' && eventSig && seenRowEvents.has(eventSig)) {
+      if (ev.summary && !entry.summary) entry.summary = ev.summary;
+      continue;
+    }
+    if (source === 'row' && eventSig) seenRowEvents.add(eventSig);
+
+    const isTerminal = entry.stage === 'done' || entry.stage === 'error';
+    const isOlder = exactTs !== null && entry._updatedAtMs !== null && exactTs < entry._updatedAtMs;
+    const isStaleStart = ev.kind === 'agent.start' && (
+      isTerminal ||
+      exactTs === null ||
+      entry._updatedAtMs === null ||
+      exactTs <= entry._updatedAtMs
+    );
+    const isStaleAfterTerminal = isTerminal && ev.kind !== 'agent.done' && ev.kind !== 'agent.error' && (
+      exactTs === null ||
+      entry._updatedAtMs === null ||
+      exactTs <= entry._updatedAtMs
+    );
+    if (isOlder || isStaleStart || isStaleAfterTerminal) continue;
+
+    entry.updatedAt = ev.at || entry.updatedAt;
+    if (exactTs !== null) entry._updatedAtMs = exactTs;
     if (ev.summary) entry.summary = ev.summary;
     if (ev.receipt) entry.receipt = ev.receipt;
     entry.steps += 1;
@@ -423,6 +491,7 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
     }
   }
 
+  for (const entry of ordered) delete entry._updatedAtMs;
   const limit = Math.max(1, Number(cap) || LIVE_NODES_MAX);
   return ordered.length > limit ? ordered.slice(-limit) : ordered;
 }

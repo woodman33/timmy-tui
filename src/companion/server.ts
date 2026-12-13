@@ -154,7 +154,7 @@ import { SpatialExecutor } from '../spatial/jobs.js';
 import { ControlRuns, mountControlRuns, type ControlDeps } from './control-runs.js';
 import { mountCatalog } from './catalog-route.js';
 import { mountMaster, type MasterContext } from './master.js';
-import { chatRecorder, mountRunLog } from './runlog.js';
+import { chatRecorder, mountRunLog, storeDirOf } from './runlog.js';
 import { startDropWatcher, type DropOutcome, type DropRuntimeOptions } from '../drop/index.js';
 import type { IntentDropOutcome, OpenHandsPredictor } from '../taskforge/intent.js';
 import { mountCanvasAgent } from './canvas-agent.js';
@@ -1256,9 +1256,21 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
         {
           settleMs: dropCfg.settleMs ?? 250,
           ensureIntentsDir: dropCfg.ensureIntentsDir ?? true,
-          receiptDir: follower.current().root,
-          env: { ...chatEnv() },
-          onEvent: (ev) => { runLog.broadcast(follower.current().root, ev); },
+          resolveRuntime: () => {
+            const projectRoot = follower.current().root;
+            const env = { ...chatEnv() };
+            const storeDir = storeDirOf(projectRoot, env);
+            let pid = '';
+            try { pid = projectId(projectRoot); } catch { pid = ''; }
+            return {
+              projectRoot,
+              receiptDir: storeDir,
+              useSharedStore: storeDir === undefined,
+              ...(pid ? { projectId: pid } : {}),
+              env,
+              onEvent: (ev) => { runLog.broadcast(projectRoot, ev); },
+            };
+          },
           onIntentOutcome: dropCfg.onIntentOutcome,
           spawnAgent: dropCfg.spawnAgent,
           openhandsUrl: dropCfg.openhandsUrl,
