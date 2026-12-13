@@ -155,6 +155,8 @@ import { ControlRuns, mountControlRuns, type ControlDeps } from './control-runs.
 import { mountCatalog } from './catalog-route.js';
 import { mountMaster, type MasterContext } from './master.js';
 import { chatRecorder, mountRunLog } from './runlog.js';
+import { startDropWatcher, type DropOutcome, type DropRuntimeOptions } from '../drop/index.js';
+import type { IntentDropOutcome, OpenHandsPredictor } from '../taskforge/intent.js';
 import { mountCanvasAgent } from './canvas-agent.js';
 import { ConnectorOps, mountConnectorOps, tregState, type ConnectorDeps } from './connector-ops.js';
 import { verifyHello } from './identity/middleware.js';
@@ -255,6 +257,23 @@ export interface CompanionOptions {
    * configuration itself is read from `workspace.env` when given, else this process's environment (identityConfig).
    */
   identity?: Pick<IdentityDeps, 'clerkDir' | 'user'>;
+  /**
+   * Hot-drop & TaskForge `.intent` folder watcher (`src/drop/index.ts`).
+   * Enabled by default in actual runtime (disabled by default under Vitest/test unless explicitly
+   * enabled via this option or `TIMMY_DROP_WATCH=1`, so unit tests stay fast and isolated).
+   */
+  dropWatcher?: boolean | {
+    enabled?: boolean;
+    dir?: string;
+    settleMs?: number;
+    ensureIntentsDir?: boolean;
+    onOutcome?: (outcome: DropOutcome) => void;
+    onIntentOutcome?: (outcome: IntentDropOutcome) => void;
+    spawnAgent?: DropRuntimeOptions['spawnAgent'];
+    openhandsUrl?: string;
+    openhandsCli?: string;
+    predictor?: OpenHandsPredictor;
+  };
 }
 
 /**
@@ -310,6 +329,8 @@ export interface CompanionServer {
   /** R4 (H84): with --lan, the addresses to open from another device on the network, each with the token; else none. */
   lanUrls: string[];
   currentState: string;
+  /** Path watched by the hot-drop & `.intent` watcher when active, or null when disabled. */
+  dropWatcherRoot?: string | null;
   shutdown: () => Promise<void>;
   setState: (state: string) => void;
   sendFrame: (frame: { data: string; width: number; height: number; id: number }) => void;
@@ -1023,8 +1044,9 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
     },
     ...(options.master ? options.master : {}),
   });
-  // round R24: the run log behind the app's Logs page (the Workbench's own reading, for the page's user and their project)
-  mountRunLog(app, {
+  // round R24: the run log behind the app's Logs page (the Workbench's own reading, for the page's user and their project),
+  // plus POST /api/master/log ingest and SSE live stream (/api/master/log/stream)
+  const runLog = mountRunLog(app, {
     withToken, withUser: withUserOrOperator,
     scopeOf: (req) => {
       const u = (req as express.Request & { user?: Principal }).user;
@@ -1210,12 +1232,56 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
   await noteSelf('started');
   const host = options.lan ? '0.0.0.0' : '127.0.0.1';
 
+  // Wire the hot-drop & `.intent` watcher into the actual runtime (configurable via
+  // `options.dropWatcher` or `TIMMY_DROP_WATCH`, defaulting off under Vitest/test).
+  const dropCfg = typeof options.dropWatcher === 'object' ? options.dropWatcher : {};
+  const dropEnvFlag = String((options.chatEnv ?? process.env).TIMMY_DROP_WATCH ?? process.env.TIMMY_DROP_WATCH ?? '').trim().toLowerCase();
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+  const shouldStartDropWatcher =
+    options.dropWatcher === false ? false
+    : options.dropWatcher === true ? true
+    : typeof options.dropWatcher === 'object' ? dropCfg.enabled !== false
+    : dropEnvFlag === '0' || dropEnvFlag === 'false' ? false
+    : dropEnvFlag === '1' || dropEnvFlag === 'true' ? true
+    : !isTestEnv;
+
+  let activeDropWatcher: { stop(): void; root: string } | null = null;
+  if (shouldStartDropWatcher) {
+    try {
+      activeDropWatcher = startDropWatcher(
+        (outcome) => {
+          dropCfg.onOutcome?.(outcome);
+        },
+        dropCfg.dir,
+        {
+          settleMs: dropCfg.settleMs ?? 250,
+          ensureIntentsDir: dropCfg.ensureIntentsDir ?? true,
+          receiptDir: follower.current().root,
+          env: { ...chatEnv() },
+          onEvent: (ev) => { runLog.broadcast(follower.current().root, ev); },
+          onIntentOutcome: dropCfg.onIntentOutcome,
+          spawnAgent: dropCfg.spawnAgent,
+          openhandsUrl: dropCfg.openhandsUrl,
+          openhandsCli: dropCfg.openhandsCli,
+          predictor: dropCfg.predictor,
+        },
+      );
+      logger.info(`Hot-drop watcher active on ${activeDropWatcher.root}`);
+    } catch (err) {
+      logger.error('Hot-drop watcher could not start:', err);
+    }
+  }
+
   return {
     app, httpServer, wss, clients, port: bound, currentState, host,
+    dropWatcherRoot: activeDropWatcher ? activeDropWatcher.root : null,
     address: `http://127.0.0.1:${bound}/`,
     url: key.open(`http://127.0.0.1:${bound}/`),
     lanUrls: lan.map((a) => key.open(`http://${a}:${bound}/`)),
     shutdown: async () => {
+      activeDropWatcher?.stop();
+      activeDropWatcher = null;
+      runLog.closeAll();
       clearInterval(busTimer);
       follower.stop();
       for (const c of clients) c.close();

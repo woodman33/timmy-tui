@@ -32,7 +32,7 @@ import { useApp } from '../store.js';
 import { DISPLAY_SHAPE } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, operations } from './op-node.jsx';
 import {
-  AGENT_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TEST_SHAPE, TOOL_SHAPE, addNote, addOrder, agentNodeOf, allHandsOf, branchNote, ensureSessionNode,
+  AGENT_SHAPE, LIVE_SHAPE, LOG_SHAPE, MASTER_EDGE, PLAN_SHAPE, SESSION_SHAPE, SESSION_SIZE, TAG_SHAPE, TEST_SHAPE, TOOL_SHAPE, addNote, addOrder, agentNodeOf, allHandsOf, branchNote, ensureSessionNode,
   fitBoard, hands, harvestSession, harvestTest, setHands, wireNodes, faceLimbs,
 } from './master-nodes.jsx';
 
@@ -40,7 +40,7 @@ import {
 
 /** A node's role, by its shape type (master-dock.js arranges and names nodes by role). */
 export const ROLE = Object.freeze({
-  [AGENT_SHAPE]: 'agent', [SESSION_SHAPE]: 'session', [PLAN_SHAPE]: 'plan', [TEST_SHAPE]: 'test', [TOOL_SHAPE]: 'tool', [TAG_SHAPE]: 'tag', [LOG_SHAPE]: 'log', [NOTE_SHAPE]: 'note', [OP_SHAPE]: 'op', [DISPLAY_SHAPE]: 'display',
+  [AGENT_SHAPE]: 'agent', [SESSION_SHAPE]: 'session', [PLAN_SHAPE]: 'plan', [TEST_SHAPE]: 'test', [TOOL_SHAPE]: 'tool', [LIVE_SHAPE]: 'live', [TAG_SHAPE]: 'tag', [LOG_SHAPE]: 'log', [NOTE_SHAPE]: 'note', [OP_SHAPE]: 'op', [DISPLAY_SHAPE]: 'display',
 });
 /** An arrow the page made or a person wired (never an arrow a person drew on an older board). */
 const isWire = (s) => s.type === 'arrow' && !!s.meta && (s.meta.edge === MASTER_EDGE || s.meta.edge === 'timmy');
@@ -68,6 +68,7 @@ function nodeItem(s) {
   if (role === 'note') return { role, text: p.text };
   if (role === 'display') return { role, title: p.title, path: p.path };
   if (role === 'tool') return { role, title: p.tool || p.title };
+  if (role === 'live') return { role, title: p.title || p.agentId || p.runId, status: p.status || '' };
   return { role, title: p.title || '' };
 }
 

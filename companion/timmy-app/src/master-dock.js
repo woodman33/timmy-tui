@@ -46,9 +46,9 @@ export const DROPPED_ACTIONS = Object.freeze(['insert-embed', 'insert-media', 's
 
 // ── words ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const KIND_WORD = Object.freeze({ agent: 'AGENT', session: 'TERMINAL', plan: 'ASKED', test: 'TEST', tool: 'TOOL', skill: 'SKILL', integration: 'INTEGRATION', log: 'LOG', note: 'NOTE', op: 'WORKFLOW', display: 'FILE', wire: 'WIRE', drawing: 'DRAWING' });
+const KIND_WORD = Object.freeze({ agent: 'AGENT', session: 'TERMINAL', plan: 'ASKED', test: 'TEST', tool: 'TOOL', live: 'LIVE', skill: 'SKILL', integration: 'INTEGRATION', log: 'LOG', note: 'NOTE', op: 'WORKFLOW', display: 'FILE', wire: 'WIRE', drawing: 'DRAWING' });
 /** What a wire says, by its kind (the page's own arrows; `wired` is the one a person makes with Wire). */
-const WIRE_WORD = Object.freeze({ 'may-use': 'may use', called: 'called', asked: 'asked for', attached: 'is attached to', wired: 'is wired to', input: 'feeds', output: 'made' });
+const WIRE_WORD = Object.freeze({ 'may-use': 'may use', called: 'called', spawned: 'spawned', asked: 'asked for', attached: 'is attached to', wired: 'is wired to', input: 'feeds', output: 'made' });
 
 const oneLine = (v, max) => {
   const t = String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -94,6 +94,7 @@ export function nameOfItem(it) {
     case 'skill': return `skill ${oneLine(it.ref || it.title, 50)}`;
     case 'integration': return `integration ${oneLine(it.title || it.ref, 50)}`;
     case 'tool': return `tool ${oneLine(it.title, 50)}`;
+    case 'live': return `live agent ${oneLine(it.title, 50)}`;
     default: return 'a drawing';
   }
 }
@@ -113,6 +114,7 @@ function askLine(it) {
     // (a test's line is made where its run is known: pages/master-dock.jsx, master-tests.js testAskLine)
     case 'test': return oneLine(it.line || `a test of ${it.title || 'a harness'} on a copy of the project`, 400);
     case 'tool': return `tool ${oneLine(it.title, 80)}`;
+    case 'live': return `live agent ${oneLine(it.title, 80)}${it.status ? ` (${oneLine(it.status, 24)})` : ''}`;
     case 'skill': return `skill ${oneLine(it.ref || it.title, 80)}`;
     case 'integration': return `integration ${oneLine(it.title || it.ref, 80)}`;
     case 'agent': return 'the agent’s own node';

@@ -346,9 +346,30 @@ button.tx-master-chip:hover, button.tx-master-chip:focus-visible { border-color:
 .tx-master-test-diffs:hover, .tx-master-test-diffs:focus-visible { color: var(--tx-master-text); }
 .tx-master-test-foot .ta-face-action { flex: 0 1 200px; min-width: 0; }
 
+/* lightweight organic LIVE / SPAWN nodes (up to 50; single shared offscreen Rive canvas, zero per-node WebGL contexts) */
+@keyframes tx-live-pop {
+  0% { opacity: 0; transform: scale(0.76); }
+  70% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.tx-master-live { border-color: color-mix(in srgb, var(--tx-master-green) 42%, var(--tx-master-line-strong)); }
+.tx-master-live.is-birth { animation: tx-live-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tx-master-live.is-failed { border-color: color-mix(in srgb, var(--tx-master-red) 60%, var(--tx-master-line-strong)); }
+.tx-master-live .ta-node-head { padding: 6px 10px; }
+.tx-master-live-body { flex: 1 1 auto; min-height: 0; display: grid; gap: 4px; padding: 6px 10px 8px; align-content: start; }
+.tx-master-live-rive { width: 32px; height: 20px; object-fit: contain; border-radius: 4px; justify-self: start; }
+.tx-master-live-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-family: var(--tx-master-mono); font-size: 10px; }
+.tx-master-live-stage { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--tx-master-line-strong); color: var(--tx-master-amber); text-transform: uppercase; letter-spacing: .04em; }
+.tx-master-live-chip { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--tx-master-line); color: var(--tx-master-muted); }
+.tx-master-live-pass { font-size: 10px; color: var(--tx-master-muted); }
+.tx-master-live-summary { margin: 0; font-size: 11px; line-height: 1.35; color: var(--tx-master-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* a narrow window: the chat over the board, each its own height */
 @media (max-width: 900px) {
   .tx-master-split { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(320px, 46vh) 0 minmax(380px, 1fr); height: auto; gap: 12px; }
   .tx-master-divider { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .tx-master-divider::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .tx-master-divider::after { transition: none; }
+  .tx-master-live.is-birth { animation: none; }
+}

@@ -56,9 +56,10 @@ import {
 } from '../master-tests.js';
 import { LIMB, branchRequest, briefOf, chosenHands, handsOf, harvestText, nextOrder, orderPlace, orderWords, limbSides, isOrder, lineGoesOn, lineStopWords, orderEndOf } from '../master-limbs.js';
 import {
-  agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, getMaster, interruptSession, note, openPlan, openSession, pressKeys, proposeTest, readControl, readScreen,
-  readTest, receiptWords, recoverTest, sendTo, sessionLines, sessionName, sessionOf, sessionState, sessionWord, startTest, stopTest, testOf, toolCalls, toolKind, useMaster,
+  LIVE_NODES_MAX, agentLines, agentRoom, callWord, closeSession, dismissPlan, fillComposer, getMaster, interruptSession, liveStatusWord, note, openPlan, openSession, organicClusterPlace, pressKeys, proposeTest, readControl, readScreen,
+  readTest, receiptWords, recoverTest, sendTo, sessionLines, sessionName, sessionOf, sessionState, sessionWord, spawnJitterMs, startTest, stopTest, testOf, toolCalls, toolKind, useMaster,
 } from '../master-store.js';
+import { getSharedRivePool } from '../live-rive-pool.js';
 import { ActionFace, ConsoleFace } from '../rive.jsx';
 import { StateWord, clock } from '../ui.jsx';
 import { whereOf } from '../models-parts.jsx';
@@ -68,8 +69,9 @@ export const SESSION_SHAPE = 'timmy-session';
 export const LOG_SHAPE = 'timmy-log';
 export const TAG_SHAPE = 'timmy-tag';
 export const TOOL_SHAPE = 'timmy-tool';
+export const LIVE_SHAPE = 'timmy-live';
 export const PLAN_SHAPE = 'timmy-plan';
-export { NOTE_SHAPE, TEST_SHAPE, TEST_SIZE };
+export { LIVE_NODES_MAX, NOTE_SHAPE, TEST_SHAPE, TEST_SIZE };
 /** The meta every arrow this page makes carries, so it is told apart from an arrow a person drew. */
 export const MASTER_EDGE = 'timmy-master';
 
@@ -314,6 +316,62 @@ function ToolNode({ shape }) {
           </li>
         ))}
       </NodePane>
+    </div>
+  );
+}
+
+// ── a lightweight LIVE agent node: data-only tldraw shape, single shared offscreen Rive canvas (up to 50) ─────────────────
+
+function LiveNode({ shape }) {
+  const p = shape.props;
+  const [born, setBorn] = useState(true);
+  const [frameUrl, setFrameUrl] = useState(() => getSharedRivePool().frameFor(p.phase || 'birth'));
+
+  // Birth-to-idle / target state machine transition on the ONE shared offscreen timmy-ui.riv canvas (0 per-node WebGL contexts).
+  useEffect(() => {
+    const pool = getSharedRivePool();
+    const targetPhase = p.phase === 'failed' ? 'failed' : p.status === 'working' || p.status === 'retrying' ? 'working' : 'idle';
+    const cancel = pool.triggerBirthToIdle(targetPhase, 260);
+    const unsub = pool.subscribe(() => { setFrameUrl(pool.frameFor(targetPhase)); });
+    const settle = setTimeout(() => setBorn(false), 320);
+    return () => { cancel(); unsub(); clearTimeout(settle); };
+  }, [shape.id]);
+
+  useEffect(() => {
+    const pool = getSharedRivePool();
+    const phase = p.phase === 'failed' ? 'failed' : p.status === 'working' || p.status === 'retrying' ? 'working' : 'idle';
+    pool.applyPhase(phase);
+    const f = pool.frameFor(phase);
+    if (f) setFrameUrl(f);
+  }, [p.phase, p.status]);
+
+  const statusWord = liveStatusWord(p.status);
+  const live = p.status === 'working' || p.status === 'retrying' || p.status === 'spawning';
+  const failed = p.status === 'failed' || p.status === 'error';
+
+  return (
+    <div
+      className={`ta-node tx-master-node tx-master-live${born ? ' is-birth' : ''}${live ? ' is-working' : ''}${failed ? ' is-failed' : ''}`}
+      data-live={p.runId || p.agentId}
+      data-agent={p.agentId}
+      data-status={p.status || 'idle'}
+      data-stage={p.stage || 'start'}
+    >
+      <div className="ta-node-head">
+        <span className="ta-node-kind">LIVE</span>
+        <span className="ta-node-title" title={p.runId || p.agentId}>{p.title || p.agentId || 'agent'}</span>
+        <span className={`tx-master-dot${live ? ' is-live' : ''}${failed ? ' is-failed' : ''}`} aria-hidden="true" />
+        <span className="ta-node-status" role="status">{statusWord}</span>
+      </div>
+      <div className="tx-master-live-body">
+        {frameUrl ? <img className="tx-master-live-rive" src={frameUrl} alt="" aria-hidden="true" /> : null}
+        <div className="tx-master-live-meta">
+          <span className="tx-master-live-stage">{p.stage || 'start'}</span>
+          {p.folder ? <span className="tx-master-live-chip">{p.folder}</span> : null}
+          {p.passportId ? <code className="tx-master-live-pass" title="Agent Pass scoped passport (no raw keys)">{p.passportId.slice(0, 14)}</code> : null}
+        </div>
+        <p className="tx-master-live-summary" title={p.summary || ''}>{p.summary || `agent ${p.agentId || 'live'}`}</p>
+      </div>
     </div>
   );
 }
@@ -681,6 +739,7 @@ export const AGENT_SIZE = Object.freeze({ w: 340, h: 500 });
 export const LOG_SIZE = Object.freeze({ w: 520, h: 220 });
 export const TAG_SIZE = Object.freeze({ w: 300, h: 96 });
 export const TOOL_SIZE = Object.freeze({ w: 280, h: 190 });
+export const LIVE_SIZE = Object.freeze({ w: 236, h: 122 });
 export const PLAN_SIZE = Object.freeze({ w: 440, h: 330 });
 
 export const SessionUtil = boxUtil(SESSION_SHAPE, { session: T.string, title: T.string }, { ...SESSION_SIZE, session: '', title: '' }, { w: 360, h: 280 }, SessionNode);
@@ -688,11 +747,19 @@ export const AgentUtil = boxUtil(AGENT_SHAPE, { title: T.string }, { ...AGENT_SI
 export const LogUtil = boxUtil(LOG_SHAPE, { title: T.string }, { ...LOG_SIZE, title: 'Session receipts' }, { w: 320, h: 160 }, LogNode);
 export const TagUtil = boxUtil(TAG_SHAPE, { kind: T.string, ref: T.string, title: T.string, note: T.string }, { ...TAG_SIZE, kind: 'skill', ref: '', title: '', note: '' }, { w: 200, h: 72 }, TagNode, 12);
 export const ToolUtil = boxUtil(TOOL_SHAPE, { tool: T.string, title: T.string }, { ...TOOL_SIZE, tool: '', title: '' }, { w: 220, h: 130 }, ToolNode, 12);
+export const LiveUtil = boxUtil(
+  LIVE_SHAPE,
+  { agentId: T.string, runId: T.string, title: T.string, status: T.string, phase: T.string, stage: T.string, folder: T.string, passportId: T.string, summary: T.string },
+  { ...LIVE_SIZE, agentId: '', runId: '', title: '', status: 'working', phase: 'birth', stage: 'start', folder: '', passportId: '', summary: '' },
+  { w: 180, h: 96 },
+  LiveNode,
+  12,
+);
 export const PlanUtil = boxUtil(PLAN_SHAPE, { plan: T.string, title: T.string }, { ...PLAN_SIZE, plan: '', title: '' }, { w: 340, h: 260 }, PlanNode);
 export const NoteUtil = boxUtil(NOTE_SHAPE, { text: T.string, title: T.string }, { ...NOTE_SIZE, text: '', title: '' }, { w: 200, h: 130 }, NoteNode, 12);
 /** A test: the Control Room's harness, the run's id ('' before Start), the task it was given, the local model. */
 export const TestUtil = boxUtil(TEST_SHAPE, { harness: T.string, run: T.string, task: T.string, model: T.string, title: T.string }, { ...TEST_SIZE, harness: '', run: '', task: '', model: '', title: '' }, { w: 380, h: 300 }, TestNode);
-export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, PlanUtil, NoteUtil, TestUtil];
+export const MASTER_UTILS = [SessionUtil, AgentUtil, LogUtil, TagUtil, ToolUtil, LiveUtil, PlanUtil, NoteUtil, TestUtil];
 
 // ── the graph: what the page itself puts on the board (a person's presses and the composer's commands go through these) ─────
 
@@ -780,6 +847,8 @@ export function firstNodes(editor) {
 }
 
 export const toolNodeOf = (editor, name) => shapesOf(editor, TOOL_SHAPE).find((s) => s.props.tool === name) || null;
+export const liveNodeOf = (editor, runKey) => shapesOf(editor, LIVE_SHAPE).find((s) => (s.props.runId || s.props.agentId) === runKey) || null;
+export const liveNodes = (editor) => shapesOf(editor, LIVE_SHAPE);
 export const planNodeOf = (editor, hash) => shapesOf(editor, PLAN_SHAPE).find((s) => s.props.plan === hash) || null;
 export const planNodes = (editor) => shapesOf(editor, PLAN_SHAPE);
 
@@ -832,6 +901,104 @@ export function ensureToolNode(editor, name) {
     if (agent && node) link(editor, agent.id, node.id, 'called', 'light-blue', 'solid');
   }, { history: 'ignore' });
   return node;
+}
+
+/**
+ * Spawn or update a lightweight LIVE node for an `agent.start` / `agent.done` / `agent.error` lifecycle.
+ * Capped at LIVE_NODES_MAX (50), placed organically around the Agent node's gravity center via polar/spiral jitter.
+ */
+export function ensureLiveNode(editor, agent, opts = {}) {
+  const runKey = String(agent.key || agent.runId || agent.agentId || '');
+  if (!runKey) return null;
+  let node = liveNodeOf(editor, runKey);
+  const existingLive = liveNodes(editor);
+  if (!node && existingLive.length >= LIVE_NODES_MAX) return null;
+  const props = {
+    agentId: String(agent.agentId || runKey).slice(0, 80),
+    runId: String(agent.runId || runKey).slice(0, 120),
+    title: String(agent.title || agent.agentId || runKey).slice(0, 80),
+    status: String(agent.status || 'working').slice(0, 24),
+    phase: String(agent.phase || 'working').slice(0, 24),
+    stage: String(agent.stage || 'start').slice(0, 24),
+    folder: String(agent.folder || '').slice(0, 80),
+    passportId: String(agent.passportId || '').slice(0, 80),
+    summary: String(agent.summary || '').slice(0, 180),
+  };
+  editor.run(() => {
+    if (node) {
+      const prev = node.props;
+      if (prev.status !== props.status || prev.phase !== props.phase || prev.stage !== props.stage || prev.summary !== props.summary || prev.passportId !== props.passportId) {
+        editor.updateShape({ id: node.id, type: LIVE_SHAPE, props });
+      }
+      node = editor.getShape(node.id);
+    } else {
+      const agentShape = agentNodeOf(editor);
+      const origin = agentShape ? editor.getShapePageBounds(agentShape.id) : null;
+      const center = origin ? { x: origin.x + origin.w / 2, y: origin.y + origin.h / 2 } : { x: AGENT_SIZE.w / 2, y: AGENT_SIZE.h / 2 };
+      const taken = editor.getCurrentPageShapes().filter((s) => s.type !== 'arrow').map((s) => editor.getShapePageBounds(s.id)).filter(Boolean);
+      const at = organicClusterPlace(taken, LIVE_SIZE, center, { index: existingLive.length, rng: opts.rng });
+      const id = createShapeId();
+      editor.createShape({ id, type: LIVE_SHAPE, x: at.x, y: at.y, props: { ...LIVE_SIZE, ...props, phase: 'birth' } });
+      node = editor.getShape(id);
+    }
+    const agentShape = agentNodeOf(editor);
+    if (agentShape && node) link(editor, agentShape.id, node.id, 'spawned', 'light-green', 'solid');
+  }, { history: 'ignore' });
+  return node;
+}
+
+/**
+ * Staggered organic spawn queue for incoming LIVE agent events:
+ *   - Updates already-mounted LIVE nodes immediately (status/stage/done/error).
+ *   - Staggers brand-new `agent.start` spawns with 100–300ms random jitter per node so bursts pop organically.
+ */
+export function createLiveSpawnQueue(editor, opts = {}) {
+  const rng = opts.rng || Math.random;
+  const pending = new Map();
+  const timers = new Set();
+  let nextSlotAt = 0;
+  let stopped = false;
+
+  const sync = (agents, dismissedSet = null) => {
+    if (stopped || !editor) return;
+    for (const a of agents || []) {
+      const key = String(a.key || a.runId || a.agentId || '');
+      if (!key || (dismissedSet && dismissedSet.has(key))) continue;
+      if (liveNodeOf(editor, key)) {
+        ensureLiveNode(editor, a, { rng });
+        continue;
+      }
+      if (pending.has(key)) {
+        pending.set(key, a);
+        continue;
+      }
+      pending.set(key, a);
+      const jitter = spawnJitterMs(rng);
+      const now = Date.now();
+      const at = Math.max(now, nextSlotAt) + jitter;
+      nextSlotAt = at;
+      const delay = Math.max(0, at - now);
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        if (stopped) return;
+        const latest = pending.get(key);
+        pending.delete(key);
+        if (!latest || (dismissedSet && dismissedSet.has(key))) return;
+        const made = ensureLiveNode(editor, latest, { rng });
+        if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
+      }, delay);
+      timers.add(timer);
+    }
+  };
+
+  const stop = () => {
+    stopped = true;
+    pending.clear();
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+  };
+
+  return { sync, stop };
 }
 
 /** A session the agent asked for: its node (one per plan), where a session's would go, with a dashed arrow from the agent. */
