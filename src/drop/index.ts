@@ -499,6 +499,7 @@ export function processInboxDrop(
     subject: `drop.result ${at}`,
     policy: 'auto',
     status: 'ok',
+    ...(projectTag ? { project_id: projectTag } : {}),
     lane,
     agent_id: agentId,
     passport_id: passport.passportId,
@@ -706,6 +707,7 @@ export function startDropWatcher(
           const store = opts.resolveStore ? opts.resolveStore() : { receiptDir: opts.receiptDir ?? dir, projectId: opts.projectId };
           void processIntentFile(p, {
             dir: store.receiptDir,
+            projectDir: store.broadcastRoot ?? store.receiptDir,
             projectId: store.projectId,
             outDir: join(outRoot(), INTENTS_FOLDER),
             env: opts.env,

@@ -1006,6 +1006,9 @@ export function createLiveSpawnQueue(editor, opts = {}) {
   const sync = (agents, dismissedSet = null) => {
     if (stopped || !editor) return;
     latestActiveKeys = new Set((agents || []).map((a) => String(a.key || a.runId || a.agentId || '')).filter(Boolean));
+    for (const k of [...pending.keys()]) {
+      if (!latestActiveKeys.has(k)) pending.delete(k);
+    }
     for (const a of agents || []) {
       const key = String(a.key || a.runId || a.agentId || '');
       if (!key || (dismissedSet && dismissedSet.has(key))) continue;
@@ -1028,7 +1031,7 @@ export function createLiveSpawnQueue(editor, opts = {}) {
         if (stopped) return;
         const latest = pending.get(key);
         pending.delete(key);
-        if (!latest || (dismissedSet && dismissedSet.has(key))) return;
+        if (!latest || !latestActiveKeys.has(key) || (dismissedSet && dismissedSet.has(key))) return;
         const made = ensureLiveNode(editor, latest, { rng, activeKeys: latestActiveKeys });
         if (made && typeof opts.onSpawn === 'function') opts.onSpawn(made);
       }, delay);

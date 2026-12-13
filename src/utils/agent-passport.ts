@@ -195,7 +195,7 @@ export function resolveAgentPassport(
   });
 }
 
-/** Safe non-secret host environment variables permitted in isolated spawned agent environments. */
+/** Safe non-secret host environment variables permitted in isolated spawned agent environments (Unix + Windows). */
 export const SAFE_HOST_ENV_KEYS: readonly string[] = Object.freeze([
   'PATH',
   'HOME',
@@ -213,13 +213,22 @@ export const SAFE_HOST_ENV_KEYS: readonly string[] = Object.freeze([
   'USER',
   'LOGNAME',
   'NODE_ENV',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'HOMEDRIVE',
+  'HOMEPATH',
 ]);
 
 /**
  * Build a sanitized environment object for a spawned agent process.
- * Uses a strict allowlist of safe non-secret host variables (never copying arbitrary host env
- * such as AWS_SECRET_ACCESS_KEY, NPM_TOKEN, or password vars) and exposes ONLY Agent Pass
- * metadata + opaque scoped proxy tokens (`AGENT_PASS_<NAME>=ap_tok_...`).
+ * Uses a strict allowlist of safe non-secret host variables (Unix + Windows, matched case-insensitively
+ * while preserving original host variable casing) and exposes ONLY Agent Pass metadata + opaque scoped
+ * proxy tokens (`AGENT_PASS_<NAME>=ap_tok_...`).
  */
 export function buildIsolatedAgentEnv(
   passport: AgentPassport,
@@ -227,12 +236,14 @@ export function buildIsolatedAgentEnv(
   allowEnvKeys: readonly string[] = [],
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  const blocked = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys]);
-  const allowed = new Set<string>([...SAFE_HOST_ENV_KEYS, ...allowEnvKeys]);
-  for (const k of allowed) {
-    if (blocked.has(k) || /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIAL|DATABASE_URL|AUTH)/i.test(k)) continue;
-    const v = baseEnv[k];
-    if (typeof v === 'string') out[k] = v;
+  const blockedUpper = new Set<string>([...DEFAULT_CREDENTIAL_KEYS, ...passport.boundKeys].map((k) => k.toUpperCase()));
+  const allowedUpper = new Set<string>([...SAFE_HOST_ENV_KEYS, ...allowEnvKeys].map((k) => k.toUpperCase()));
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (typeof v !== 'string') continue;
+    const upper = k.toUpperCase();
+    if (!allowedUpper.has(upper)) continue;
+    if (blockedUpper.has(upper) || /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PASSWD|_PRIVATE_KEY|_CREDENTIAL|DATABASE_URL|AUTH)/i.test(k)) continue;
+    out[k] = v;
   }
   out.AGENT_PASS_ID = passport.passportId;
   out.AGENT_PASS_AGENT = passport.agentId;

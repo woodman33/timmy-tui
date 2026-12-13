@@ -337,20 +337,21 @@ function normalizeLiveEvent(item) {
   return null;
 }
 
-const STAGE_RANK = Object.freeze({
-  'agent.start': 1,
-  'intent.predict': 2,
-  'intent.verify': 3,
-  'intent.recode': 4,
-  'drop.result': 5,
-  'agent.done': 6,
-  'agent.error': 6,
+const BOUNDARY_RANK = Object.freeze({
+  'agent.start': 0,
+  'intent.recode': 1,
+  'intent.predict': 1,
+  'intent.verify': 1,
+  'drop.result': 1,
+  'agent.done': 2,
+  'agent.error': 2,
 });
 
 /**
  * Derive lightweight LIVE nodes from both GET /api/master/log rows and live SSE envelopes.
- * Merges and sorts events chronologically (never letting stale retained SSE events rewind a
- * completed/failed run), spawns one LIVE entry per `agent.start`, and caps at `cap` (default 50).
+ * Merges and sorts events chronologically (preserving multi-attempt ordering and never letting
+ * stale retained SSE events rewind a completed/failed run), spawns one LIVE entry per `agent.start`,
+ * and caps at `cap` (default 50).
  */
 export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
   const byKey = new Map();
@@ -366,16 +367,19 @@ export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX)
   normalized.sort((a, b) => {
     if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
     if (a.ev.key === b.ev.key) {
-      const ra = STAGE_RANK[a.ev.kind] || 0;
-      const rb = STAGE_RANK[b.ev.kind] || 0;
-      if (ra !== rb) return ra - rb;
+      const ba = BOUNDARY_RANK[a.ev.kind] ?? 1;
+      const bb = BOUNDARY_RANK[b.ev.kind] ?? 1;
+      if (ba !== bb) return ba - bb;
+      if (a.ev.attempt !== null && b.ev.attempt !== null && a.ev.attempt !== b.ev.attempt) {
+        return a.ev.attempt - b.ev.attempt;
+      }
     }
     return a.seq - b.seq;
   });
 
   const seen = new Set();
   for (const { ev, ms } of normalized) {
-    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}`;
+    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}\u0000${ev.attempt ?? ''}\u0000${ev.status}`;
     if (ev.at && seen.has(dedupeKey)) continue;
     if (ev.at) seen.add(dedupeKey);
 
