@@ -75,6 +75,40 @@ export async function postJson(path, body) {
 }
 
 /**
+ * GET that answers Server-Sent Events (e.g. `/api/master/log/stream`): `onEvent(name, data)` for each event,
+ * in order; resolves when the stream ends. Uses Bearer header auth (never puts the token in the URL).
+ */
+export async function streamSse(path, onEvent, signal) {
+  const r = await call(path, { method: 'GET', headers: { Accept: 'text/event-stream' }, signal });
+  if (!r.ok || !r.body) return { ok: false, status: r.status };
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let name = 'message';
+      const data = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith(':')) continue;
+        if (line.startsWith('event:')) name = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!data.length) continue;
+      let parsed = null;
+      try { parsed = JSON.parse(data.join('\n')); } catch { parsed = { text: data.join('\n') }; }
+      try { onEvent(name, parsed); } catch { /* the handler's own */ }
+    }
+  }
+  return { ok: true, status: r.status };
+}
+
+/**
  * POST that answers Server-Sent Events (the Chat's /api/chat/turn, the Ollama download): `onEvent(name, data)` for each event,
  * in order; resolves when the stream ends. `signal` aborts the read (the server's own Stop is a separate request).
  */

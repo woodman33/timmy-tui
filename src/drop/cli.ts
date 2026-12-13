@@ -18,7 +18,7 @@ import { accessSync, constants, copyFileSync, lstatSync, readdirSync, realpathSy
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { privatePath, readActiveProject, sameFolder } from '../project/index.js';
-import { cannotRead, dropInPlace, dropRoot, ensureDropLanes, laneNames, laneRules, matchRule, outRoot, type DropResult } from './index.js';
+import { cannotRead, dropInPlace, dropRoot, ensureDropLanes, laneNames, laneRules, matchRule, outRoot, parseInboxAgentFolder, type DropResult } from './index.js';
 
 export interface DropCliOptions { json?: boolean; cwd?: string; out?: (line: string) => void; err?: (line: string) => void }
 
@@ -63,8 +63,8 @@ function follow(path: string, project: string): { real: string } | { error: stri
   return { real };
 }
 
-/** A lane folder of the drop root (`<drop>/<lane>`), compared after links resolve. */
-const isLaneFolder = (dir: string): boolean => sameFolder(dirname(dir), dropRoot()) && laneNames().includes(basename(dir));
+/** A lane folder of the drop root (`<drop>/<lane>` or `<drop>/inbox-<agentId>`), compared after links resolve. */
+const isLaneFolder = (dir: string): boolean => sameFolder(dirname(dir), dropRoot()) && (laneNames().includes(basename(dir)) || parseInboxAgentFolder(basename(dir)) !== null);
 
 function usage(): string {
   const lanes = laneNames().map((l) => `  ${l.padEnd(9)} ${laneRules(l).map((r) => `${r.glob} → ${r.template}`).join(' · ') || 'no rules'}`);
@@ -188,7 +188,7 @@ export async function dropMain(argv: string[], opts: DropCliOptions = {}): Promi
       if ('error' in f) return refuse(name, f.error);
       real = f.real;
     }
-    if (sameFolder(dirname(dirname(path)), dropRoot()) && laneNames().includes(basename(dirname(path)))) return inPlace(name, path);
+    if (sameFolder(dirname(dirname(path)), dropRoot()) && (laneNames().includes(basename(dirname(path))) || parseInboxAgentFolder(basename(dirname(path))) !== null)) return inPlace(name, path);
     copyIn(name, path, real);
   };
 

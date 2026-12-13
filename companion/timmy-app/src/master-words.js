@@ -249,3 +249,277 @@ export function planWords(p) {
   const route = p.route ? ` · ${p.route.endpoint}:${p.route.model}` : '';
   return `${name}${route} · ${p.ttl_minutes} minutes, up to ${p.max_sends} sends`;
 }
+
+// ── organic LIVE / SPAWN nodes (up to 50, jittered pop, polar/spiral cluster) ───────────────────────────────────────────────
+
+/** Maximum lightweight LIVE nodes kept on the Master board simultaneously (separate from the 12-node TOOL cap). */
+export const LIVE_NODES_MAX = 50;
+/** Staggered organic pop spawn jitter bounds (milliseconds per incoming agent.start event). */
+export const LIVE_SPAWN_JITTER_MIN_MS = 100;
+export const LIVE_SPAWN_JITTER_MAX_MS = 300;
+
+const GOLDEN_ANGLE = 2.399963229728653;
+
+/** Random stagger delay in [100, 300] ms for organic "pop" spawning of LIVE nodes. */
+export function spawnJitterMs(rng = Math.random) {
+  const r = Math.max(0, Math.min(0.999999, Number(rng())));
+  return LIVE_SPAWN_JITTER_MIN_MS + Math.floor(r * (LIVE_SPAWN_JITTER_MAX_MS - LIVE_SPAWN_JITTER_MIN_MS + 1));
+}
+
+/** Human-readable status word for a LIVE node. */
+export const liveStatusWord = (status) => ({
+  spawning: 'spawning',
+  working: 'working',
+  retrying: 'recoding',
+  idle: 'idle',
+  done: 'done',
+  ok: 'idle',
+  failed: 'failed',
+  error: 'failed',
+})[String(status || '').toLowerCase()] || String(status || 'idle');
+
+const LIVE_EVENT_TAGS = new Set(['agent.start', 'agent.done', 'agent.error', 'intent.predict', 'intent.verify', 'intent.recode', 'drop.result']);
+
+/**
+ * Normalize a log row (from GET /api/master/log) or raw SSE bus envelope (`{ v: 1, ts, kind, payload }`)
+ * into a common event shape for LIVE node derivation.
+ */
+function normalizeLiveEvent(item) {
+  if (!item || typeof item !== 'object') return null;
+  // Raw SSE envelope: { v: 1, ts, kind, payload }
+  if (typeof item.kind === 'string' && LIVE_EVENT_TAGS.has(item.kind)) {
+    const p = item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const agentId = String(p.agentId || p.agent || '').trim();
+    const runId = String(p.runId || p.run || '').trim();
+    if (!agentId && !runId) return null;
+    return {
+      at: String(item.ts || ''),
+      kind: item.kind,
+      key: runId || agentId,
+      agentId: agentId || runId,
+      runId: runId || agentId,
+      folder: String(p.folder || p.lane || ''),
+      file: String(p.file || ''),
+      intentId: String(p.intentId || p.intent || ''),
+      passportId: String(p.passportId || ''),
+      status: String(p.status || ''),
+      passed: typeof p.passed === 'boolean' ? p.passed : null,
+      attempt: Number.isInteger(p.attempt) ? p.attempt : null,
+      mode: String(p.mode || ''),
+      receipt: String(p.receipt || ''),
+      summary: String(p.words || p.summary || p.error || p.goal || ''),
+    };
+  }
+  // GET /api/master/log row: { source: 'bus', tag, at, summary, word, ref }
+  if (item.source === 'bus' && typeof item.tag === 'string' && LIVE_EVENT_TAGS.has(item.tag)) {
+    const ref = item.ref && typeof item.ref === 'object' ? item.ref : {};
+    const agentId = String(ref.agent || '').trim();
+    const runId = String(ref.run || '').trim();
+    if (!agentId && !runId) return null;
+    return {
+      at: String(item.at || ''),
+      kind: item.tag,
+      key: runId || agentId,
+      agentId: agentId || runId,
+      runId: runId || agentId,
+      folder: String(ref.folder || ''),
+      file: '',
+      intentId: String(ref.intent || ''),
+      passportId: String(ref.passport || ''),
+      status: String(ref.status || item.word || ''),
+      passed: item.tag === 'intent.verify' ? (ref.status !== 'failed' && item.tone !== 'failure') : null,
+      attempt: null,
+      mode: '',
+      receipt: String(item.hash || ''),
+      summary: String(item.summary || ''),
+    };
+  }
+  return null;
+}
+
+const BOUNDARY_RANK = Object.freeze({
+  'agent.start': 0,
+  'intent.recode': 1,
+  'intent.predict': 1,
+  'intent.verify': 1,
+  'drop.result': 1,
+  'agent.done': 2,
+  'agent.error': 2,
+});
+
+/**
+ * Derive lightweight LIVE nodes from both GET /api/master/log rows and live SSE envelopes.
+ * Merges and sorts events chronologically (preserving multi-attempt ordering and never letting
+ * stale retained SSE events rewind a completed/failed run), spawns one LIVE entry per `agent.start`,
+ * and caps at `cap` (default 50).
+ */
+export function liveAgentState(rows = [], liveEvents = [], cap = LIVE_NODES_MAX) {
+  const byKey = new Map();
+  const ordered = [];
+  const rawList = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(liveEvents) ? liveEvents : [])];
+  const normalized = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const ev = normalizeLiveEvent(rawList[i]);
+    if (!ev) continue;
+    const ms = Date.parse(ev.at);
+    normalized.push({ ev, ms: Number.isFinite(ms) ? ms : null, seq: i });
+  }
+  normalized.sort((a, b) => {
+    if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
+    if (a.ev.key === b.ev.key) {
+      const ba = BOUNDARY_RANK[a.ev.kind] ?? 1;
+      const bb = BOUNDARY_RANK[b.ev.kind] ?? 1;
+      if (ba !== bb) return ba - bb;
+      if (a.ev.attempt !== null && b.ev.attempt !== null && a.ev.attempt !== b.ev.attempt) {
+        return a.ev.attempt - b.ev.attempt;
+      }
+    }
+    return a.seq - b.seq;
+  });
+
+  const seen = new Set();
+  for (const { ev, ms } of normalized) {
+    const dedupeKey = `${ev.key}\u0000${ev.kind}\u0000${ev.at}\u0000${ev.attempt ?? ''}\u0000${ev.status}`;
+    if (ev.at && seen.has(dedupeKey)) continue;
+    if (ev.at) seen.add(dedupeKey);
+
+    let entry = byKey.get(ev.key);
+    if (!entry) {
+      // Only spawn a LIVE node when agent.start is observed (or when a direct update arrives for an already-tracked run).
+      if (ev.kind !== 'agent.start') continue;
+      entry = {
+        key: ev.key,
+        agentId: ev.agentId,
+        runId: ev.runId,
+        title: ev.agentId,
+        folder: ev.folder,
+        file: ev.file,
+        intentId: ev.intentId,
+        passportId: ev.passportId,
+        status: 'working',
+        phase: 'working',
+        stage: 'start',
+        summary: ev.summary || `agent ${ev.agentId} started`,
+        receipt: '',
+        startedAt: ev.at,
+        updatedAt: ev.at,
+        _updatedMs: ms,
+        _terminal: false,
+        steps: 1,
+      };
+      byKey.set(ev.key, entry);
+      ordered.push(entry);
+      continue;
+    }
+
+    // Never allow a stale or replayed non-terminal event to rewind a completed/errored run.
+    const isTerminalEvent = ev.kind === 'agent.done' || ev.kind === 'agent.error';
+    if (entry._terminal && !isTerminalEvent) continue;
+    if (ms !== null && entry._updatedMs !== null && ms < entry._updatedMs) continue;
+
+    entry.updatedAt = ev.at || entry.updatedAt;
+    if (ms !== null) entry._updatedMs = ms;
+    if (ev.folder && !entry.folder) entry.folder = ev.folder;
+    if (ev.intentId && !entry.intentId) entry.intentId = ev.intentId;
+    if (ev.passportId && !entry.passportId) entry.passportId = ev.passportId;
+    if (ev.summary) entry.summary = ev.summary;
+    if (ev.receipt) entry.receipt = ev.receipt;
+    entry.steps += 1;
+
+    switch (ev.kind) {
+      case 'agent.start':
+        entry.status = 'working';
+        entry.phase = 'working';
+        entry.stage = 'start';
+        break;
+      case 'intent.predict':
+        entry.status = 'working';
+        entry.phase = 'working';
+        entry.stage = 'predict';
+        break;
+      case 'intent.verify':
+        entry.stage = 'verify';
+        entry.status = ev.passed === false || ev.status === 'failed' ? 'retrying' : 'working';
+        entry.phase = 'working';
+        break;
+      case 'intent.recode':
+        entry.stage = 'recode';
+        entry.status = 'working';
+        entry.phase = 'working';
+        break;
+      case 'agent.done': {
+        const failed = ev.status === 'failed' || ev.status === 'error';
+        entry.stage = 'done';
+        entry.status = failed ? 'failed' : 'idle';
+        entry.phase = failed ? 'failed' : 'idle';
+        entry._terminal = true;
+        break;
+      }
+      case 'agent.error':
+        entry.stage = 'error';
+        entry.status = 'failed';
+        entry.phase = 'failed';
+        entry._terminal = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  const cleaned = ordered.map(({ _updatedMs: _u, _terminal: _t, ...rest }) => rest);
+  const limit = Math.max(1, Number(cap) || LIVE_NODES_MAX);
+  return cleaned.length > limit ? cleaned.slice(-limit) : cleaned;
+}
+
+const boxOverlaps = (a, b, pad) =>
+  a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+
+/**
+ * Organic clustered placement around a gravity center using polar/golden-angle spiral jitter
+ * plus mild collision-nudge repulsion (never a rigid row/column grid).
+ */
+export function organicClusterPlace(existingBounds, size, center = { x: 170, y: 250 }, opts = {}) {
+  const taken = Array.isArray(existingBounds) ? existingBounds.filter(Boolean) : [];
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const pad = typeof opts.pad === 'number' ? opts.pad : 18;
+  const index = typeof opts.index === 'number' ? opts.index : taken.length;
+  const baseRadius = typeof opts.baseRadius === 'number' ? opts.baseRadius : Math.max(size.w, size.h) * 1.15;
+  const radialStep = typeof opts.radialStep === 'number' ? opts.radialStep : Math.min(size.w, size.h) * 0.92;
+
+  const angleJitter = (rng() - 0.5) * 0.58;
+  const radiusJitter = (rng() - 0.5) * 34;
+  const angle = index * GOLDEN_ANGLE + angleJitter;
+  const radius = Math.max(60, baseRadius + radialStep * Math.sqrt(index + 1) + radiusJitter);
+
+  let x = center.x + Math.cos(angle) * radius - size.w / 2;
+  let y = center.y + Math.sin(angle) * radius - size.h / 2;
+
+  // Mild iterative collision nudge away from overlapping neighbors.
+  for (let iter = 0; iter < 48; iter += 1) {
+    const cand = { x, y, w: size.w, h: size.h };
+    const hit = taken.find((t) => boxOverlaps(cand, t, pad));
+    if (!hit) break;
+    const cx = x + size.w / 2;
+    const cy = y + size.h / 2;
+    const hx = hit.x + hit.w / 2;
+    const hy = hit.y + hit.h / 2;
+    let dx = cx - hx;
+    let dy = cy - hy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.001) {
+      const nudgeAngle = angle + iter * 0.45;
+      dx = Math.cos(nudgeAngle);
+      dy = Math.sin(nudgeAngle);
+    } else {
+      dx /= dist;
+      dy /= dist;
+    }
+    const pushX = (size.w + hit.w) / 2 + pad - Math.abs(cx - hx);
+    const pushY = (size.h + hit.h) / 2 + pad - Math.abs(cy - hy);
+    const step = Math.max(14, Math.min(pushX, pushY) * 0.65 + 10);
+    x += dx * step;
+    y += dy * step;
+  }
+
+  return { x: Math.round(x), y: Math.round(y) };
+}

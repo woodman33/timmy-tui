@@ -252,7 +252,15 @@ const compact = (o: unknown): string => { try { return JSON.stringify(o) ?? ''; 
 function busStatus(kind: string, p: Record<string, unknown>): LogEvent['status'] {
   if (kind === 'approval.required' || kind === 'chat.needs_you') return { word: 'waits on you', tone: 'attention' };
   const word = str(p.status) ? p.status : '';
-  if (kind === 'chat.error') return { word: 'error', tone: 'failure' };
+  if (kind === 'chat.error' || kind === 'agent.error') return { word: 'error', tone: 'failure' };
+  if (kind === 'agent.start') return { word: word || 'working', tone: 'quiet' };
+  if (kind === 'agent.done') return { word: word || 'done', tone: word === 'failed' ? 'failure' : 'quiet' };
+  if (kind === 'intent.predict') return { word: word || 'predicted', tone: 'quiet' };
+  if (kind === 'intent.verify') {
+    const failed = p.passed === false || word === 'failed';
+    return { word: failed ? 'failed' : (word || 'verified'), tone: failed ? 'failure' : 'quiet' };
+  }
+  if (kind === 'intent.recode') return { word: word || 'recoding', tone: 'attention' };
   if (kind === 'chat.answer') return { word: str(p.choice) ? (p.choice === 'deny' ? 'denied' : p.choice === 'session' ? 'allowed for the session' : 'allowed once') : '', tone: p.choice === 'deny' ? 'attention' : 'quiet' };
   if (kind === 'chat.tool' || kind === 'chat.turn.end') return { word, tone: word === 'failed' ? 'failure' : word === 'refused' || word === 'cancelled' ? 'attention' : 'quiet' };
   return { word, tone: 'quiet' };

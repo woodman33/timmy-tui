@@ -4,7 +4,7 @@
 // close); nothing is made up on the page. tmux cannot say what a program is doing, so the word for an open session is what was
 // OBSERVED of its screen ("screen changing", "quiet 12 s"), never a status the program did not report.
 import { useSyncExternalStore } from 'react';
-import { getJson, postJson } from './api.js';
+import { getJson, postJson, streamSse } from './api.js';
 import { getState as getApp, projectQuery } from './store.js';
 import { permissionWords } from './master-tests.js';
 
@@ -17,6 +17,7 @@ const initial = {
   attached: [], // what the next message carries: { kind: 'skill' | 'integration', id, title, … }
   runlog: null, // round R24 (slice 2): GET /api/master/log's rows (the Logs page's own reading), for the nodes' log panes
   runlogError: '',
+  liveEvents: [], // live SSE events from GET /api/master/log/stream ({ v: 1, ts, kind, payload })
   inject: { text: '', n: 0 }, // round R24 (slice 3): a line put in the message line from the board (never sent by itself)
   control: null, // round R24 (slice 5a): GET /api/control/harnesses (the Control Room's harnesses and this machine's local models)
   tests: {}, // round R24 (slice 5a): a Control Room run's id → its last GET /api/control/runs/<id> answer ({ …run, at } or { gone: true, at })
@@ -65,7 +66,54 @@ export async function readRunLog(again = false) {
   return r;
 }
 /** Another project's rows are never shown as this one's: the reading starts again. */
-export function forgetRunLog() { runlogSig = ''; set({ runlog: null, runlogError: '' }); }
+export function forgetRunLog() { runlogSig = ''; set({ runlog: null, runlogError: '', liveEvents: [] }); }
+
+const LIVE_EVENTS_MAX = 250;
+/** Record an incoming SSE blackboard event (`{ v: 1, ts, kind, payload }`) for LIVE node updates. */
+export function pushLiveEvent(ev) {
+  if (!ev || typeof ev !== 'object' || typeof ev.kind !== 'string') return;
+  set((s) => {
+    const next = [...s.liveEvents, ev];
+    return { liveEvents: next.length > LIVE_EVENTS_MAX ? next.slice(-LIVE_EVENTS_MAX) : next };
+  });
+}
+
+/**
+ * Subscribe to the companion's `/api/master/log/stream` SSE endpoint for real-time blackboard events
+ * (`agent.start`, `agent.done`, `agent.error`, `intent.*`, `drop.result`). Reconnects gently on drop.
+ */
+export function connectMasterLogStream() {
+  let stopped = false;
+  let controller = null;
+  let retryTimer = 0;
+
+  const open = async () => {
+    if (stopped) return;
+    controller = new AbortController();
+    try {
+      await streamSse(
+        `/api/master/log/stream${projectQuery()}`,
+        (name, data) => {
+          if (stopped) return;
+          if (name === 'log' && data && typeof data === 'object' && typeof data.kind === 'string') {
+            pushLiveEvent(data);
+          }
+        },
+        controller.signal,
+      );
+    } catch { /* aborted or transient disconnect */ }
+    if (!stopped) retryTimer = setTimeout(open, 1500);
+  };
+
+  void open();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(retryTimer);
+      try { if (controller) controller.abort(); } catch { /* closed */ }
+    },
+  };
+}
 
 // ── a plan an agent asked for (round R24, slice 2) ──────────────────────────────────────────────────────────────────────────
 
@@ -195,6 +243,6 @@ export function detach(kind, id) { set((s) => ({ attached: s.attached.filter((x)
 export function clearAttached() { set({ attached: [] }); }
 
 export {
-  ATTACH_OPEN, agentLines, agentRoom, agentUsed, callWord, composeMessage, openRequestOf, openable, parsePlus, planWords, receiptWords, sessionLines, sessionName,
-  sessionState, sessionWord, splitMessage, splitWords, toolCalls, toolKind,
+  ATTACH_OPEN, LIVE_NODES_MAX, LIVE_SPAWN_JITTER_MAX_MS, LIVE_SPAWN_JITTER_MIN_MS, agentLines, agentRoom, agentUsed, callWord, composeMessage, liveAgentState, liveStatusWord, openRequestOf, openable, organicClusterPlace, parsePlus, planWords, receiptWords, sessionLines, sessionName,
+  sessionState, sessionWord, spawnJitterMs, splitMessage, splitWords, toolCalls, toolKind,
 } from './master-words.js';

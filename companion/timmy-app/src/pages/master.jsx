@@ -42,7 +42,7 @@ import { whereOf } from '../models-parts.jsx';
 import { Page, Tool, useRequestsNotOk } from '../shell.jsx';
 import { activityOf, getState, goTo, newConversation, projectQuery, say, send, setDock, setLicense, stop, useApp } from '../store.js';
 import {
-  agentUsed, attach, clearAttached, composeMessage, detach, forgetRunLog, getMaster, loadSkill, note, openRequestOf, openSession, parsePlus, planWords,
+  agentUsed, attach, clearAttached, composeMessage, connectMasterLogStream, detach, forgetRunLog, getMaster, liveAgentState, loadSkill, note, openRequestOf, openSession, parsePlus, planWords,
   readRunLog, refreshMaster, sessionName, sessionWord, splitMessage, toolCalls, useMaster,
 } from '../master-store.js';
 import { Button, StateWord, clock } from '../ui.jsx';
@@ -52,7 +52,7 @@ import { DISPLAY_SHAPE, createDisplayUtil } from './display-node.jsx';
 import { OP_SHAPE, addOperationNode, createOpUtil, operations } from './op-node.jsx';
 import { DOCK_OPTIONS, DOCK_OVERLAYS, DOCK_OVERRIDES, DOCK_TOOLS, MasterDock, isOwn, watchBoard } from './master-dock.jsx';
 import {
-  MASTER_UTILS, SESSION_SHAPE, TOOL_SHAPE, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
+  LIVE_SHAPE, MASTER_UTILS, SESSION_SHAPE, TOOL_SHAPE, createLiveSpawnQueue, ensurePlanNode, ensureSessionNode, ensureTagNode, ensureToolNode,
   firstNodes, fitBoard, placeNear, planNodeOf, planNodes, removePlanNode, runOrders, sessionNodeOf, showNode, toolNodeOf,
 } from './master-nodes.jsx';
 import { BARK, LEAF } from '../master-limbs.js';
@@ -465,10 +465,13 @@ export default function MasterPage() {
   const dockWas = useRef(dockOpen);
   const inject = useMaster((s) => s.inject);
   const runlog = useMaster((s) => s.runlog);
+  const liveEvents = useMaster((s) => s.liveEvents);
   const wrap = useRef(null);
   const dismissed = useRef(new Set());
   /** the nodes the run added that a person took off the board: not put back while the page is open */
   const dismissedTools = useRef(new Set());
+  const dismissedLive = useRef(new Set());
+  const liveQueueRef = useRef(null);
   const notedPlans = useRef(new Set());
   const project = config && config.project;
   const built = !!(config && config.ok);
@@ -493,18 +496,20 @@ export default function MasterPage() {
     openBoard().then((d) => { if (!gone) setDesk(d); });
     return () => { gone = true; };
   }, [built, project && project.root]);
-  // the project's log, for the nodes' own panes and for the nodes the run adds: about once a second while the page is shown
+  // the project's log, for the nodes' own panes and for the nodes the run adds: about once a second while the page is shown,
+  // plus real-time SSE blackboard stream (/api/master/log/stream) for organic LIVE node spawning
   useEffect(() => {
     let stopped = false;
     let timer = 0;
     forgetRunLog();
+    const stream = connectMasterLogStream();
     const loop = async () => {
       if (stopped) return;
       if (document.visibilityState === 'visible') await readRunLog();
       if (!stopped) timer = setTimeout(loop, LOG_EVERY_MS);
     };
     loop();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => { stopped = true; clearTimeout(timer); stream.stop(); };
   }, [project && project.root]);
   // (round R24, slice 4) the orders on the board: the one that is the running turn learns how it ended, and when no turn
   // runs the one that has waited longest is sent as the next turn (pages/master-nodes.jsx: runOrders)
@@ -553,6 +558,19 @@ export default function MasterPage() {
     }
     if (added && calm()) fitBoard(editor);
   }, [editor, runlog]);
+  // … and lightweight LIVE agent nodes spawned organically (100–300ms staggered jitter, polar cluster, cap 50)
+  // from blackboard SSE + log events (`agent.start`, `intent.*`, `agent.done`, `agent.error`)
+  useEffect(() => {
+    if (!editor) return undefined;
+    const queue = createLiveSpawnQueue(editor);
+    liveQueueRef.current = queue;
+    return () => { queue.stop(); if (liveQueueRef.current === queue) liveQueueRef.current = null; };
+  }, [editor]);
+  useEffect(() => {
+    if (!editor || !liveQueueRef.current) return;
+    const live = liveAgentState(runlog || [], liveEvents || []);
+    if (live.length) liveQueueRef.current.sync(live, dismissedLive.current);
+  }, [editor, runlog, liveEvents]);
   // the turn this page runs asked for a session: the plan is read at once (the state is otherwise read every few seconds)
   const proposing = turn && Array.isArray(turn.tools) ? turn.tools.filter((x) => x.name === 'session_propose').map((x) => `${x.call}:${x.status}`).join(',') : '';
   useEffect(() => {
@@ -567,6 +585,7 @@ export default function MasterPage() {
       if (source !== 'user') return;
       if (shape.type === SESSION_SHAPE && shape.props.session) dismissed.current.add(shape.props.session);
       else if (shape.type === TOOL_SHAPE && shape.props.tool) dismissedTools.current.add(shape.props.tool);
+      else if (shape.type === LIVE_SHAPE && (shape.props.runId || shape.props.agentId)) dismissedLive.current.add(shape.props.runId || shape.props.agentId);
     });
   }, [editor]);
 
