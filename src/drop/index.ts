@@ -24,6 +24,18 @@ import {
   type MasterLogPoster,
   type OpenHandsPredictor,
 } from '../taskforge/intent.js';
+import { logger } from '../utils/logger.js';
+import {
+  DropRateLimiter,
+  isChecksumCompanion,
+  lockInboxPermissions,
+  toRateLimiter,
+  verifyPayloadChecksum,
+  type ChecksumOptions,
+  type ChecksumVerdict,
+  type DropRateLimitConfig,
+  type DropRejection,
+} from './security.js';
 
 // CONTROL PLANE (ORDER control-plane-k3e7) — HOT-DROP. ~/timmy/drop/<lane>/ is
 // a watched inbox; folder name = lane; .rules.cue per folder maps glob -> plan
@@ -141,7 +153,11 @@ const TOOLS: Record<string, { id: 'roboflow' | 'sceneforge' | 'defold'; label: s
 };
 
 /** What became of the work a drop's rule or folder-convention handler took. */
-export type DropStatus = 'unrouted' | 'not_configured' | 'not_started' | 'spawned' | 'spawn_failed' | 'intent_done' | 'intent_failed';
+export type DropStatus = 'unrouted' | 'not_configured' | 'not_started' | 'spawned' | 'spawn_failed' | 'intent_done' | 'intent_failed'
+  /** Security hardening (./security.ts): silently skipped by the per-agent rate limiter. */
+  | 'rate_limited'
+  /** Security hardening (./security.ts): payload SHA-256 failed pre-spawn verification; no agent was spawned. */
+  | 'checksum_mismatch';
 
 export interface SpawnedInboxAgentContext {
   readonly agentId: string;
@@ -189,6 +205,75 @@ export interface DropRuntimeOptions {
   openhandsCli?: string;
   /** Optional custom predictor for `.intent` drops. */
   predictor?: OpenHandsPredictor;
+  /**
+   * Per-agent drop rate limit for `inbox-<agentId>` drops. A DropRateLimiter instance (shared state), a config, or
+   * false to disable. Unset: the process-wide limiter from TIMMY_DROP_RATE_MAX (default 30) per
+   * TIMMY_DROP_RATE_WINDOW_MS (default 60000) with TIMMY_DROP_RATE_COOLDOWN_MS cooldown (default = window).
+   * Excess drops are skipped silently: no agent.start, no bus event, no throw.
+   */
+  rateLimit?: DropRateLimiter | DropRateLimitConfig | false;
+  /** Pre-spawn payload SHA-256 verification (sidecar `<file>.sha256`, SHA256SUMS manifest, explicit map, TOCTOU re-hash). */
+  checksum?: ChecksumOptions;
+  /** Called for every refused inbox drop (rate-limited or checksum mismatch), for audit hooks. */
+  onRejection?: (rejection: DropRejection) => void;
+}
+
+/** Rate-limit gate: a silent, side-effect-free skip result when the agent is over its threshold, else null. */
+function rateLimitedResult(file: string, agentId: string, opts: DropRuntimeOptions): DropResult | null {
+  const limiter = toRateLimiter(opts.rateLimit);
+  if (!limiter) return null;
+  const d = limiter.check(agentId);
+  if (d.allowed) return null;
+  const lane = basename(dirname(file));
+  const at = `${lane}/${basename(file)}`;
+  const why = `rate limited: agent ${agentId} is over ${limiter.max} drops per ${limiter.windowMs} ms; retry in ${d.retryAfterMs} ms`;
+  try { opts.onRejection?.({ kind: 'rate_limited', agentId, path: file, at, reason: why, retryAfterMs: d.retryAfterMs }); } catch { /* audit hooks never break the watcher */ }
+  return {
+    lane, file, sha: '', template: `inbox-agent:${agentId}`, status: 'rate_limited', rule: '*', why, armed: false,
+    receipts: { intake: '', result: '' }, agentId,
+  };
+}
+
+/**
+ * Checksum refusal: seals a failed drop.result receipt (error_class checksum_mismatch), publishes `drop.rejected`
+ * on the bus (which the companion broadcasts on the master log SSE stream) and writes a structured warn log line.
+ * Returns the result and the bus event; the caller posts the event to /api/master/log.
+ */
+function recordChecksumRejection(
+  file: string, agentId: string, runId: string, passportId: string, verdict: ChecksumVerdict,
+  opts: DropRuntimeOptions, target: { receiptDir: string | undefined; projectId?: string; broadcastRoot?: string },
+  intakeHash: string,
+): { result: DropResult; ev: BusEvent } {
+  const lane = basename(dirname(file));
+  const at = `${lane}/${basename(file)}`;
+  const reason = verdict.reason ?? 'checksum mismatch';
+  const rejection: DropRejection = {
+    kind: 'checksum_mismatch', agentId, runId, path: file, at, reason,
+    intakeSha: verdict.intakeSha, actualSha: verdict.actualSha, expectedSha: verdict.expectedSha, source: verdict.source,
+  };
+  const result = appendReceipt('runs', {
+    kind: 'run', subject: `drop.rejected ${at}`, policy: 'auto', status: 'failed', error_class: 'checksum_mismatch',
+    ...(target.projectId ? { project_id: target.projectId } : {}),
+    lane, agent_id: agentId, passport_id: passportId, sha: verdict.intakeSha, actual_sha: verdict.actualSha,
+    expected_sha: verdict.expectedSha ?? null, checksum_source: verdict.source ?? null, reason, spans: [], artifacts: [],
+  } as unknown as Parameters<typeof appendReceipt>[1], target.receiptDir);
+  const ev = publish('drop.rejected', {
+    lane, agentId, runId, path: at, sha: verdict.intakeSha, actualSha: verdict.actualSha, expectedSha: verdict.expectedSha ?? null,
+    source: verdict.source ?? null, status: 'checksum_mismatch', reason, passportId, receipt: result.hash,
+    words: `refused to spawn ${agentId}: ${reason}`,
+    ...(target.projectId ? { project_id: target.projectId } : {}),
+  }, target.receiptDir);
+  if (opts.onEvent) opts.onEvent(ev, target.broadcastRoot);
+  logger.warn('[drop] checksum rejection', JSON.stringify(rejection));
+  try { opts.onRejection?.(rejection); } catch { /* audit hooks never break the watcher */ }
+  return {
+    ev,
+    result: {
+      lane, file, sha: verdict.intakeSha, template: `inbox-agent:${agentId}`, status: 'checksum_mismatch', rule: '*',
+      why: `refused to spawn ${agentId}: ${reason}`, armed: false, receipts: { intake: intakeHash, result: result.hash },
+      agentId, runId, passportId,
+    },
+  };
 }
 
 export interface DropResult {
@@ -237,6 +322,8 @@ export async function processInboxDropAsync(
   const projectTag = target.projectId;
   const broadcastRoot = target.broadcastRoot;
   const env = opts.env ?? process.env;
+  const limited = rateLimitedResult(file, agentId, opts);
+  if (limited) return limited;
   const lane = basename(dirname(file));
   const name = basename(file);
   const at = `${lane}/${name}`;
@@ -273,6 +360,15 @@ export async function processInboxDropAsync(
   } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
 
   await emit('drop.intake', { lane, agentId, runId, path: at, sha, passportId: passport.passportId });
+
+  // Pre-spawn integrity: re-hash (catches tampering since intake) and check any declared checksum.
+  const verdict = verifyPayloadChecksum(file, sha, opts.checksum);
+  if (!verdict.ok) {
+    const { result: refused, ev } = recordChecksumRejection(file, agentId, runId, passport.passportId, verdict, opts, target, intake.hash);
+    await postToMasterLog(ev, opts.masterLog);
+    return refused;
+  }
+
   await emit('agent.start', {
     agentId,
     runId,
@@ -425,6 +521,8 @@ export function processInboxDrop(
   const projectTag = target.projectId;
   const broadcastRoot = target.broadcastRoot;
   const env = opts.env ?? process.env;
+  const limited = rateLimitedResult(file, agentId, opts);
+  if (limited) return limited;
   const lane = basename(dirname(file));
   const name = basename(file);
   const at = `${lane}/${name}`;
@@ -459,6 +557,14 @@ export function processInboxDrop(
   } as unknown as Parameters<typeof appendReceipt>[1], receiptDir);
 
   emitSync('drop.intake', { lane, agentId, runId, path: at, sha, passportId: passport.passportId });
+
+  const verdict = verifyPayloadChecksum(file, sha, opts.checksum);
+  if (!verdict.ok) {
+    const { result: refused, ev } = recordChecksumRejection(file, agentId, runId, passport.passportId, verdict, opts, target, intake.hash);
+    if (opts.masterLog) void postToMasterLog(ev, opts.masterLog);
+    return refused;
+  }
+
   emitSync('agent.start', {
     agentId,
     runId,
@@ -638,6 +744,7 @@ export function dropInPlace(file: string, dir?: string, opts?: DropRuntimeOption
   if (!sameFolder(dirname(dirname(file)), root)) return refuse('not in a lane folder of the drop folder');
   try { accessSync(file, constants.R_OK); } catch (err) { return refuse(cannotRead(err)); }
   const isInbox = parseInboxAgentFolder(lane) !== null;
+  if (isInbox && isChecksumCompanion(name)) return refuse('a checksum sidecar or manifest: it travels with its payload and is not a drop');
   if (!isInbox && !matchRule(lane, file, root)) return refuse(`no rule in the ${lane} lane takes ${name}`);
   try { return { ok: true, result: processDrop(file, dir, opts) }; } catch (err) {
     return refuse(`could not be processed (${(err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.message : String(err))})`);
@@ -648,6 +755,11 @@ export interface DropWatcherOptions extends DropRuntimeOptions {
   settleMs?: number;
   /** Also ensure `intents/` exists under the drop root when starting the watcher. */
   ensureIntentsDir?: boolean;
+  /**
+   * Lock the drop root and every inbox folder to 0700 (files 0600) at start and whenever a new inbox folder appears,
+   * so only the watcher's OS user can read drops (see setupWatcherIsolation in ./security.ts).
+   */
+  lockInboxes?: boolean;
 }
 
 /**
@@ -666,6 +778,22 @@ export function startDropWatcher(
     mkdirSync(join(root, INTENTS_FOLDER), { recursive: true });
   }
   const settleMs = opts.settleMs ?? 300;
+  // One limiter per watcher (unless the caller shares one), so per-agent counts survive across scans.
+  const limiter = opts.rateLimit === undefined ? new DropRateLimiter() : toRateLimiter(opts.rateLimit);
+  const runOpts: DropWatcherOptions = { ...opts, rateLimit: limiter ?? false };
+  const locked = new Set<string>();
+  const lockIfAsked = (): void => {
+    if (!opts.lockInboxes) return;
+    try {
+      const folders = [root, ...inboxFolders(root).map((n) => join(root, n))];
+      if (folders.every((f) => locked.has(f))) return;
+      lockInboxPermissions(root);
+      for (const f of folders) locked.add(f);
+    } catch (err) {
+      logger.warn('[drop] could not lock inbox permissions', err instanceof Error ? err.message : String(err));
+    }
+  };
+  lockIfAsked();
   const handed = new Map<string, string>(); // file -> the size:mtime it was handed on at
   const seen = new Map<string, { sig: string; since: number }>(); // file -> its size:mtime, unchanged since `since`
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -674,6 +802,7 @@ export function startDropWatcher(
 
   const scan = () => {
     if (stopped) return;
+    lockIfAsked();
     let wait = Infinity;
     const folders = new Set<string>([...laneNames(root), ...inboxFolders(root)]);
     const intentsDir = join(root, INTENTS_FOLDER);
@@ -686,6 +815,7 @@ export function startDropWatcher(
       for (const f of readFileSyncDir(d)) {
         if (f.startsWith('.')) continue;
         if (isIntents && !f.toLowerCase().endsWith('.intent')) continue;
+        if (inboxAgent && isChecksumCompanion(f)) continue; // a sidecar/manifest rides along with its payload
         const p = join(d, f);
         let st;
         try { st = lstatSync(p); } catch { continue; }
@@ -754,13 +884,13 @@ export function startDropWatcher(
           if (st.isSymbolicLink()) { cb({ ok: false, file: p, reason: 'a symbolic link: a lane folder takes the file itself' }); continue; }
           if (!st.isFile()) { cb({ ok: false, file: p, reason: 'not a regular file' }); continue; }
           try { accessSync(p, constants.R_OK); } catch (err) { cb({ ok: false, file: p, reason: cannotRead(err) }); continue; }
-          void processInboxDropAsync(p, inboxAgent, dir, opts)
+          void processInboxDropAsync(p, inboxAgent, dir, runOpts)
             .then((result) => { if (!stopped) cb({ ok: true, result }); })
             .catch((err) => { if (!stopped) cb({ ok: false, file: p, reason: err instanceof Error ? err.message : String(err) }); });
           continue;
         }
 
-        cb(dropInPlace(p, dir, opts));
+        cb(dropInPlace(p, dir, runOpts));
       }
     }
     if (wait !== Infinity) later(wait);

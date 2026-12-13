@@ -15,10 +15,12 @@
  * fleet/harness-menu.mjs): the warroom-v2-c4m8 listing, which read the word "drop" as the project name.
  */
 import { accessSync, constants, copyFileSync, lstatSync, readdirSync, realpathSync, statSync, type Stats } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { privatePath, readActiveProject, sameFolder } from '../project/index.js';
 import { cannotRead, dropInPlace, dropRoot, ensureDropLanes, laneNames, laneRules, matchRule, outRoot, parseInboxAgentFolder, type DropResult } from './index.js';
+import { startDropWatcher } from './index.js';
+import { checkInboxPermissions, DEFAULT_BROKER_USER, DEFAULT_WATCHER_USER, lockInboxPermissions, setupWatcherIsolation } from './security.js';
 
 export interface DropCliOptions { json?: boolean; cwd?: string; out?: (line: string) => void; err?: (line: string) => void }
 
@@ -71,6 +73,9 @@ function usage(): string {
   return [
     'Usage: timmy drop <file|folder>… [--lane <lane>] [--json]',
     '       timmy drop --list [project] [--json]',
+    '       timmy drop setup-isolation [--dry-run] [--user <name>] [--broker-user <name>] [--out-dir <dir>] [--platform darwin|linux] [--json]',
+    '       timmy drop check-inbox [--json]',
+    '       timmy drop watch [--lock-inbox]',
     '',
     `Copies each file into its lane's folder in ${tilde(dropRoot())} (never moves it) and hands it to the drop`,
     `processor: a drop.intake receipt, the rule that takes it, a board in ${tilde(outRoot())}/<lane>/ and a`,
@@ -93,6 +98,9 @@ const lanesLine = (): string => laneNames().map((l) => `${l} ${laneRules(l).map(
 export async function dropMain(argv: string[], opts: DropCliOptions = {}): Promise<number> {
   const out = opts.out ?? ((line: string) => { process.stdout.write(`${line}\n`); });
   const err = opts.err ?? ((line: string) => { process.stderr.write(`${line}\n`); });
+  if (argv[0] === 'setup-isolation') return setupIsolationMain(argv.slice(1), opts, out, err);
+  if (argv[0] === 'check-inbox') return checkInboxMain(argv.slice(1), opts, out);
+  if (argv[0] === 'watch') return watchMain(argv.slice(1), out, err);
   const cwd = opts.cwd ?? process.cwd();
   let lane: string | undefined;
   let list = false;
@@ -280,5 +288,82 @@ async function listShelves(names: string[], json: boolean, out: (l: string) => v
   if (json) out(JSON.stringify({ v: 1, count: rows.length, rows }, null, 1));
   else if (!rows.length) out(want !== undefined ? `No files in ${want}'s drop/ folder (${tilde(join(root, want, 'drop'))}).` : `No files in any project's drop/ folder in ${tilde(root)}.`);
   else for (const r of rows) out(`${r.project.padEnd(14)} ${String(r.bytes).padStart(9)}  ${r.file}`);
+  return 0;
+}
+
+/** Value of --flag <v> / --flag=<v>. */
+function flag(argv: string[], name: string): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === name) return argv[i + 1];
+    if (argv[i].startsWith(name + '=')) return argv[i].slice(name.length + 1);
+  }
+  return undefined;
+}
+
+/**
+ * `timmy drop setup-isolation`: generates the low-privilege watcher setup (dedicated OS user, launchd/systemd unit,
+ * wrapper, root script) and locks the inbox folders this user owns to 0700. It never runs sudo or creates users:
+ * the root steps are written to setup-watcher-user.sh for review. --dry-run writes and changes nothing.
+ */
+async function setupIsolationMain(argv: string[], opts: DropCliOptions, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  const dryRun = argv.includes('--dry-run');
+  const platform = flag(argv, '--platform') as NodeJS.Platform | undefined;
+  const cwd = opts.cwd ?? process.cwd();
+  const outDirFlag = flag(argv, '--out-dir');
+  let res;
+  try {
+    res = setupWatcherIsolation({
+      dryRun,
+      watcherUser: flag(argv, '--user') ?? process.env.TIMMY_WATCHER_USER ?? DEFAULT_WATCHER_USER,
+      brokerUser: flag(argv, '--broker-user') ?? process.env.TIMMY_BROKER_USER ?? DEFAULT_BROKER_USER,
+      dropRoot: flag(argv, '--drop-root') ?? dropRoot(),
+      outRoot: outRoot(),
+      outDir: outDirFlag ? resolve(cwd, outDirFlag) : join(cwd, '.timmy', 'watcher-isolation'),
+      platform,
+    });
+  } catch (e) { err('setup-isolation refused: ' + (e instanceof Error ? e.message : String(e))); return 2; }
+  const lock = lockInboxPermissions(res.dropRoot, { dryRun, create: true });
+  if (opts.json || argv.includes('--json')) {
+    out(JSON.stringify({ v: 1, dry_run: dryRun, watcher_user: res.watcherUser, broker_user: res.brokerUser, platform: res.platform, drop_root: res.dropRoot, root_commands: res.rootCommands, files: Object.keys(res.files), written: res.written, inbox_locked: lock.changed, inbox_skipped: lock.skipped, notes: res.notes }, null, 1));
+    return 0;
+  }
+  out((dryRun ? 'Dry run: nothing written or changed.' : 'Watcher isolation files written.') + ' Watcher user ' + res.watcherUser + ', broker user ' + res.brokerUser + ' (' + res.platform + ').');
+  for (const f of Object.keys(res.files)) out('  ' + (dryRun ? 'would write ' : 'wrote ') + tilde(f));
+  out('  inbox permissions: ' + (lock.changed.length ? (dryRun ? 'would lock ' : 'locked ') + lock.changed.length + ' path(s) to 0700/0600' : 'already owner-only'));
+  out('Root steps (review, then run setup-watcher-user.sh with sudo; nothing here was run):');
+  for (const c of res.rootCommands) out('  ' + c);
+  for (const n of res.notes) out(n);
+  return 0;
+}
+
+/** `timmy drop check-inbox`: exit 0 when the drop root and inbox folders are owner-only and owned by this user. */
+async function checkInboxMain(argv: string[], opts: DropCliOptions, out: (l: string) => void): Promise<number> {
+  const rep = checkInboxPermissions(dropRoot());
+  if (opts.json || argv.includes('--json')) out(JSON.stringify({ v: 1, ...rep }, null, 1));
+  else if (rep.ok) out('Inbox permissions locked (' + rep.checked.length + ' folder(s) owner-only).');
+  else for (const i of rep.issues) out('  ' + tilde(i.path) + ' ' + i.mode + ': ' + i.problem);
+  return rep.ok ? 0 : 1;
+}
+
+/** `timmy drop watch`: the standalone watcher the isolation wrapper launches. Refuses to run as root. */
+async function watchMain(argv: string[], out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) { err('refusing to run the drop watcher as root; use setup-isolation'); return 2; }
+  const want = process.env.TIMMY_WATCHER_USER;
+  let me = '';
+  try { me = userInfo().username; } catch { me = ''; }
+  if (want && me && want !== me) { err('drop watcher must run as ' + want + ' (is ' + me + ')'); return 2; }
+  const lock = argv.includes('--lock-inbox');
+  const w = startDropWatcher((o) => {
+    if (o.ok) { if (o.result.status !== 'rate_limited') out(o.result.lane + '/' + basename(o.result.file) + ': ' + o.result.status + ' — ' + o.result.why); }
+    else out('not processed ' + tilde(o.file) + ': ' + o.reason);
+  }, undefined, { ensureIntentsDir: true, lockInboxes: lock });
+  const rep = checkInboxPermissions(w.root);
+  if (!rep.ok) for (const i of rep.issues) err('warning: ' + tilde(i.path) + ' ' + i.mode + ': ' + i.problem);
+  out('Watching ' + tilde(w.root) + (lock ? ' (inbox folders locked owner-only)' : '') + '. Ctrl-C stops.');
+  await new Promise<void>((done) => {
+    const stop = (): void => { w.stop(); done(); };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
   return 0;
 }

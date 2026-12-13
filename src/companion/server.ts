@@ -270,6 +270,14 @@ export interface CompanionOptions {
     onOutcome?: (outcome: DropOutcome) => void;
     onIntentOutcome?: (outcome: IntentDropOutcome) => void;
     spawnAgent?: DropRuntimeOptions['spawnAgent'];
+    /** Per-agent drop rate limit (default: env TIMMY_DROP_RATE_* / 30 per 60 s); false disables. */
+    rateLimit?: DropRuntimeOptions['rateLimit'];
+    /** Pre-spawn payload SHA-256 verification options. */
+    checksum?: DropRuntimeOptions['checksum'];
+    /** Audit hook for refused (rate-limited / checksum-mismatch) inbox drops. */
+    onRejection?: DropRuntimeOptions['onRejection'];
+    /** Lock the drop root + inbox folders to owner-only (0700) while watching. */
+    lockInboxes?: boolean;
     openhandsUrl?: string;
     openhandsCli?: string;
     predictor?: OpenHandsPredictor;
@@ -1275,6 +1283,10 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
           },
           onIntentOutcome: dropCfg.onIntentOutcome,
           spawnAgent: dropCfg.spawnAgent,
+          rateLimit: dropCfg.rateLimit,
+          checksum: dropCfg.checksum,
+          onRejection: dropCfg.onRejection,
+          lockInboxes: dropCfg.lockInboxes ?? (chatEnv().TIMMY_DROP_LOCK_INBOX === '1'),
           openhandsUrl: dropCfg.openhandsUrl,
           openhandsCli: dropCfg.openhandsCli,
           predictor: dropCfg.predictor,
