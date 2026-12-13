@@ -38,7 +38,7 @@ Timmy is evolving toward a unified **spatial-aware, multi-engine creative swarm*
 flowchart TB
   subgraph Truth["Single Source of Truth & Governance"]
     INT[".intent Files<br/>intents/*.intent.cue / .ncl<br/>(Planned · cue vet / nickel typecheck)"]
-    RCP[".timmy/receipts/runs.jsonl<br/>Hash-Chained Receipts<br/>(Existing)"]
+    RCP[".timmy/receipts/runs.jsonl<br/>Mixed Stream: Hash-Chained Receipts + Bus Events<br/>(Existing)"]
   end
 
   subgraph ControlPlane["Visual Control Plane (companion/timmy-app · timmy-next)"]
@@ -107,10 +107,10 @@ flowchart TB
 
 ### Epistemic & Provenance Discipline (`AGENTS.md §4`, `DOCTRINE.md §15`)
 
-Every spatial artifact emitted by VoxVision inherits strict typed separation already enforced in `src/vox/record.ts` and `lanes/geo/voxel_score.py`:
+Currently, `src/vox/record.ts` records metric tiers (`computed`, `native`, `declared`, `model`) and `src/vox/preview.ts` maps non-model tiers to `measured` via `provenanceOf`, while neither `VoxMetric` nor `lanes/geo/voxel_score.py` enforces provenance/evidence fields on every emitted artifact. Under this design, every spatial artifact and derivation emitted by the upgraded VoxVision pipeline will **enforce** strict typed separation:
 
-- **Provenance tags** (`measured` | `reconstructed:scale?` | `generated`) and **evidence states** (`declared` | `constructed` | `checked` | `inferred` | `stale`) are inherited by derivation and never upgraded by a model's opinion.
-- **Unknown space is never empty space.** Unobserved or occluded voxels remain explicitly typed as `unknown`, never silently collapsed into free space or solid occupancy.
+- **Enforced provenance & evidence tags:** Every emitted artifact and derivation MUST carry explicit provenance (`measured` | `reconstructed:scale?` | `generated`) and evidence state (`declared` | `constructed` | `checked` | `inferred` | `stale`), preserving `declared`, `native`, `reconstructed:scale?`, and `generated` distinctions without collapsing them. Tags are inherited by derivation and never upgraded by a model's opinion.
+- **Unknown space is never empty space (with scorer mask):** Unobserved or occluded voxels remain explicitly typed as `unknown`, never silently collapsed into free space or solid occupancy. Because the existing `lanes/geo/voxel_score.py` derives occupied keys from point clouds without an unknown-space mask (which would score occluded regions as empty misses on partial scans), the planned VoxVision scorer extension adds an explicit known/unknown occupancy mask and excludes `unknown` cells from occupancy precision/recall/IoU comparisons.
 - **Typed separation:** Geometry, solid fill, occupancy probability, opacity, mass density, and physical measurements remain distinct fields. Depth-model outputs stay `reconstructed:scale?` + `inferred` until calibrated against a known baseline or verified native CAD frame (`voxel_score.py` enforces `metric: false` and exit code `2` whenever similarity fitting `--fit` is applied).
 
 ### Adaptive Voxelization Architecture
@@ -157,8 +157,8 @@ Uniform dense voxel grids at `512³` waste >95% of compute and memory on empty a
 Timmy already uses CUE (`cue vet`) as its contract validator for swarms (`lanes/swarm/schemas/swarm.cue`), sessions (`src/session/session.cue`), and engine templates (`lanes/engines/schemas/engine-workflow.cue`; `decisions.md D3`). Extending this pattern to declarative **`.intent` files** gives human operators, Predictor/Verifier agents, and 3D engines a single, versioned contract.
 
 - **Location:** Dropped into `intents/<scene_id>.intent.cue` (or `.intent.ncl` for Nickel contracts).
-- **Pre-flight validation:** Every run prospectively runs `cue vet -c schemas/intent.cue intents/<scene_id>.intent.cue` (or `nickel typecheck intents/<scene_id>.intent.ncl`) before any slot is claimed or any engine process spawns.
-- **Immutability:** The `.intent` file's SHA-256 hash is pinned into the blackboard state, every `claim_slot` lease, and every sealed receipt—preventing silent threshold fitting (`DOCTRINE §12`).
+- **Pre-flight validation & bootstrap slot:** Every run prospectively runs `cue vet -c schemas/intent.cue intents/<scene_id>.intent.cue` (or `nickel typecheck intents/<scene_id>.intent.ncl`) before any slot is claimed or any engine process spawns. Passing validation initializes and marks the root `scene_intent` slot as `verified` on the blackboard so downstream workers can satisfy their `consumes` prerequisite.
+- **Byte identity vs. threshold freezing:** Pinning the `.intent` file's SHA-256 hash into the blackboard state, every `claim_slot` lease, and every sealed receipt commits to the exact contract bytes so thresholds cannot drift mid-run (`AGENTS.md §4`). Preventing threshold fitting (`DOCTRINE §12`) additionally requires that acceptance thresholds be independently controlled and frozen prospectively before execution—a byte hash alone cannot prove thresholds were not fitted prior to pinning.
 - **CUE open-list note (`decisions.md D8`):** Aggregate counts and budget sums are supplied by the loader and cross-checked by CUE rather than computed over open lists at definition time.
 
 ### Illustrative `.intent` Schema Instance (`intents/courtyard-01.intent.cue`)
@@ -185,22 +185,30 @@ scene: #SceneIntent & {
 		max_collision_overlaps:  0
 		watertight_hero_meshes:  true
 	}
+	// Reference-based voxel metrics (lanes/geo/voxel_score.py) require an explicit, hash-pinned
+	// truth mesh/cloud; omit reference_truth to skip reference-relative F1/Chamfer checks.
+	reference_truth?: {
+		slot:   "truth_ref"
+		path:   "refs/courtyard-01-truth.ply"
+		sha256: string & =~"^[0-9a-f]{64}$"
+	}
 	acceptance: {
 		voxel_resolution_m:     0.10
-		min_voxel_f1:           0.88
+		min_voxel_f1:           0.88 // conditional on reference_truth being supplied
 		fscore_tau_m:           0.05
-		min_fscore:             0.90
+		min_fscore:             0.90 // conditional on reference_truth being supplied
 		max_grid_sensitivity:   0.10 // lanes/geo/voxel_score.py 8-phase band
 	}
 	budgets: {
-		max_usd:             2.50
+		max_usd:             2.50 // enforced via atomic per-claim spend reservations in SQLite
 		max_wall_ms:         600_000
 		max_recode_loops:    4
 	}
 	slots: {
-		terrain_mesh: {engine: "houdini", gate: "approved_to_run"}
-		prop_kit:     {engine: "fab",     gate: "approved_to_run"}
-		final_level:  {engine: "unreal",  gate: "approved_to_run"}
+		scene_intent: {engine: "validator", gate: "auto"} // bootstrap slot verified by cue vet / nickel typecheck
+		terrain_mesh: {engine: "houdini",   gate: "approved_to_run"}
+		prop_kit:     {engine: "fab",       gate: "approved_to_run"}
+		final_level:  {engine: "unreal",    gate: "approved_to_run"}
 	}
 }
 ```
@@ -227,7 +235,7 @@ Today, `workers/openhands/timmy_openhands.py` (with `src/code-agents/openhands.t
    - **Recode Loop:** If `PreToolUse` or the Critic flags a violation, the Verifier posts structured failure reasons back to the Predictor and loops up to `budgets.max_recode_loops`—fixing geometric and parameter bugs in seconds of text/code compute before touching Houdini or Unreal.
 
 3. **Executor Agents (Engine Dispatch & Native Readback)**
-   - Only after the Verifier passes **and** any operator `gate: approved_to_run` is cleared (e.g., pressing **Open** on the Master board or minting `timmy approve <planHash>`) do Executor agents invoke Houdini (`hython`), FAB, or Unreal (`UnrealEditor-Cmd`).
+   - Only after the Verifier passes **and** any operator `gate: approved_to_run` carries an operator-minted approval token bound to the engine slot plan hash (`timmy approve <planHash>` or the planned Master engine-gate approval action) do Executor agents invoke Houdini (`hython`), FAB, or Unreal (`UnrealEditor-Cmd`).
    - Every native output undergoes independent second-pass readback (`workers/unreal/unreal_readback.py`, Houdini `.asset.json`, OCP STEP readback, `lanes/geo/voxel_score.py`).
 
 4. **Post-Run Hypothesis Audit (Immutable Event Log & Conversation Forking)**
@@ -241,14 +249,14 @@ Today, `workers/openhands/timmy_openhands.py` (with `src/code-agents/openhands.t
 
 ### Stigmergic Coordination via the 4-Tool FastMCP Blackboard
 
-Instead of a single monolithic orchestrator holding locks and full context for every engine, specialist agents coordinate **stigmergically** by reading and mutating shared state on a lightweight **FastMCP Blackboard** paired with hot-drop folders under `artifacts/<scene_id>/<slot>/`:
+Instead of a single monolithic orchestrator holding locks and full context for every engine, specialist agents coordinate **stigmergically** by reading and mutating shared state on a lightweight **FastMCP Blackboard** backed by SQLite + immutable versioned hot-drop folders under `artifacts/<scene_id>/<slot>/rev-<n>/`:
 
-| Blackboard Tool | Purpose | Receipt / Concurrency Contract |
+| Blackboard Tool | Purpose | Concurrency, Durability & Receipt Contract |
 |---|---|---|
-| `read_state(scene_id)` | Returns `.intent` hash, all slot states (`unclaimed \| claimed \| published \| verified \| failed`), active leases, and recent deltas. | Read-only; deterministic snapshot revision ID. |
-| `claim_slot(scene_id, slot, agent_id, lease_s)` | Atomically acquires a bounded lease on a slot **only if** all `consumes` upstream slots are `verified` and any `gate: approved_to_run` has an operator-minted approval token. | CAS/SQLite transaction; prevents double-work; expired leases return to `unclaimed`. |
-| `publish_artifact(scene_id, slot, files[], manifest)` | Moves staged outputs into `artifacts/<scene_id>/<slot>/`, verifies SHA-256 of every file, records provenance/evidence tags (`DOCTRINE §15`), and marks slot `published`. | Appends hash-chained receipt (`appendReceipt`); triggers VoxVision/readback verification. |
-| `post_delta(scene_id, slot, kind, payload)` | Publishes structured change deltas, verifier failures, or spatial drift alerts (`collision`, `polycount_exceeded`, `scale_ambiguous`). | Append-only delta log; wakes subscribing workers & updates Master board. |
+| `read_state(scene_id)` | Returns `.intent` hash, all slot states (`unclaimed \| claimed \| published \| verified \| stale \| failed`), active leases, versioned artifact revisions, reserved/spent USD, and recent deltas. | Read-only; returns deterministic SQLite snapshot revision ID. |
+| `claim_slot(scene_id, slot, agent_id, lease_s, est_usd, approval_token?)` | Atomically acquires a bounded lease **only if** all `consumes` upstream slots are `verified`, remaining unreserved scene budget covers `est_usd`, and any `gate: approved_to_run` carries a valid operator-minted approval token bound to `(scene_id, slot, intent_sha256, plan_hash)`. | Single SQLite CAS transaction: mints a monotonic fencing token `(lease_token, lease_generation)`, pins immutable upstream `(slot, rev, manifest_sha256)` references, and atomically reserves `est_usd` from `budgets.max_usd` (reconciled on release/publish). Expired leases return to `unclaimed` and release unused reservation. |
+| `publish_artifact(scene_id, slot, lease_token, idempotency_key, files[], manifest)` | Publishes outputs into an immutable revision directory `artifacts/<scene_id>/<slot>/rev-<n>/`, verifies SHA-256 of every file, records per-artifact provenance/evidence tags (`DOCTRINE §15`) and pinned upstream input hashes, and enqueues verification. | **Fenced & idempotent:** Rejects stale/expired `lease_token`; replays the stored response on duplicate `idempotency_key`. **Durable 2-phase commit:** (1) write immutable `rev-<n>/` bytes + verify hashes, (2) commit SQLite state (`state='published'`, `receipt_pending=true`, durable verification queue row, reconciled spend), (3) append hash-chained receipt via `appendReceipt` and clear `receipt_pending`. Startup recovery reconciles any `receipt_pending` rows or unreferenced staging dirs and resumes pending verification jobs until each published revision reaches terminal `verified` or `failed`. |
+| `post_delta(scene_id, slot, rev, idempotency_key, kind, payload)` | Publishes structured change deltas, verifier failures, or spatial drift alerts (`collision`, `polycount_exceeded`, `scale_ambiguous`). | **Idempotent & cascading:** Replays original result on duplicate `idempotency_key`. When a delta disputes a `published` or `verified` revision, SQLite atomically marks that slot `stale`/`invalidated` and cascades `stale` invalidation to all downstream slots whose pinned `consumes` manifest references that revision, blocking consumption until re-verified. |
 
 ### Code Mode MCP (`search` + `execute`)
 
@@ -276,14 +284,15 @@ schema: timmy.upmd-slot/1
 slot: terrain_mesh
 engine: houdini
 consumes:
-  - slot: scene_intent
+  - slot: scene_intent # bootstrap slot verified by cue vet / nickel typecheck
     format: cue
 produces:
   - slot: terrain_mesh
-    path: artifacts/{scene_id}/terrain_mesh/
-    formats: [usd, bgeo.sc, asset.json]
-    provenance: generated
-    evidence: constructed
+    path: artifacts/{scene_id}/terrain_mesh/rev-{rev}/
+    artifacts:
+      - {format: usd,        provenance: generated, evidence: constructed}
+      - {format: bgeo.sc,    provenance: generated, evidence: constructed}
+      - {format: asset.json, provenance: measured,  evidence: constructed}
 tool_namespaces:
   - blackboard
   - houdini.sop
@@ -307,10 +316,11 @@ consumes:
     format: usd
 produces:
   - slot: prop_kit
-    path: artifacts/{scene_id}/prop_kit/
-    formats: [usd, glb, kit.manifest.json]
-    provenance: declared
-    evidence: constructed
+    path: artifacts/{scene_id}/prop_kit/rev-{rev}/
+    artifacts:
+      - {format: usd,               provenance: generated, evidence: declared}
+      - {format: glb,               provenance: generated, evidence: declared}
+      - {format: kit.manifest.json, provenance: measured,  evidence: declared}
 tool_namespaces:
   - blackboard
   - fab.catalog
@@ -336,10 +346,11 @@ consumes:
     format: usd
 produces:
   - slot: final_level
-    path: artifacts/{scene_id}/final_level/
-    formats: [umap, readback.json, render.png]
-    provenance: measured
-    evidence: checked
+    path: artifacts/{scene_id}/final_level/rev-{rev}/
+    artifacts:
+      - {format: umap,          provenance: generated, evidence: constructed}
+      - {format: render.png,    provenance: generated, evidence: constructed}
+      - {format: readback.json, provenance: measured,  evidence: checked}
 tool_namespaces:
   - blackboard
   - unreal.level
@@ -350,7 +361,7 @@ gate: approved_to_run
 ---
 ```
 
-> **Gate semantics:** `gate: approved_to_run` maps directly to Timmy's existing operator authority boundary—either a Master board `ASKED` node **Open** press (`POST /api/master/plans/:hash/open`) or a CLI `timmy approve <planHash>` token. Models cannot self-approve (`AGENTS.md §7`).
+> **Gate semantics:** `gate: approved_to_run` requires an operator-minted approval token bound to the specific engine slot (`(scene_id, slot, intent_sha256, plan_hash)`)—minted via CLI (`timmy approve <planHash>`) or a **planned** Master board slot-approval route (`POST /api/master/slots/:sceneId/:slot/approve`). Note that today's `ASKED` node **Open** action (`POST /api/master/plans/:hash/open` → `openPlan`) only opens an agent-requested terminal session and does **not** mint an engine-slot approval token; the two authorities remain strictly separate. Models cannot self-approve (`AGENTS.md §7`).
 
 ---
 
@@ -373,10 +384,12 @@ As the Master board scales to concurrent swarm nodes (`Agent` + `Houdini` + `FAB
 
 To eliminate brittle integer-to-state mapping (`0..4`), deprecated React `useStateMachineInput` patterns, and fragile `artboard.textRun(...)` string mutations:
 
+- **Runtime alignment:** Because `useViewModelInstanceEnum`, `onTrigger`, and `useGlobalViewModelInstance` are React hooks, adopting them inside `companion/timmy-app/src/rive.jsx` requires migrating the companion's mount layer from the imperative `window.TimmyRive` (`@rive-app/canvas`) wrapper to a React Rive runtime (`@rive-app/react-canvas` for 0-WebGL 2D boards, or `@rive-app/react-webgl2` with `useOffscreenRenderer: true`). If any surface keeps imperative `@rive-app/canvas` mounting, it must bind to the same View Models through the imperative JS Data Binding API (`rive.viewModelByName()` / `vmi.enum()` / `vmi.trigger()`) rather than React hooks.
+
 | Legacy Pattern (`timmy-ui.riv` v2) | Target Data Binding / View Model (`timmy-ui.riv` v3) | Benefit |
 |---|---|---|
-| Imperative `State` Number (`0..4`) / deprecated `useStateMachineInput` | **`useViewModelInstanceEnum`** bound to a typed `NodeStatus` enum (`idle`, `working`, `awaiting`, `stopping`, `stopped`, `failed`, **`verified`**) | Compile-time/contract-checked enum states; zero magic numbers. |
-| DOM `<button>` wrapper + `Pressed` Bool workaround on `ActionFace` | **`onTrigger`** View Model trigger bindings for **`Open`** and **`Dismiss`** on `ASKED` and `gate: approved_to_run` nodes (preserving accessible HTML `<button>` semantics alongside) | Clean bidirectional operator triggers directly coupled to the Rive press animation. |
+| Imperative `State` Number (`0..4`) / deprecated `useStateMachineInput` | **`useViewModelInstanceEnum`** (or imperative `vmi.enum()`) bound to a typed `NodeStatus` enum (`idle`, `working`, `awaiting`, `stopping`, `stopped`, `failed`, **`verified`**) | Compile-time/contract-checked enum states; zero magic numbers. |
+| DOM `<button>` wrapper + `Pressed` Bool workaround on `ActionFace` | **`onTrigger`** (or imperative `vmi.trigger()`) View Model trigger bindings for **`Open`** / **`Approve`** and **`Dismiss`** on `ASKED` and `gate: approved_to_run` nodes (preserving accessible HTML `<button>` semantics alongside) | Clean bidirectional operator triggers directly coupled to the Rive press animation. |
 | Per-node polling / `window.TimmyRive` imperative fan-out | **`useGlobalViewModelInstance`** for shared scene-level telemetry (`.intent` hash, active spend vs. budget cap, kill-switch state, reduced-motion flag) | Single reactive source of truth across every Rive node on the tldraw board. |
 | No `verified` pose (`CONTRACT.json` maps `connected` → `State 0 Idle`) | **New `verified` pose** authored in `timmy-ui.riv` v3 | Distinct visual indicator strictly gated on cryptographically verified receipts / passing `voxel_score.py` + readback gates (`DESIGN.md`: green only for proof). |
 
@@ -386,10 +399,10 @@ Today `master-nodes.jsx` links nodes using standard tldraw `arrow` shapes (`link
 
 - **Typed Ports & `BindingUtil` Connections:** Define custom `PortBindingUtil` bindings anchoring typed output ports (`terrain_mesh:usd`, `prop_kit:usd`, `final_level:umap`, `vox_record:timmy.vox/1`) to matching downstream input ports.
 - **Visualizing Blackboard State Live:** Port connectors reflect live FastMCP Blackboard transitions:
-  - **Dashed amber** — waiting on `gate: approved_to_run` (`ASKED` / operator `Open` or `Dismiss`)
+  - **Dashed amber** — waiting on `gate: approved_to_run` (operator slot approval token or `Dismiss`)
   - **Animated cyan** — slot `claimed` / executing inside Houdini, FAB, or Unreal
   - **Solid green** — artifact `published` + VoxVision / readback `verified` (receipt hash attached to edge metadata)
-  - **Red** — Verifier failure or `post_delta` violation (clicking edge opens the offending delta or Rerun `.rrd` slice)
+  - **Red** — Verifier failure, `stale` upstream invalidation, or `post_delta` violation (clicking edge opens the offending delta or Rerun `.rrd` slice)
 
 ---
 
@@ -418,13 +431,13 @@ Inspecting `main` vs. `timmy-next` reveals a clear architectural split:
   1. **Zellij KDL** (`src/agent/layouts/layout-timmy.kdl` + `ZellijEngine` implementing `src/session/engine.ts` alongside `TmuxEngine`)
   2. **UPMD** (`src/workflows/upmd.ts` extended to parse YAML frontmatter contracts)
   3. **Single local FastMCP server** (consolidating `src/mcp/server.ts` + `scripts/roboflow-mcp-server.ts` under one local stdio/SSE endpoint)
-  4. **Git undo / worktree checkpoints** (automatic lightweight checkpoint commits/worktrees before mutable agent steps so every local turn is 1-command reversible)
+  4. **Git undo / worktree snapshots** (ephemeral git worktrees or non-commit file/tree snapshots before mutable agent steps so every local turn is 1-command reversible without violating `AGENTS.md §7`; actual `git commit` checkpoints always require explicit operator authorization)
 - **Wire existing VoxVision & Roboflow into Master auto-nodes:** Emit `timmy-vox` / `timmy-tool` auto-nodes onto `master-nodes.jsx` whenever `/inspect`, `/measure`, `/detect`, `/compare`, or `roboflow_*` runs, displaying provenance tags and receipt verification status inline.
 
 #### Phase 2 — FastMCP Blackboard, Code Mode & `.intent` Validation
 
 - **`.intent` contract layer:** Add `schemas/intent.cue` (and optional Nickel mirror) + `intents/` directory; wire mandatory `cue vet` / `nickel typecheck` pre-flight validation into the Light Core and Master board.
-- **4-Tool FastMCP Blackboard:** Implement `read_state`, `claim_slot`, `publish_artifact`, and `post_delta` over SQLite + hot-drop `artifacts/<scene_id>/` folders, sealing every slot transition to `.timmy/receipts/runs.jsonl`.
+- **4-Tool FastMCP Blackboard:** Implement `read_state`, `claim_slot`, `publish_artifact`, and `post_delta` over SQLite (with fencing tokens, atomic budget reservations, idempotency keys, durable verification queue, and cascading invalidation) + immutable `artifacts/<scene_id>/<slot>/rev-<n>/` folders, appending hash-chained receipt entries to `.timmy/receipts/runs.jsonl`.
 - **2-Tool Code Mode (`search` + `execute`):**
   - Keep schema overhead ~1,000 tokens across Houdini, FAB, Unreal, and VoxVision APIs.
   - Reuse `@cloudflare/codemode` (`workers/ai-proxy/src/code.ts`) for edge JS isolates and integrate **FastMCP 3.1 `CodeMode` (Monty sandbox)** for local Python/3D orchestration.
@@ -434,4 +447,4 @@ Inspecting `main` vs. `timmy-next` reveals a clear architectural split:
 - **OpenHands Predict–Analyze–Recode:** Extend `workers/openhands/timmy_openhands.py` and `timmy-test` with Predictor (`PLAN.md` + `prediction.json`), Verifier (`PreToolUse` hooks + `/goal` Critic looping recodes pre-engine), and post-run hypothesis audits via immutable event logs & conversation forking.
 - **Multi-Engine Swarm Execution:** Activate the Houdini (`terrain_mesh`), FAB (`prop_kit`, new adapter), and Unreal (`final_level`, wiring `workers/unreal/timmy_unreal.py` + `unreal_readback.py`) UPMD contracts on the blackboard behind `gate: approved_to_run`.
 - **VoxVision Adaptive Voxel Loop:** Build Depth Anything 3 / Depth Pro + `SAM 3` / `RF-DETR` → Battleship uncertainty heat map → sub-voxel Hermite Dual Contouring / SVO slabs / SDF bricks on `fVDB`, benchmarked on M5 Max (128 GB, `128³`–`512³`) with DGX Spark tailnet offload (`lanes/engine-room/node.mjs`), streaming `.rrd` diagnostics to `Rerun` and scoring via `lanes/geo/voxel_score.py`.
-- **Rive v3 View Models & tldraw `BindingUtil` Ports:** Recompile `timmy-ui.riv` with Data Binding View Models (`useViewModelInstanceEnum`, `onTrigger` for `Open`/`Dismiss`, `useGlobalViewModelInstance`, and the new `verified` pose), enforce `@rive-app/canvas` or single-context `useOffscreenRenderer: true`, and wire tldraw `BindingUtil` port connectors for live Houdini → FAB → Unreal → VoxVision slot handoffs.
+- **Rive v3 View Models & tldraw `BindingUtil` Ports:** Recompile `timmy-ui.riv` with Data Binding View Models (`useViewModelInstanceEnum`, `onTrigger` for `Open`/`Approve`/`Dismiss`, `useGlobalViewModelInstance`, and the new `verified` pose), migrate companion mounts to `@rive-app/react-canvas` (or `@rive-app/react-webgl2` with `useOffscreenRenderer: true`) — or imperative JS View Model bindings where `@rive-app/canvas` stays — and wire tldraw `BindingUtil` port connectors for live Houdini → FAB → Unreal → VoxVision slot handoffs.
