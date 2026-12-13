@@ -10,7 +10,7 @@ This document details the **Master board auto-node system** introduced across ro
 
 ### 1. What the Auto-Node System Does
 
-The Master page (`timmy app` → `/app?page=master`, implemented in `companion/timmy-app/src/pages/master.jsx`) pairs the project's live agent chat on the left with a persistent, licensed `tldraw` board (`master-run`) on the right. Every node on the board is a live view over state already held by the companion (sessions, run log events, receipts, pending plans, Control Room test runs), never an independent source of truth.
+The Master page (`timmy app` → `/app?page=master`, implemented in `companion/timmy-app/src/pages/master.jsx`) pairs the project's live agent chat on the left with a persistent, licensed `tldraw` board (`master-run`) on the right. Companion-backed nodes (`timmy-agent`, `timmy-session`, `timmy-tool`, `timmy-plan`, `timmy-log`, and live `timmy-test` run state) are live views over state already held by the companion (sessions, run log events, receipts, pending plans, Control Room runs), whereas user-authored content and board metadata (`timmy-note` text and order/harvest metadata, manual wires, `timmy-op` inputs/parameters, and unstarted `timmy-test` proposal/refusal metadata) live in the saved `tldraw` board document (`master-run`).
 
 #### Dual-Pane Layout & Composer
 
@@ -25,7 +25,7 @@ The Master page (`timmy app` → `/app?page=master`, implemented in `companion/t
 | Shape type | Badge | How it appears | Purpose & interactive controls |
 |---|---|---|---|
 | `timmy-agent` | `AGENT` | Created on initial mount (`firstNodes`) | Shows active model/route, turn ID, agent-shared session count, native Rive `AgentConsole` (`ConsoleFace`), and an always-open visual log pane of the agent's own chat steps (up to 80 lines). |
-| `timmy-log` | `LOG` | Created under the agent (`firstNodes`) | Lists up to 40 project session receipts (`via: 'timmy-session@1'`) from `GET /api/master/state`. |
+| `timmy-log` | `LOG` | Created under the agent (`firstNodes`) | Lists up to 40 session receipts (`via: 'timmy-session@1'`) from `GET /api/master/state` (`sessionReceipts()` reads `TIMMY_STORE` when set, else the project's `runs` chain; it filters by `via` without filtering by `project_id`). |
 | `timmy-tool` | `TOOL` / `PLUGIN` | **Auto-added** when `GET /api/master/log` first lists a non-`session_*` `chat.tool` event | Labeled `PLUGIN` when `/(^\|_)mcp(_\|$)/` matches the tool name, otherwise `TOOL`. Shows total/failed/denied counts, latest status dot, and an inline visual log pane of up to 40 calls with timestamps, status (`asked`, `ran`, `failed`, `denied`), and turn IDs. |
 | `timmy-plan` | `ASKED` | **Auto-added** while a plan waits in `master.pending` (`session_propose` or MCP `timmy_session_plan`) | Displays exact `planLines()` from the session service (engine, program/argv, folder, mode, route, minutes/sends), the agent's unverified reason (`note`), a native Rive `ActionButton` (**Open `<name>`**), and **Dismiss**. Starts nothing until a person presses **Open**. |
 | `timmy-session` | `HARNESS` / `PROGRAM` | **Auto-mirrored** for every non-closed session in `master.sessions` (replaces its `timmy-plan` node in place when opened from a plan) | Renders a per-session Rive `AgentConsole` (`SessionFace`), session metadata and remaining agent quota (`agentRoom`), live terminal screen polled every `1200 ms` (`GET /api/master/sessions/:id/screen`, reporting observed `screen changing` or `quiet N s`), a folded visual log pane (`▸ LOG`) of that session's receipts, inline text input, `⏎ Enter`, `■ Interrupt`, `Close`, and `Harvest ›`. |
@@ -49,7 +49,7 @@ The Master page (`timmy app` → `/app?page=master`, implemented in `companion/t
 
 ### 2. How Node Generation Is Triggered
 
-Node generation follows two deterministic, append-only data paths—the board never infers nodes from raw model prose.
+Node generation follows two deterministic, companion-recorded data paths—the board never infers nodes from raw model prose. Path A reads the append-only project bus and run log, while Path B reads pending plan files under `.timmy/sessions/plans/` (which are removed on open, dismissal, or 24-hour expiry, while open/dismiss outcomes are appended to the receipt chain).
 
 #### Path A: Agent Tool Calls → `TOOL` / `PLUGIN` Autonodes & Node Log Panes
 
@@ -83,15 +83,16 @@ POST /api/chat/turn (src/companion/chat-run.ts)
             ├─ makePlan(req, root, { by: 'agent' })
             ├─ checks engine (tmux), route env vars, binary preflight (planNotStartable)
             ├─ enforces cap: PLANS_WAITING_MAX = 8 pending plans per project (exit 20 if full)
-            └─ rememberPlan() → writes <project>/.timmy/sessions/plans/<plan_hash>.json (mode 0600, 24 h TTL)
+            └─ rememberPlan() → writes <project>/.timmy/sessions/plans/<plan_hash>.json (mode 0600, 24 h TTL; write errors are silently caught)
        └─ waitForPlan(hash, since, wait_s) polls planOutcome() every 400 ms (default 90 s, max 120 s)
 
 (1b) External MCP caller calls timmy_session_plan (src/session/mcp.ts → src/session/cli.ts)
-       └─ makePlan() + rememberPlan() → writes to the exact same plans/<plan_hash>.json directory
-       └─ (also remembered if timmy_session_open is called without an approval token)
+       └─ makePlan() + rememberPlan() → writes to the exact same plans/<plan_hash>.json directory (does not enforce PLANS_WAITING_MAX)
+       └─ (also remembered without PLANS_WAITING_MAX if timmy_session_open is called without an approval token)
 
-(2)  GET /api/master/state (src/companion/master.ts, operator-only)
-       └─ reads pendingPlans(root) (verifies hash & 24 h TTL) and listSessions(root)
+(2)  GET /api/master/state (src/companion/master.ts)
+       └─ for the operator: reads pendingPlans(root) (verifies hash & 24 h TTL) and listSessions(root)
+       └─ for non-operator accounts: returns HTTP 200 with reduced state (operator: false, here: false, sessionsRefused, empty session/plan/receipt arrays, skills still listed)
        └─ MasterPage polls refreshMaster() every 3000 ms, plus an immediate + 700 ms refresh when SSE reports session_propose
 
 (3)  MasterPage reconciles master.pending → ensurePlanNode() (timmy-plan, dashed orange 'asked' arrow)
@@ -116,7 +117,7 @@ POST /api/chat/turn (src/companion/chat-run.ts)
 - **Human-in-the-loop safety invariants**:
   - `session_propose` is listed in `READ_ONLY` (`src/repl/approvals.ts`) so it does not trigger a duplicate `NEEDS YOU` modal; pressing **Open** on the `ASKED` node *is* the approval gate.
   - `fromThisComputer(req)` (`src/companion/master.ts`) requires a loopback socket (`127.0.0.1` / `::1`), a loopback `Host` header, and the absence of proxy/tunnel headers (`x-forwarded-*`, `cf-connecting-ip`, `tailscale-user-login`, `ngrok-trace-id`, `via`, etc.).
-  - Hosted (non-operator) accounts receive `403` from `/api/master/*` mutation routes and are never offered `createSessionTools()` (`src/companion/chat-run.ts` passes `sessionTools: user.operator === true`).
+  - Hosted (non-operator) accounts receive HTTP `200` with reduced state (`operator: false`, `sessionsRefused`, empty session/plan/receipt lists) from `GET /api/master/state`, receive `403` from all `/api/master/sessions/*` and `/api/master/plans/*` routes, and are never offered `createSessionTools()` (`src/companion/chat-run.ts` passes `sessionTools: user.operator === true`).
   - Once a session is opened to agents, `session_read` and `session_send` still require `NEEDS YOU` approval (`src/repl/approvals.ts`, displaying the full text to be sent), while `session_list` and `session_wait` (which accepts no screen-matching pattern in chat) are read-only.
 
 ---
@@ -180,5 +181,6 @@ The repository contains substantial Roboflow, vision, and VoxVision implementati
 - **Chat providers & in-app key management**: Master chat routes only through OpenRouter or Ollama (not OrcaRouter or Cloudflare Workers AI). R25 increment 3 (safe in-app provider sign-in / key entry in `docs/master-lean-and-providers-spec.md`) is specified but not yet built.
 - **Unbuilt R24 slice 5 increments**: `.intent` and `.predict` cards, automated test-vs-production `ANALYSIS` with `.receipt`, automated check commands on `TEST` nodes, and write-back from test copies are not implemented.
 - **Client-side order queue**: The green `Add` order queue lives in Master page state (`master-nodes.jsx`); orders pause when leaving the page and become `held` across reloads (no companion-side order queue yet).
-- **Polling & windowing limits**: `GET /api/master/state` polls every `3 s` and re-reads/hashes all project `SKILL.md` files on every poll; `GET /api/master/log` polls every `1.2 s` over a 300-row window with a `15 s` staleness window for job events; boards cap auto-added tools at 12 and pending plans at 8.
+- **Polling & windowing limits**: `GET /api/master/state` polls every `3 s` and re-reads/hashes all project `SKILL.md` files on every poll; `GET /api/master/log` polls every `1.2 s` over a 300-row window with a `15 s` staleness window for job events; boards cap auto-added tools at 12 (`TOOL_NODES_MAX`) and `proposeSession()` (`session_propose`) caps pending plans at 8 (`PLANS_WAITING_MAX`, though MCP `timmy_session_plan` / unapproved `timmy_session_open` bypass this cap).
+- **Known edge cases in current backend helpers**: `sessionReceipts()` (`src/companion/master.ts`) does not filter by `project_id` when reading from a shared `TIMMY_STORE`, and `rememberPlan()` (`src/session/service.ts`) suppresses filesystem write errors instead of failing `proposeSession()`.
 - **Other gaps**: No cloud backup of boards/records; `+ workflow` node execution from Master was not exercised in R23–R25 browser tests; header-stripping reverse proxies can obscure `fromThisComputer` checks; and several pre-existing Workspace browser test files (`timmy-app-control-targets-browser`, `timmy-app-workflow-browser`, `timmy-app-agent-browser`, `timmy-app-display-nodes-browser`) have documented baseline failures noted in `docs/master-screen.md`.
