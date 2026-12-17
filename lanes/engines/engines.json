@@ -113,7 +113,7 @@
     "label": "Reallusion iClone 8 + Character Creator 5",
     "installed": true,
     "version": "iClone 8 + CC5 (RLPy SWIG Python API via iClonepy.exe / CharacterCreatorpy.exe)",
-    "bridge": ["cli", "python-api"],
+    "bridge": ["cli", "python-api", "mcp"],
     "binaries": {
      "iclonepy": "C:\\Program Files\\Reallusion\\iClone 8\\Bin64\\iClonepy.exe",
      "cc5py": "C:\\Program Files\\Reallusion\\Character Creator 5\\Bin64\\CharacterCreatorpy.exe",
@@ -121,7 +121,7 @@
      "character_creator": "C:\\Program Files\\Reallusion\\Character Creator 5\\Bin64\\CharacterCreator.exe"
     },
     "envlock_bins": ["iclonepy", "cc5py"],
-    "mcp": null,
+    "mcp": {"name": "rl-bridge", "transport": "streamable-http", "url": "https://<pc>.<tailnet>.ts.net/mcp", "note": "rl-bridge gateway on the Windows PC (woodman33/worker-publisher-app rl-bridge/) behind tailscale serve; auth Bearer ${RL_BRIDGE_TOKEN}; rl-bridge/mac/setup.sh adds it to config/mcporter.json; reach via mcporter call rl-bridge.<tool>"},
     "fleet_id": "reallusion",
     "templates": ["iclone-render-still", "cc5-avatar-export", "hub-content-sync"],
     "note": "Windows-only. RLPy requires the host app running for live API access. Headless workflows need socket/script bridge."
