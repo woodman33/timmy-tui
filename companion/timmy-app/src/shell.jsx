@@ -253,11 +253,14 @@ export function Panel({ title, kicker, tools, children, className = '', id }) {
   );
 }
 
-/** A tool on a tools row: a real action, or (no `onClick`) a named one that is not available here, said so. */
-export function Tool({ glyph, label, onClick, disabled, why, pressed, icon = false }) {
+/**
+ * A tool on a tools row: a real action, or (no `onClick`) a named one that is not available here, said so.
+ * `about` (round R26) is what the tool does, for its pop-up; without it the pop-up would only repeat the label, so none shows.
+ */
+export function Tool({ glyph, label, onClick, disabled, why, pressed, icon = false, about = '' }) {
   const off = !onClick || disabled;
   return (
-    <button type="button" className={`ta-tool${icon ? ' is-icon' : ''}`} onClick={onClick} disabled={off} aria-pressed={pressed} title={off && why ? `${label}: ${why}` : label} aria-label={label} data-tool={label}>
+    <button type="button" className={`ta-tool${icon ? ' is-icon' : ''}`} onClick={onClick} disabled={off} aria-pressed={pressed} title={off && why ? `${label}: ${why}` : about || label} aria-label={label} data-tool={label}>
       {glyph ? <span className="ta-tool-glyph" aria-hidden="true">{glyph}</span> : null}
       <span className="ta-tool-label">{label}</span>
       {off && why ? <span className="ta-tool-why">{why}</span> : null}

@@ -29,7 +29,7 @@
 // line (the five facts, then the board's saved state, the tldraw licence state in the SDK's own word, Records and
 // Receipts); nothing sits under the two panes (the frame draws no footer here, and its records bar only while the records
 // are open); the chat takes 32 % by default. The board's fit rule is unchanged: it opens closer because it has the room.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_THEME, DefaultStylePanel, Tldraw, loadSnapshot, react, useEditor, useValue } from 'tldraw';
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
 import 'tldraw/tldraw.css';
@@ -246,6 +246,42 @@ function paletteOf(draft, master, catalog, ops) {
   return null;
 }
 
+// (round R26: the operator's order of 2026-12-17, "have the agent prompt text box be malleable and draggable – it's way too
+// small for any prompts over 2 sentences") the prompt box grows with what is typed, is made taller or shorter by its top edge,
+// and can float: dragged anywhere over the page by its bar and resized from its corner. What a person set is kept in this
+// browser; a double-click on the edge gives the height back to the box.
+const COMPOSER = 'timmy-app:master-composer';
+const px = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+const readComposer = () => {
+  try { const v = JSON.parse(localStorage.getItem(COMPOSER) || 'null') || {}; return { h: px(v.h), float: v.float === true, x: Number.isFinite(v.x) ? Math.round(v.x) : null, y: Number.isFinite(v.y) ? Math.round(v.y) : null, w: px(v.w), fh: px(v.fh) }; }
+  catch { return { h: null, float: false, x: null, y: null, w: null, fh: null }; }
+};
+const keepComposer = (v) => { try { localStorage.setItem(COMPOSER, JSON.stringify(v)); } catch { /* this visit only */ } };
+const within = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+/** The least and the most a typed-in box is given by itself, and by hand. */
+const INPUT_MIN = 44;
+const autoCap = (floating) => Math.max(140, Math.round(window.innerHeight * (floating ? 0.6 : 0.42)));
+const FLOAT_MIN_W = 320;
+/** Where a floated box stands, kept on the page: at least its bar and 96px of it stay in reach. */
+const floatSpot = (x, y, w) => ({ x: within(x, 96 - w, window.innerWidth - 96), y: within(y, 0, window.innerHeight - 44) });
+const floatStart = () => { const w = Math.min(720, window.innerWidth - 48); return { w, fh: null, ...floatSpot(Math.round((window.innerWidth - w) / 2), Math.round(window.innerHeight - 320), w) }; };
+
+/** From a press on a handle: runs `move(event)` for each pointer move until the pointer is let go, then `done()` once. */
+function dragWith(press, move, done) {
+  // (the handle keeps the pointer, so the drag goes on over the board and outside the window)
+  try { press.currentTarget.setPointerCapture(press.pointerId); } catch { /* the window's own listeners follow it */ }
+  let over = false;
+  const up = () => {
+    if (over) return;
+    over = true;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    done();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
 function Repl({ editor, inject }) {
   const theme = useApp((s) => s.theme);
   const view = useApp((s) => s.view);
@@ -261,6 +297,12 @@ function Repl({ editor, inject }) {
   const [busy, setBusy] = useState(false);
   const list = useRef(null);
   const input = useRef(null);
+  const form = useRef(null);
+  const [shape, setShape] = useState(readComposer);
+  const [inputWidth, setInputWidth] = useState(0);
+  /** A change a person finished (a press, a key, the end of a drag): made, and kept in this browser. */
+  const settle = (patch) => setShape((s) => { const n = { ...s, ...patch }; keepComposer(n); return n; });
+  const keepShape = () => setShape((s) => { keepComposer(s); return s; });
   const running = turn && ['running', 'stopping'].includes(turn.phase);
   const route = view ? view.route : null;
   const ready = !!(route && route.ready);
@@ -278,6 +320,76 @@ function Repl({ editor, inject }) {
     const el = input.current;
     if (el) { el.focus(); requestAnimationFrame(() => { try { el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; } catch { /* the caret stays */ } }); }
   }, [inject && inject.n]);
+  // the box is as tall as what is typed, up to a share of the window; a height set by hand is kept instead
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const byHand = shape.float ? shape.fh : shape.h;
+    if (byHand) { el.style.height = `${byHand}px`; return; }
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, autoCap(shape.float))}px`;
+  }, [draft, shape.float, shape.h, shape.fh, shape.w, inputWidth]);
+  // (the same words wrap onto more or fewer lines when the pane or the floated box changes width)
+  useEffect(() => {
+    const el = input.current;
+    if (!el || typeof ResizeObserver !== 'function') return undefined;
+    const seen = new ResizeObserver(() => setInputWidth(el.clientWidth));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  // a floated box stays on the page when the window changes size
+  useEffect(() => {
+    if (!shape.float) return undefined;
+    const fit = () => setShape((s) => {
+      if (!s.float) return s;
+      const w = within(s.w || FLOAT_MIN_W, FLOAT_MIN_W, window.innerWidth - 16);
+      const at = floatSpot(s.x ?? 24, s.y ?? 24, w);
+      return at.x === s.x && at.y === s.y && w === s.w ? s : { ...s, w, ...at };
+    });
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [shape.float]);
+  const focusInput = () => requestAnimationFrame(() => { const el = input.current; if (el) el.focus(); });
+  const tallest = () => { const el = input.current; const pane = el && el.closest('.tx-master-repl'); return pane ? Math.max(140, pane.clientHeight - 170) : 140; };
+  const resizeDocked = (e) => {
+    const el = input.current;
+    if (!el || e.button !== 0) return;
+    e.preventDefault();
+    const y0 = e.clientY; const h0 = el.offsetHeight; const most = tallest();
+    dragWith(e, (ev) => setShape((s) => ({ ...s, h: within(Math.round(h0 + (y0 - ev.clientY)), INPUT_MIN, most) })), keepShape);
+  };
+  const gripKeys = (e) => {
+    const el = input.current;
+    if (!el) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); settle({ h: within(el.offsetHeight + (e.key === 'ArrowUp' ? 24 : -24), INPUT_MIN, tallest()) }); }
+    else if (e.key === 'Home' || e.key === 'Escape') { e.preventDefault(); settle({ h: null }); }
+  };
+  const floatBox = () => { settle({ float: true, ...(shape.w && shape.x !== null && shape.y !== null ? {} : floatStart()) }); focusInput(); };
+  const dockBox = () => { settle({ float: false }); focusInput(); };
+  const onButton = (e) => !!(e.target && e.target.closest && e.target.closest('button'));
+  const moveFloat = (e) => {
+    const box = form.current;
+    if (!box || e.button !== 0 || onButton(e)) return;
+    e.preventDefault();
+    const r = box.getBoundingClientRect(); const dx = e.clientX - r.left; const dy = e.clientY - r.top;
+    dragWith(e, (ev) => setShape((s) => ({ ...s, ...floatSpot(Math.round(ev.clientX - dx), Math.round(ev.clientY - dy), r.width) })), keepShape);
+  };
+  const barKeys = (e) => {
+    if (e.target !== e.currentTarget) return;
+    const by = e.shiftKey ? 96 : 24;
+    const d = e.key === 'ArrowLeft' ? [-by, 0] : e.key === 'ArrowRight' ? [by, 0] : e.key === 'ArrowUp' ? [0, -by] : e.key === 'ArrowDown' ? [0, by] : null;
+    if (!d) return;
+    e.preventDefault();
+    settle(floatSpot((shape.x ?? 24) + d[0], (shape.y ?? 24) + d[1], shape.w || FLOAT_MIN_W));
+  };
+  const resizeFloat = (e) => {
+    const el = input.current; const box = form.current;
+    if (!el || !box || e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX; const y0 = e.clientY; const w0 = box.offsetWidth; const h0 = el.offsetHeight;
+    dragWith(e, (ev) => setShape((s) => ({ ...s, w: within(Math.round(w0 + (ev.clientX - x0)), FLOAT_MIN_W, window.innerWidth - 16), fh: within(Math.round(h0 + (ev.clientY - y0)), INPUT_MIN, Math.round(window.innerHeight * 0.8)) })), keepShape);
+  };
   // the conversation and this page's own lines, in the order they happened
   const lines = useMemo(() => {
     const merged = [...saved.slice(-60).map((t, i) => ({ at: Date.parse(t.at) || 0, i, t })), ...log.map((n, i) => ({ at: Date.parse(n.at) || 0, i: 1000 + i, n }))];
@@ -391,7 +503,10 @@ function Repl({ editor, inject }) {
             <span className="tx-master-prompt" aria-hidden="true">T</span>
             <div className="tx-master-line-body">
               <p className="tx-master-hello">{ready ? 'What are we working on?' : 'No model is chosen for this project yet.'}</p>
-              <p className="tx-master-hello-sub">{ready ? 'Every turn is the real agent’s. / skills · @ integrations · + a harness or a workflow node.' : 'Choose where the model runs: /model.'}</p>
+              {/* (round R26, less on the page) the three signs are said once, in the prompt box under this; and with no model
+                  chosen the way on is a button, not a command to remember */}
+              {ready ? <p className="tx-master-hello-sub">Every turn is the real agent’s.</p>
+                : <p className="tx-master-hello-sub"><button type="button" className="tx-master-go" data-master="choose-model" title="Open Models & accounts to choose where the model runs. Typing /model does the same." onClick={() => goTo('models')}>Choose a model</button></p>}
             </div>
           </li>
         ) : null}
@@ -400,7 +515,21 @@ function Repl({ editor, inject }) {
         {during.map((x) => <NoteLine key={`n${x.i}`} n={x.n} />)}
         {live ? <LiveTurn turn={turn} theme={theme} saved /> : null}
       </ol>
-      <form className="tx-master-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <form ref={form} className={`tx-master-composer${shape.float ? ' is-float' : ''}`} data-composer={shape.float ? 'floating' : 'docked'} data-palette={shape.float ? ((shape.y ?? 24) < 380 ? 'below' : 'above') : undefined}
+        style={shape.float ? { left: `${shape.x ?? 24}px`, top: `${shape.y ?? 24}px`, width: `${shape.w || FLOAT_MIN_W}px` } : undefined} onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        {shape.float ? (
+          <div className="tx-master-composer-bar" role="group" tabIndex={0} data-master="prompt-bar" aria-label="The floating prompt box: drag it, or move it with the arrow keys" title="Drag to move the prompt box. Double-click to dock it."
+            onPointerDown={moveFloat} onDoubleClick={(e) => { if (!onButton(e)) dockBox(); }} onKeyDown={barKeys}>
+            <span className="tx-master-composer-bar-k" aria-hidden="true">⠿</span>
+            <span className="tx-master-composer-bar-t">PROMPT</span>
+            {shape.fh ? <button type="button" className="tx-master-composer-mini" data-master="prompt-auto" title="Let the box grow with what you type again" onClick={() => settle({ fh: null })}>Auto height</button> : null}
+            <button type="button" className="tx-master-composer-mini" data-master="prompt-dock" title="Put the prompt box back under the chat" onClick={dockBox}>Dock</button>
+          </div>
+        ) : (
+          <div className="tx-master-composer-grip" role="separator" aria-orientation="horizontal" tabIndex={0} data-master="prompt-grip" aria-label="Resize the prompt box"
+            title={shape.h ? 'Drag to resize the prompt box. Double-click to let it grow with what you type.' : 'Drag up to make the prompt box taller.'}
+            onPointerDown={resizeDocked} onDoubleClick={() => settle({ h: null })} onKeyDown={gripKeys} />
+        )}
         {palette ? (
           <div className="tx-master-palette" role="listbox" aria-label={palette.label} data-mode={palette.mode}>
             <p className="tx-master-palette-k">{palette.label.toUpperCase()}</p>
@@ -422,15 +551,25 @@ function Repl({ editor, inject }) {
         ) : null}
         <div className="tx-master-inputrow">
           <span className="tx-master-prompt" aria-hidden="true">›</span>
-          <textarea ref={input} className="tx-master-input" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} spellCheck={false}
-            placeholder="Message Timmy   ·   / skills   @ integrations   + harness" aria-label="Message Timmy, or a command" disabled={!view} />
+          <textarea ref={input} className="tx-master-input" rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} spellCheck={false}
+            placeholder={'Message Timmy…\n/ skills   @ integrations   + harness'} aria-label="Message Timmy, or a command" disabled={!view} />
         </div>
         <div className="tx-master-composer-row">
-          <p className="ta-route" title={route ? route.words : ''}>{!view ? 'Reading the route…' : ready ? route.label : 'no model chosen'}</p>
-          {running ? <Button kind="primary" onClick={stop} disabled={turn.phase === 'stopping'} className="ta-send">{turn.phase === 'stopping' ? 'Stopping…' : '■ Stop'}</Button>
-            : <Button kind="primary" type="submit" disabled={busy || !draft.trim()} className="ta-send">{draft.trim().startsWith('+') ? 'Add' : 'Send'}</Button>}
+          <p className="ta-route" title={route ? route.words : ''}>{!view ? 'Reading the route…' : ready ? route.label
+            : <button type="button" className="tx-master-route-go" data-master="choose-model-line" title="Open Models & accounts to choose where the model runs" onClick={() => goTo('models')}>no model chosen · <u>choose one</u></button>}</p>
+          {!shape.float ? <button type="button" className="tx-master-composer-mini" data-master="prompt-float" title="Float the prompt box: drag it anywhere on the page and resize it from its corner" onClick={floatBox}>Float</button> : null}
+          {running ? <Button kind="primary" onClick={stop} disabled={turn.phase === 'stopping'} className="ta-send" title="Stop the turn this page runs">{turn.phase === 'stopping' ? 'Stopping…' : '■ Stop'}</Button>
+            : <Button kind="primary" type="submit" disabled={busy || !draft.trim()} className="ta-send"
+              title={!draft.trim() ? 'Type a message first' : draft.trim().startsWith('+') ? 'Add the node to the board. (Enter)' : !ready ? 'No model is chosen yet: /model opens the chooser' : 'Send to Timmy. Shift+Enter adds a line. (Enter)'}>{draft.trim().startsWith('+') ? 'Add' : 'Send'}</Button>}
         </div>
+        {shape.float ? <span className="tx-master-composer-corner" data-master="prompt-corner" aria-hidden="true" title="Drag to resize the prompt box" onPointerDown={resizeFloat} /> : null}
       </form>
+      {shape.float ? (
+        <p className="tx-master-composer-away">
+          <span>The prompt box is floating.</span>
+          <button type="button" className="tx-master-composer-mini" data-master="prompt-dock-here" title="Put the prompt box back here" onClick={dockBox}>Dock it here</button>
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -643,7 +782,7 @@ export default function MasterPage() {
         <button type="button" ref={recordsChip} className="tx-master-sumbtn" data-master="records" aria-expanded={dockOpen} title="This page’s own requests to the companion on this computer" onClick={() => setDock(!dockOpen)}>
           Records{notOk ? <span className="tx-master-sumbtn-bad"> · {notOk} request{notOk === 1 ? '' : 's'} not ok</span> : null}
         </button>
-        <Tool glyph="☰" label="Receipts" onClick={() => goTo('runs')} />
+        <Tool glyph="☰" label="Receipts" about="Open Runs & receipts for this project" onClick={() => goTo('runs')} />
       </>}>
       {licenceOpen && licenseState ? (
         <p className="tx-master-sumwords" id={LICENCE_WORDS_ID} role="status" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeLicence(); } }}>
@@ -653,7 +792,7 @@ export default function MasterPage() {
       ) : null}
       <div className="tx-master-split" ref={wrap} style={{ gridTemplateColumns: `minmax(320px, ${split}%) 10px minmax(0, 1fr)` }}>
         <Repl editor={editor} inject={inject} />
-        <div className="tx-master-divider" role="separator" aria-orientation="vertical" aria-label="Resize the two panes" onPointerDown={drag} />
+        <div className="tx-master-divider" role="separator" aria-orientation="vertical" aria-label="Resize the two panes" title="Drag to resize the chat and the board" onPointerDown={drag} />
         <section className={`tx-master-board${hand ? ' is-hand' : ''}`} aria-label="The run, as nodes" data-board={MASTER_BOARD}>
           {desk ? <Board key={`${project ? project.root : ''}`} licenseKey={config.licenseKey} start={desk} onKept={setKept} onEditor={setEditor} /> : <p className="ta-pad ta-muted">Opening the board…</p>}
         </section>

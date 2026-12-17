@@ -269,7 +269,7 @@ function AgentNode() {
         <div><dt>open to it</dt><dd>{shared} {shared === 1 ? 'session' : 'sessions'}</dd></div>
       </dl>
       <NodePane count={lines.length} about="The agent’s log: each turn’s steps" className="tx-master-agent-tools"
-        none={rows ? 'No step of the agent is in the project’s log yet. A turn’s steps are listed here as they happen: its start, each tool it asks for, each NEEDS YOU, its end.' : 'Reading the log…'}>
+        none={rows ? 'No step of the agent is in the project’s log yet. Send a message: each step of the turn is listed here as it happens.' : 'Reading the log…'}>
         {lines.slice(-80).map((l) => (l.kind === 'tool' ? (
           <li key={l.key} data-kind="tool" data-status={l.status} data-tool={l.tool}>
             <span className="tx-master-pane-when">{hms(l.at)}</span>
@@ -615,7 +615,8 @@ function LogNode() {
           </li>
         )) : <li className="tx-master-log-none">{rows ? 'No session receipt in this project yet. Each open, send and close seals one.' : 'Reading the project’s receipts…'}</li>}
       </ol>
-      <p className="tx-master-log-foot">A send’s receipt holds its size and hash, never the text.</p>
+      {/* (round R26, less on the page) said where there is a receipt to wonder about, not under an empty list */}
+      {rows && rows.length ? <p className="tx-master-log-foot">A send’s receipt holds its size and hash, never the text.</p> : null}
     </div>
   );
 }
