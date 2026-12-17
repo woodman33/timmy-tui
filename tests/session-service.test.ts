@@ -300,12 +300,32 @@ describe('what is sealed, and what never is', () => {
     expect(said.lines.join('\n')).toMatch(/route openrouter:vendor\/some-model .*whether it reads them is the program's own behavior/);
   });
 
+  it('a route\'s key is looked up in the saved keys too, and the program still gets its route\'s key only (round R26)', () => {
+    const root = project();
+    const engine = new FakeSessionEngine();
+    const VENICE = 'FAKE-venice-key-saved-in-the-timmy-home'; const HF = 'FAKE-hf-token-saved-in-the-timmy-home'; const LICENCE = 'FAKE-tldraw-licence-saved';
+    // `env`: what the person's shell set. `keys`: where a route's key is looked up (the saved keys, the environment's on top).
+    const env = { PATH: process.env.PATH, OTHER: 'kept' };
+    const keys = { ...env, VENICE_API_KEY: VENICE, HF_TOKEN: HF, TLDRAW_LICENSE_KEY: LICENCE, ROBOFLOW_API_KEY: 'FAKE-roboflow-saved' };
+    const said = openSession({ program: ['x'], route: 'venice:some-model' }, root, person(engine, { env, keys }));
+    expect(said.code).toBe(0);
+    const given = engine.opened[0]!.env;
+    expect(given).toMatchObject({ OPENAI_API_KEY: VENICE, OPENAI_BASE_URL: 'https://api.venice.ai/api/v1', TIMMY_SESSION_ENDPOINT: 'venice', OTHER: 'kept' });
+    // the saved keys of other providers, the licence, and this route's key under its own name are not the program's to read
+    for (const name of ['VENICE_API_KEY', 'HF_TOKEN', 'TLDRAW_LICENSE_KEY', 'ROBOFLOW_API_KEY']) expect(given[name], name).toBeUndefined();
+    expect(JSON.stringify(given)).not.toContain(HF);
+    expect(JSON.stringify(given)).not.toContain(LICENCE);
+    // without the lookup, the environment alone is asked, as before
+    const bare = openSession({ program: ['x'], route: 'venice:some-model' }, root, person(new FakeSessionEngine(), { env }));
+    expect(bare).toMatchObject({ code: 1, json: { missing_env: 'VENICE_API_KEY' } });
+  });
+
   it('a route whose key variable is empty starts nothing and names the variable', () => {
     const root = project();
     const engine = new FakeSessionEngine();
     const said = openSession({ program: ['x'], route: 'venice:m' }, root, person(engine));
     expect(said).toMatchObject({ code: 1, json: { missing_env: 'VENICE_API_KEY' } });
-    expect(said.lines[0]).toBe('the venice route needs VENICE_API_KEY set in the environment Timmy runs in; nothing was started');
+    expect(said.lines[0]).toBe('the venice route needs VENICE_API_KEY: save it (timmy keys, or the app\'s Models page) or set it in the environment Timmy runs in; nothing was started');
     expect(engine.opened).toHaveLength(0);
     expect(sealed()).toHaveLength(0);
     // a local endpoint needs no key

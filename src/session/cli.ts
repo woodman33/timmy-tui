@@ -178,7 +178,7 @@ export async function sessionDo(p: ParsedSession, root: string, opts: SessionDoO
       return out(0, lines, { harnesses: rows });
     }
     case 'endpoints': {
-      const rows = endpointRows(env);
+      const rows = endpointRows(opts.keys ?? env);
       const lines = [
         ...rows.map((e) => `${String(e.id).padEnd(12)} ${String(e.base_url).padEnd(36)} ${e.key_env ? `${e.key_env} ${e.key_set ? 'is set' : 'is not set'}` : 'needs no key'}`),
         'A route is <endpoint>:<model>. It sets OPENAI_BASE_URL, OPENAI_API_BASE, OPENAI_MODEL and OPENAI_API_KEY for the session\'s program; whether a program reads them is its own behavior.',
@@ -269,9 +269,10 @@ export async function sessionMain(argv: string[], o: { json?: boolean } = {}): P
     }
     root = chosen.root;
   }
-  // (round R26) from the terminal too, a session finds the keys saved in the Timmy home (the app's Models page, `timmy keys`)
-  // that the environment does not set: a copy of the environment, nothing of this process's is changed
-  const said = await sessionDo(p, root, { by: 'person', env: savedKeysFor(process.env, root) });
+  // (round R26) from the terminal too, a route's key is looked up in the keys saved in the Timmy home (the app's Models
+  // page, `timmy keys`) when the environment does not set it. The program still gets this environment and its route's
+  // variables only: the saved keys of other providers are not handed to it.
+  const said = await sessionDo(p, root, { by: 'person', keys: savedKeysFor(process.env, root) });
   if (p.json) process.stdout.write(`${JSON.stringify({ ...said.json, exit_code: said.code })}\n`);
   else (said.code === 2 ? process.stderr : process.stdout).write(`${said.lines.join('\n')}\n`);
   return said.code;

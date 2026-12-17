@@ -76,6 +76,35 @@ export function parseEnvFile(text: string): Map<string, string> {
   return out;
 }
 
+/**
+ * What a hidden prompt keeps of what a terminal sends, one chunk at a time. Enter ends it; Ctrl-C, or Ctrl-D on an empty
+ * line, gives it up; Backspace takes one character back. An escape sequence is not part of what was typed or pasted: an
+ * arrow key (ESC [ A), a function key (ESC O P), and the markers a terminal in bracketed-paste mode puts around a paste
+ * (ESC [ 200 ~ … ESC [ 201 ~) are dropped whole, also when one is split across two chunks.
+ */
+export function hiddenInput(): { feed: (chunk: string) => 'more' | 'done' | 'gave-up'; value: () => string } {
+  let typed = '';
+  // 0 none · 1 after ESC · 2 inside a CSI sequence (until its final byte, @ to ~) · 3 after ESC O (one more byte)
+  let esc = 0;
+  return {
+    value: () => typed.trim(),
+    feed(chunk) {
+      for (const ch of chunk) {
+        if (esc === 1) { esc = ch === '[' ? 2 : ch === 'O' ? 3 : 0; continue; }
+        if (esc === 2) { if (ch >= '@' && ch <= '~') esc = 0; continue; }
+        if (esc === 3) { esc = 0; continue; }
+        if (ch === '\u001b') { esc = 1; continue; }
+        if (ch === '\r' || ch === '\n') return 'done';
+        if (ch === '\u0003' || (ch === '\u0004' && !typed)) return 'gave-up';
+        if (ch === '\u007f' || ch === '\b') { typed = typed.slice(0, -1); continue; }
+        if (ch < ' ') continue; // (other control characters)
+        typed += ch;
+      }
+      return 'more';
+    },
+  };
+}
+
 /** Piped standard input in full, or a prompt on the terminal that shows nothing of what is typed or pasted. */
 async function readSecretFromTerminal(prompt: string): Promise<string | null> {
   const stdin = process.stdin;
@@ -90,7 +119,7 @@ async function readSecretFromTerminal(prompt: string): Promise<string | null> {
   stdin.resume();
   stdin.setEncoding('utf8');
   return new Promise((done) => {
-    let typed = '';
+    const input = hiddenInput();
     const end = (value: string | null): void => {
       stdin.off('data', onData);
       stdin.setRawMode(false);
@@ -99,13 +128,9 @@ async function readSecretFromTerminal(prompt: string): Promise<string | null> {
       done(value);
     };
     const onData = (chunk: string): void => {
-      for (const ch of chunk) {
-        if (ch === '\r' || ch === '\n') { end(typed.trim() || null); return; }
-        if (ch === '\u0003' || (ch === '\u0004' && !typed)) { end(null); return; } // Ctrl-C, or Ctrl-D on an empty line
-        if (ch === '\u007f' || ch === '\b') { typed = typed.slice(0, -1); continue; }
-        if (ch < ' ') continue; // (other control characters, an escape sequence's first byte)
-        typed += ch;
-      }
+      const how = input.feed(chunk);
+      if (how === 'done') end(input.value() || null);
+      else if (how === 'gave-up') end(null);
     };
     stdin.on('data', onData);
   });

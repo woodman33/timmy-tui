@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { KEY_NAMES, KEY_VARIABLES, KEYS_HELP, parseEnvFile, runKeys } from '../src/setup/keys-cli.js';
+import { KEY_NAMES, KEY_VARIABLES, KEYS_HELP, hiddenInput, parseEnvFile, runKeys } from '../src/setup/keys-cli.js';
 import { HOME_KEYS } from '../src/setup/home-keys.js';
 import { ENDPOINTS } from '../src/session/routes.js';
 
@@ -42,6 +42,23 @@ describe('timmy keys: the keys Timmy can use, from the terminal', () => {
   it('a NAME=value file is read as a shell writes it: export, quotes, comments; nothing is expanded; the last line of a name wins', () => {
     const m = parseEnvFile(['# a comment', '', 'export A_KEY="quoted value"', "B_KEY='single'  # after", 'C_KEY=bare # after', 'D_KEY = spaced ', 'not a line', 'E_KEY=$HOME/x', 'A_KEY=second', 'F_KEY=', '9BAD=x'].join('\r\n'));
     expect([...m]).toEqual([['A_KEY', 'second'], ['B_KEY', 'single'], ['C_KEY', 'bare'], ['D_KEY', 'spaced'], ['E_KEY', '$HOME/x'], ['F_KEY', '']]);
+  });
+
+  it('the hidden prompt keeps what was typed or pasted and nothing a terminal adds: paste markers, arrow keys, control characters', () => {
+    const key = fake('typed');
+    const take = (...chunks: string[]) => { const i = hiddenInput(); let how = 'more'; for (const c of chunks) { how = i.feed(c); if (how !== 'more') break; } return { how, value: i.value() }; };
+    expect(take(`${key}\r`)).toEqual({ how: 'done', value: key });
+    // a terminal in bracketed-paste mode wraps a paste in ESC[200~ … ESC[201~
+    expect(take(`\u001b[200~${key}\u001b[201~`, '\r')).toEqual({ how: 'done', value: key });
+    // an escape sequence split across two reads; arrow and function keys pressed by the way
+    expect(take(`${key.slice(0, 6)}\u001b`, `[A${key.slice(6, 12)}\u001bOP\u001b[1;5C`, `${key.slice(12)}\n`)).toEqual({ how: 'done', value: key });
+    // Backspace takes one back; other control characters are not kept; spaces around are trimmed
+    expect(take(` ${key}xy\u007f\b\u0007 \r`)).toEqual({ how: 'done', value: key });
+    // Ctrl-C gives up; Ctrl-D gives up on an empty line only
+    expect(take(`${key}\u0003`).how).toBe('gave-up');
+    expect(take('\u0004').how).toBe('gave-up');
+    expect(take(`${key}\u0004\r`)).toEqual({ how: 'done', value: key });
+    expect(take(key)).toEqual({ how: 'more', value: key });
   });
 
   it('set: the key is read hidden, saved where the chat and the app read it, and said back by name and fingerprint only', async () => {

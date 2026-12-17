@@ -41,6 +41,13 @@ export interface SessionOpts {
   /** where receipts go instead of the project's store (tests, exercises) */
   storeDir?: string;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Where a route's own key is looked up (round R26): the environment with the keys saved in the Timmy home that it does not
+   * set (src/setup/home-keys.ts savedKeysFor). It is read for the route's variables and for saying which keys are set, and
+   * is NEVER handed to a program: a session's program gets `env` and its route's variables, so a key saved for one
+   * provider is not readable by a program that runs on another. Absent: `env` is where a route's key is looked up.
+   */
+  keys?: NodeJS.ProcessEnv;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -292,9 +299,9 @@ export function openSession(req: PlanRequest & { approval?: string; askedBy?: 'a
   let routeVars: Record<string, string> = {};
   let routeNames: string[] = [];
   if (plan.route) {
-    const r = routeEnv(plan.route, env);
+    const r = routeEnv(plan.route, opts.keys ?? env);
     if (r.missingKey) {
-      const words = `the ${plan.route.endpoint} route needs ${r.missingKey} set in the environment Timmy runs in; nothing was started`;
+      const words = `the ${plan.route.endpoint} route needs ${r.missingKey}: save it (timmy keys, or the app's Models page) or set it in the environment Timmy runs in; nothing was started`;
       return said(1, [words], { error: words, plan, plan_hash: hash, missing_env: r.missingKey });
     }
     routeVars = r.env;
@@ -391,9 +398,9 @@ export function proposeSession(req: PlanRequest & { note?: string }, root: strin
   if (!ready.ok) return said(1, [`not asked: ${ready.why ?? `${info.label} is not available here`}`], { error: ready.why ?? 'engine unavailable', plan, plan_hash: hash, startable: false });
   let routeVars: Record<string, string> = {};
   if (plan.route) {
-    const r = routeEnv(plan.route, env);
+    const r = routeEnv(plan.route, opts.keys ?? env);
     if (r.missingKey) {
-      const words = `not asked: the ${plan.route.endpoint} route needs ${r.missingKey} set in the environment Timmy runs in, so opening it would be refused`;
+      const words = `not asked: the ${plan.route.endpoint} route needs ${r.missingKey} (save it with timmy keys or on the app's Models page, or set it in the environment Timmy runs in), so opening it would be refused`;
       return said(1, [words], { error: words, plan, plan_hash: hash, startable: false, missing_env: r.missingKey });
     }
     routeVars = r.env;

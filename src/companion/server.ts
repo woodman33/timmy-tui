@@ -162,7 +162,7 @@ import { ConnectorOps, mountConnectorOps, tregState, type ConnectorDeps } from '
 import { verifyHello } from './identity/middleware.js';
 import { SESSION_WORDS, sessionTokenOf } from './identity/session.js';
 import { mountConnections } from './connections.js';
-import { applyHomeKeys, savedKeysFor } from '../setup/home-keys.js';
+import { applyHomeKeys, savedKeysFor, withoutHomeApplied } from '../setup/home-keys.js';
 import { mountChatRun } from './chat-run.js';
 import { boardDocsOf, mountTimmyApp } from './timmy-app.js';
 import { tildePath } from '../utils/home-scrub.js';
@@ -1051,11 +1051,13 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
       const own = Boolean(u && !u.operator);
       const p = own ? userProjectOf(req) : projectFor(req);
       if (!p || !u) return null;
-      const env = own ? identity.envOf(req) : { ...chatEnv() };
-      // round R26: a session's program finds the keys the chat finds and the ones saved in the Timmy home (the environment's
-      // own win); until R26 a harness route read the environment only, so a key saved on a page was "NOT set" for it
+      // round R26: `env` is what a session's program is started with: the environment as the person's own shell set it,
+      // without the variables `timmy app` filled from the Timmy home. `keys` is where a route's own key is looked up (the
+      // chat's keys and the ones saved in the Timmy home; the environment's own win). Until R26 a harness route read the
+      // environment only, so a key saved on a page was "NOT set" for it. A program gets `env` and its route's variables.
+      const env = own ? identity.envOf(req) : withoutHomeApplied(chatEnv());
       const withHome = { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) };
-      return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env: savedKeysFor(withHome, p.root) };
+      return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env, keys: savedKeysFor(withHome, p.root) };
     },
     ...(options.master ? options.master : {}),
   });

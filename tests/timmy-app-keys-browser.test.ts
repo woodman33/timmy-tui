@@ -9,8 +9,8 @@
  *   3. Ollama Cloud takes a pasted key the same way;
  *   4. the other keys Timmy can use: Hugging Face, OrcaRouter, AnonRouter, Venice, Cloudflare, Roboflow, the tldraw licence;
  *      one is saved, shown by fingerprint, forgotten;
- *   5. the harness routes find what was saved (until R26 they read the environment only), and the app's config hands the
- *      page the saved licence;
+ *   5. the harness routes find what was saved (until R26 they read the environment only), the app's config hands the
+ *      page the saved licence, and a session opened on a route is started with that route's key only;
  *   6. on the real server, the key routes need the launch token.
  *
  * Real: the companion, its routes, the app's bundle, providers.json in a Timmy home of this test.
@@ -30,6 +30,7 @@ import { buildApp } from '../scripts/canvas/build-app.mjs';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
 import { appRoot } from '../src/companion/timmy-app.js';
 import { browserPath, launchBrowser } from './helpers/companion-page-kit.js';
+import { FakeSessionEngine } from './helpers/fake-session-engine.js';
 
 const shots = process.env.TIMMY_MASTER_SHOTS;
 const fake = (what: string): string => `FAKE-${what}-${randomBytes(10).toString('hex')}`;
@@ -61,6 +62,8 @@ describe.skipIf(!browserPath)('keys are entered on the Providers page and kept i
   const ollamaCom = fakeProvider('/api/tags', '{"models":[{"name":"fake-cloud-model-a"},{"name":"fake-cloud-model-b"}]}');
   const realFetch = globalThis.fetch;
   const left: string[] = [];
+  /** records what a session's program would be started with; no program is started (tests/helpers/fake-session-engine.ts) */
+  const engine = new FakeSessionEngine();
   const problems: string[] = [];
   const outside: string[] = [];
   const DEAD = fake('or-revoked');
@@ -108,7 +111,7 @@ describe.skipIf(!browserPath)('keys are entered on the Providers page and kept i
     writeFileSync(join(home, 'providers.json'), JSON.stringify({ ollama_host: 'http://127.0.0.1:9', openrouter_api_key: DEAD }), { mode: 0o600 });
     const env = { TIMMY_HOME: home, TIMMY_SETTINGS_DIR: process.env.TIMMY_SETTINGS_DIR, PATH: process.env.PATH };
     process.env.TIMMY_REPO = root;
-    companion = await startCompanionServer(0, { chatEnv: env, workspace: { env } });
+    companion = await startCompanionServer(0, { chatEnv: env, workspace: { env }, master: { sessionOpts: { engine } } });
     origin = `http://127.0.0.1:${companion.port}`;
     token = /#t=([0-9a-f]{64})$/.exec(companion.url)![1];
     context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -209,7 +212,7 @@ describe.skipIf(!browserPath)('keys are entered on the Providers page and kept i
     await expect.poll(() => page.locator(`${row('huggingface')} .ta-result`).allInnerTexts()).toEqual(['Forgotten: providers.json in the Timmy home no longer holds the Hugging Face token.']);
   });
 
-  it('5. the harness routes find what was saved, and the app’s config hands the page the saved licence', async () => {
+  it('5. the harness routes find what was saved, the app’s config hands the page the saved licence, and a session gets its route’s key only', async () => {
     const anon = fake('anonrouter');
     const licence = `tldraw-FAKE-${randomBytes(40).toString('hex')}`;
     await paste(`${row('anonrouter')} .ta-keyform`, anon);
@@ -231,6 +234,14 @@ describe.skipIf(!browserPath)('keys are entered on the Providers page and kept i
     // the licence is the one thing the page is handed (tldraw checks it in the page)
     const config = await (await api('/api/app/config')).json() as { licenseKey: string | null };
     expect(config.licenseKey).toBe(licence);
+    // a session opened on a route is started with that route's key and nothing else that was saved: not the other providers'
+    // keys, not the licence, and not this route's key under its own name (a recording engine: no program is started)
+    const opened = await api('/api/master/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ program: ['x'], route: 'anonrouter:some-model' }) });
+    expect(opened.ok, await opened.clone().text()).toBe(true);
+    const given = engine.opened.at(-1)!.env;
+    expect(given).toMatchObject({ OPENAI_API_KEY: anon, OPENAI_BASE_URL: 'https://api.anonrouter.ai/v1', OPENAI_MODEL: 'some-model', TIMMY_SESSION_ENDPOINT: 'anonrouter' });
+    for (const name of ['ANONROUTER_API_KEY', 'OPENROUTER_API_KEY', 'OLLAMA_API_KEY', 'TLDRAW_LICENSE_KEY', 'CLOUDFLARE_ACCOUNT_ID']) expect(given[name], name).toBeUndefined();
+    for (const secret of [licence, String(providers().openrouter_api_key), String(providers().ollama_cloud_api_key)]) expect(JSON.stringify(given).includes(secret)).toBe(false);
   });
 
   it('6. on the real server the key routes need the launch token, and a request from another site is refused', async () => {

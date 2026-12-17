@@ -93,7 +93,7 @@ describe('an agent asks for a session: the plan is kept and nothing starts (roun
 
     const keyless = proposeSession({ harness: 'pi', route: 'openrouter:some/model' }, root, agent(engine, { env: {} }));
     expect(keyless.code).toBe(1);
-    expect(keyless.lines[0]).toMatch(/^not asked: the openrouter route needs OPENROUTER_API_KEY set in the environment Timmy runs in/);
+    expect(keyless.lines[0]).toMatch(/^not asked: the openrouter route needs OPENROUTER_API_KEY \(save it with timmy keys or on the app's Models page, or set it in the environment Timmy runs in\)/);
     expect(keyless.json).toMatchObject({ startable: false, missing_env: 'OPENROUTER_API_KEY' });
 
     class NotHere extends FakeSessionEngine { preflight(): string | null { return 'pi is not on this machine’s PATH'; } }

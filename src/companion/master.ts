@@ -51,7 +51,13 @@ import { readChain, receiptsPath } from '../utils/receipts.js';
 
 type Env = Record<string, string | undefined>;
 
-export interface MasterScope { principal: string; operator: boolean; project: { name: string; root: string }; env: Env }
+export interface MasterScope {
+  principal: string; operator: boolean; project: { name: string; root: string };
+  /** what a session's program is started with (and its route's variables) */
+  env: Env;
+  /** where a route's key is looked up and reported as set (SessionOpts.keys); never handed to a program. Absent: `env`. */
+  keys?: Env;
+}
 export interface MasterContext {
   withToken: express.RequestHandler;
   withUser: express.RequestHandler;
@@ -232,7 +238,7 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
     receiptsKept.set(root, { sig, rows });
     return rows;
   };
-  const optsOf = (scope: MasterScope): SessionOpts => ({ by: 'person', env: scope.env as NodeJS.ProcessEnv, ...(ctx.sessionOpts ?? {}) });
+  const optsOf = (scope: MasterScope): SessionOpts => ({ by: 'person', env: scope.env as NodeJS.ProcessEnv, ...(scope.keys ? { keys: scope.keys as NodeJS.ProcessEnv } : {}), ...(ctx.sessionOpts ?? {}) });
   const send = (res: express.Response, scope: MasterScope, status: number, body: unknown): void => {
     // no home path leaves the companion in a route's own words. A screen is the terminal's own text: it is sent as the
     // terminal has it (the operator's own, on a route only the operator reads), so its hash is the hash of what is shown.
@@ -297,7 +303,7 @@ export function mountMaster(app: express.Express, ctx: MasterContext): void {
     }));
     send(res, scope, 200, {
       ok: true, project: { name: scope.project.name }, operator: true, here: here(req),
-      engines, harnesses, endpoints: endpointRows(env), sessions, not_listed: listed.json.not_listed ?? 0, pending,
+      engines, harnesses, endpoints: endpointRows((scope.keys ?? env) as NodeJS.ProcessEnv), sessions, not_listed: listed.json.not_listed ?? 0, pending,
       receipts: receiptsOf(root), skills,
     });
   });

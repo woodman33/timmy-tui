@@ -17,7 +17,9 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appUrlOf, runApp } from '../src/app/launch.js';
 import { startCompanionServer, type CompanionServer } from '../src/companion/server.js';
-import { APP_NOT_BUILT, appPolicy } from '../src/companion/timmy-app.js';
+import express from 'express';
+import { APP_NOT_BUILT, appPolicy, mountTimmyApp } from '../src/companion/timmy-app.js';
+import { saveHomeKey } from '../src/setup/home-keys.js';
 
 const TOKEN = 'b'.repeat(64);
 
@@ -164,5 +166,40 @@ describe('timmy app (R12): the launcher', () => {
       expect(await runApp([], { root: empty, out: (l) => lines.push(l) })).toBe(69);
       expect(lines.at(-1)).toBe(`timmy app: ${APP_NOT_BUILT}`);
     } finally { rmSync(empty, { recursive: true, force: true }); }
+  });
+});
+
+describe('the licence the app\'s config hands a page (round R26): from the environment, else the one saved in the Timmy home; a signed-in user\'s own first', () => {
+  let box = ''; let server: ReturnType<typeof createServer>; let base = '';
+  const homes: Record<string, string> = {};
+  const licenceOf = async (user?: string) => ((await (await fetch(`${base}/api/app/config`, user ? { headers: { 'X-FAKE-User': user } } : {})).json()) as { licenseKey: string | null }).licenseKey;
+  beforeAll(async () => {
+    box = mkdtempSync(join(tmpdir(), 'r26-app-licence-'));
+    for (const who of ['companion', 'alice', 'bob']) { homes[who] = join(box, who); mkdirSync(homes[who]!, { recursive: true, mode: 0o700 }); }
+    const app = express();
+    // (the real mount; the guards are a test's: no token, and a user is whoever the request says)
+    mountTimmyApp(app, {
+      withToken: (_req, _res, next) => { next(); },
+      env: { TIMMY_HOME: homes.companion },
+      projectOf: (req) => { const who = req.get('X-FAKE-User'); return who && homes[who] ? { name: 'p', root: box, env: { TIMMY_HOME: homes[who] } } : { name: 'p', root: box }; },
+    });
+    server = createServer(app);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => { await new Promise<void>((r) => server.close(() => r())); if (box) rmSync(box, { recursive: true, force: true }); });
+
+  it('no licence anywhere: none; the companion\'s saved one is handed to its own page and to a user who has none of their own', async () => {
+    expect(await licenceOf()).toBeNull();
+    saveHomeKey('tldraw', 'tldraw-FAKE-the-companions-saved-licence', { TIMMY_HOME: homes.companion });
+    expect(await licenceOf()).toBe('tldraw-FAKE-the-companions-saved-licence');
+    expect(await licenceOf('bob')).toBe('tldraw-FAKE-the-companions-saved-licence');
+  });
+
+  it('a signed-in user who saved their own gets their own; the companion\'s page and the other user are unchanged', async () => {
+    saveHomeKey('tldraw', 'tldraw-FAKE-alices-own-saved-licence', { TIMMY_HOME: homes.alice });
+    expect(await licenceOf('alice')).toBe('tldraw-FAKE-alices-own-saved-licence');
+    expect(await licenceOf()).toBe('tldraw-FAKE-the-companions-saved-licence');
+    expect(await licenceOf('bob')).toBe('tldraw-FAKE-the-companions-saved-licence');
   });
 });

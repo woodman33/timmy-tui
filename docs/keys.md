@@ -47,11 +47,17 @@ Keys are kept in `providers.json` in the Timmy home (`TIMMY_HOME`, by default `~
 
 - A variable the environment sets is used before a saved key, and is never changed by Timmy. The app and `timmy keys` say
   which one is in use.
-- `timmy app` reads the saved keys when it starts and when one is saved or forgotten on the page, so the page, the boards and
-  the terminals it opens have them without an export line in a shell profile.
-- A terminal opened from the Master page is given the keys its route needs. The program in it can read them, as it could
-  read a variable your shell exports.
-- `timmy session …` in a terminal finds them the same way: a variable the environment sets, else the saved key.
+- `timmy app` reads the saved keys when it starts and when one is saved or forgotten on the page, so the page and the
+  boards have them without an export line in a shell profile.
+- A session (a terminal opened from the Master page, or `timmy session …`) looks its route's key up in the environment,
+  then in the saved keys, and hands the program that one key as `OPENAI_API_KEY` with the route's address. The saved keys of
+  other providers and the licence are not given to the program. What your own shell exports is given to it, as before.
+- The keys Timmy's own code reads (Hugging Face, Cloudflare, Roboflow, the tldraw licence) are put into the environment of
+  the `timmy app` process itself. Other programs that process starts, apart from sessions, can read them there, as they
+  could read a variable your shell exports. OrcaRouter, AnonRouter and Venice keys are a route's key only and are never put
+  there.
+- With accounts configured, a signed-in person's own saved licence is the one their page gets; without one, the
+  companion's.
 
 ## The routes on this computer
 

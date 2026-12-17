@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ENDPOINTS } from '../src/session/routes.js';
-import { HOME_KEYS, applyHomeKeys, checkHomeKeyShape, forgetHomeKey, homeKey, homeKeyRows, isHomeApplied, saveHomeKey, savedKeysFor } from '../src/setup/home-keys.js';
+import { HOME_KEYS, applyHomeKeys, checkHomeKeyShape, forgetHomeKey, homeKey, homeKeyRows, isHomeApplied, saveHomeKey, savedKeysFor, withoutHomeApplied } from '../src/setup/home-keys.js';
 
 let box = '';
 let env: Record<string, string | undefined> = {};
@@ -128,6 +128,28 @@ describe('the other keys Timmy can use, kept in the Timmy home (home-keys.ts)', 
     expect(proc.TLDRAW_LICENSE_KEY).toBe('FAKE-licence-typed-in-the-terminal-since');
     // no providers.json at all: nothing is done
     expect(applyHomeKeys({ TIMMY_HOME: join(box, 'empty') })).toEqual({ applied: [], kept: [], removed: [] });
+  });
+
+  it('a key only a route uses is never put into the process; a session\'s program is started without what Timmy filled in', () => {
+    // which keys Timmy's own code reads in its process, and which are a route's key and nothing else
+    expect(HOME_KEYS.filter((k) => !k.inProcess).map((k) => k.id)).toEqual(['orcarouter', 'anonrouter', 'venice']);
+    const anon = fake('anonrouter'); const roboflow = fake('roboflow'); const mine = fake('hf-from-my-shell');
+    saveHomeKey('anonrouter', anon, env);
+    saveHomeKey('roboflow', roboflow, env);
+    saveHomeKey('huggingface', fake('hf-saved'), env);
+    const proc: Record<string, string | undefined> = { ...env, HF_TOKEN: mine, OTHER: 'kept' };
+    expect(applyHomeKeys(proc)).toEqual({ applied: ['ROBOFLOW_API_KEY'], kept: ['HF_TOKEN'], removed: [] });
+    expect(proc.ANONROUTER_API_KEY).toBeUndefined();
+    // the rows still say the route's key is saved (it is: a session looks it up there)
+    expect(homeKeyRows(proc).find((r) => r.id === 'anonrouter')).toMatchObject({ set: true, saved: true, from: 'providers.json' });
+    // what a session's program is started with: the person's own environment, not what Timmy filled in
+    const forProgram = withoutHomeApplied(proc);
+    expect(forProgram).toMatchObject({ HF_TOKEN: mine, OTHER: 'kept' });
+    expect(forProgram.ROBOFLOW_API_KEY).toBeUndefined();
+    expect(JSON.stringify(forProgram)).not.toContain(roboflow);
+    expect(proc.ROBOFLOW_API_KEY, 'the process itself keeps it').toBe(roboflow);
+    // and where a session looks its route's key up holds the saved ones
+    expect(savedKeysFor(forProgram, join(box, 'project'))).toMatchObject({ ANONROUTER_API_KEY: anon, ROBOFLOW_API_KEY: roboflow, HF_TOKEN: mine });
   });
 
   it('a session finds the keys the chat finds and the saved ones, in a copy: the environment given is not written', () => {

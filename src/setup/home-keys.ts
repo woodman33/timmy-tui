@@ -27,6 +27,12 @@ export interface HomeKey {
   name: string;
   /** what it is called inside a sentence ("the Hugging Face token") */
   noun: string;
+  /**
+   * Whether Timmy's own code reads this variable in its process (VoxVision, the boards' licence, the agent passport). Only
+   * these are put into `timmy app`'s own environment (applyHomeKeys). The rest are a route's key and nothing else: a
+   * session looks them up when it opens on that route, and they are never in the process's environment.
+   */
+  inProcess: boolean;
   /** the variable Timmy's code reads */
   env: string;
   /** where it is kept in providers.json */
@@ -40,14 +46,14 @@ export interface HomeKey {
 }
 
 export const HOME_KEYS: readonly HomeKey[] = [
-  { id: 'huggingface', name: 'Hugging Face', noun: 'Hugging Face token', env: 'HF_TOKEN', field: 'hf_token', kind: 'key', uses: 'Harness terminals on the Hugging Face route (huggingface:<model>).', page: 'https://huggingface.co/settings/tokens' },
-  { id: 'orcarouter', name: 'OrcaRouter', noun: 'OrcaRouter key', env: 'ORCAROUTER_API_KEY', field: 'orcarouter_api_key', kind: 'key', uses: 'Harness terminals on the OrcaRouter route (orcarouter:<model>).' },
-  { id: 'anonrouter', name: 'AnonRouter', noun: 'AnonRouter key', env: 'ANONROUTER_API_KEY', field: 'anonrouter_api_key', kind: 'key', uses: 'Harness terminals on the AnonRouter route (anonrouter:<model>).' },
-  { id: 'venice', name: 'Venice', noun: 'Venice key', env: 'VENICE_API_KEY', field: 'venice_api_key', kind: 'key', uses: 'Harness terminals on the Venice route (venice:<model>).' },
-  { id: 'cloudflare', name: 'Cloudflare API token', noun: 'Cloudflare API token', env: 'CLOUDFLARE_API_TOKEN', field: 'cloudflare_api_token', kind: 'key', uses: 'Harness terminals on the Cloudflare Workers AI route (cloudflare:<model>); needs the account id too.', page: 'https://dash.cloudflare.com/profile/api-tokens' },
-  { id: 'cloudflare-account', name: 'Cloudflare account id', noun: 'Cloudflare account id', env: 'CLOUDFLARE_ACCOUNT_ID', field: 'cloudflare_account_id', kind: 'id', uses: 'Part of the Cloudflare Workers AI address. An id, not a secret.' },
-  { id: 'roboflow', name: 'Roboflow', noun: 'Roboflow key', env: 'ROBOFLOW_API_KEY', field: 'roboflow_api_key', kind: 'key', uses: 'VoxVision and the vision tools.' },
-  { id: 'tldraw', name: 'tldraw licence', noun: 'tldraw licence', env: 'TLDRAW_LICENSE_KEY', field: 'tldraw_license_key', kind: 'key', uses: 'The boards. Without it tldraw shows its own notice on them.' },
+  { id: 'huggingface', name: 'Hugging Face', noun: 'Hugging Face token', env: 'HF_TOKEN', field: 'hf_token', kind: 'key', inProcess: true, uses: 'Harness terminals on the Hugging Face route (huggingface:<model>).', page: 'https://huggingface.co/settings/tokens' },
+  { id: 'orcarouter', name: 'OrcaRouter', noun: 'OrcaRouter key', env: 'ORCAROUTER_API_KEY', field: 'orcarouter_api_key', kind: 'key', inProcess: false, uses: 'Harness terminals on the OrcaRouter route (orcarouter:<model>).' },
+  { id: 'anonrouter', name: 'AnonRouter', noun: 'AnonRouter key', env: 'ANONROUTER_API_KEY', field: 'anonrouter_api_key', kind: 'key', inProcess: false, uses: 'Harness terminals on the AnonRouter route (anonrouter:<model>).' },
+  { id: 'venice', name: 'Venice', noun: 'Venice key', env: 'VENICE_API_KEY', field: 'venice_api_key', kind: 'key', inProcess: false, uses: 'Harness terminals on the Venice route (venice:<model>).' },
+  { id: 'cloudflare', name: 'Cloudflare API token', noun: 'Cloudflare API token', env: 'CLOUDFLARE_API_TOKEN', field: 'cloudflare_api_token', kind: 'key', inProcess: true, uses: 'Harness terminals on the Cloudflare Workers AI route (cloudflare:<model>); needs the account id too.', page: 'https://dash.cloudflare.com/profile/api-tokens' },
+  { id: 'cloudflare-account', name: 'Cloudflare account id', noun: 'Cloudflare account id', env: 'CLOUDFLARE_ACCOUNT_ID', field: 'cloudflare_account_id', kind: 'id', inProcess: true, uses: 'Part of the Cloudflare Workers AI address. An id, not a secret.' },
+  { id: 'roboflow', name: 'Roboflow', noun: 'Roboflow key', env: 'ROBOFLOW_API_KEY', field: 'roboflow_api_key', kind: 'key', inProcess: true, uses: 'VoxVision and the vision tools.' },
+  { id: 'tldraw', name: 'tldraw licence', noun: 'tldraw licence', env: 'TLDRAW_LICENSE_KEY', field: 'tldraw_license_key', kind: 'key', inProcess: true, uses: 'The boards. Without it tldraw shows its own notice on them.' },
 ];
 
 export const homeKey = (id: string): HomeKey | undefined => HOME_KEYS.find((k) => k.id === id);
@@ -70,8 +76,8 @@ const savedBody = (env: Env): Record<string, unknown> | null => {
 };
 
 /**
- * Fills the variables of HOME_KEYS that this environment does not set from the Timmy home, and takes back the ones an
- * earlier call filled that the Timmy home no longer holds. A variable the environment itself sets is never touched.
+ * Fills the variables of HOME_KEYS that Timmy's own code reads in its process (inProcess) and that this environment does
+ * not set, from the Timmy home, and takes back the ones an earlier call filled that the Timmy home no longer holds. A variable the environment itself sets is never touched.
  * Returns names only.
  */
 export function applyHomeKeys(env: Env = process.env): { applied: string[]; kept: string[]; removed: string[] } {
@@ -83,10 +89,22 @@ export function applyHomeKeys(env: Env = process.env): { applied: string[]; kept
     const now = text(env[k.env]);
     const wasMine = isHomeApplied(env, k.env);
     if (now && !wasMine) { mine.delete(k.env); out.kept.push(k.env); continue; }
-    const saved = text(body[k.field]);
+    // (a key only a route uses is looked up by the session that opens on that route; it is not put here)
+    const saved = k.inProcess ? text(body[k.field]) : '';
     if (saved) { env[k.env] = saved; mine.set(k.env, saved); out.applied.push(k.env); }
     else if (wasMine) { delete env[k.env]; mine.delete(k.env); out.removed.push(k.env); }
   }
+  return out;
+}
+
+/**
+ * This environment without the variables applyHomeKeys filled in: what the person's own environment set, and nothing Timmy
+ * added from the Timmy home. A program Timmy starts for a session is given this (and its route's own variables), so a key
+ * saved for one provider is not readable by a program that runs on another. A new object.
+ */
+export function withoutHomeApplied(env: Env): Env {
+  const out: Env = { ...env };
+  for (const k of HOME_KEYS) if (isHomeApplied(env, k.env)) delete out[k.env];
   return out;
 }
 
@@ -102,7 +120,8 @@ export function withHomeKeys(env: Env): Env {
 }
 
 /**
- * This environment with the saved keys a session's program may need and the environment does not set: the keys of
+ * Where a session LOOKS UP its route's key (never the program's own environment: src/session/service.ts hands the program
+ * its route's variables only). This environment with the saved keys the environment does not set: the keys of
  * HOME_KEYS from the Timmy home, and the two chat keys as the chat itself would find them. A new object: nothing is
  * written to `env`. The environment's own variables win.
  */
