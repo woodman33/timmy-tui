@@ -33,6 +33,9 @@ const initial = {
   menuAll: false,
   dock: read(DOCK, '') === 'open',
   projects: null, // GET /api/projects (accounts) — null until asked
+  // each app by id: 'ok' (it can open here), or why not ('not-installed', 'no-entry', 'not-built'; 'waiting': no source
+  // from its owner yet); null until GET /api/apps answered. The rail marks an app that cannot open (shell.jsx).
+  apps: null,
   projectId: null,
   license: null, // the canvas SDK's own licence readout (pages/canvas.jsx, license-state.js), once the Canvas opened
   canvasIo: null, // { export(), import() } while the Canvas is open
@@ -75,6 +78,19 @@ export async function loadConfig() {
   const c = await getJson(`/api/app/config${projectQuery()}`);
   if (g === generation) set({ config: c });
   return c;
+}
+
+/** What GET /api/apps answered, kept for the rail: each app's id with 'ok' or the word for why it cannot open here. */
+export function noteApps(r) {
+  set({ apps: r && r.ok && Array.isArray(r.apps) ? Object.fromEntries(r.apps.map((a) => [a.id, a.hostable ? 'ok' : (a.problemKind || 'waiting')])) : null });
+}
+
+/** The apps of this project's page (GET /api/apps), for the rail: asked when the page starts and when the project changes. */
+export async function loadApps() {
+  const g = generation;
+  const r = await getJson(`/api/apps${projectQuery()}`);
+  if (g === generation) noteApps(r);
+  return r;
 }
 
 /** The Chat's view of the project (route, choice, providers, the saved conversation); the local Ollama only with permission. */
@@ -129,6 +145,7 @@ export async function switchProject(id) {
   generation += 1;
   set({ projectId: id || null, turn: null, view: null, viewError: '', chooseResult: null, note: '', models: {}, pull: null });
   await loadConfig();
+  loadApps();
   await refreshView();
 }
 

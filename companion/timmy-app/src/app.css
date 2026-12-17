@@ -62,6 +62,12 @@ button { font: inherit; }
   background: radial-gradient(ellipse at 0% 50%, var(--timmy-ui-accent-glow, rgba(214,170,100,.18)), transparent 70%), var(--timmy-ui-elev-raised, #1C2936); box-shadow: var(--ta-lit); }
 .ta-rail-item[aria-current="page"]::before { content: ""; position: absolute; left: -14px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--timmy-ui-accent, #D6AA64); }
 .ta-rail-glyph { width: 18px; text-align: center; color: var(--timmy-ui-text-muted, #9AAFC3); font-size: 13px; }
+/* (2026-12-17) an app that cannot open here (shell.jsx): a muted title and a hollow ring at the row's end, so it is not told
+   by colour alone; its words are in the button's name and title. Folded to icons (a window wide enough for a rail: a
+   phone's drawer keeps the words, and the ring its place at the row's end), the ring sits at the icon's corner. */
+.ta-rail-item.is-off:not([aria-current="page"]) .ta-rail-title { color: var(--timmy-ui-text-muted, #9AAFC3); }
+.ta-rail-off { flex: none; width: 8px; height: 8px; margin-left: auto; box-sizing: border-box; border: 1.5px solid var(--timmy-ui-text-muted, #9AAFC3); border-radius: 50%; }
+@media (min-width: 761px) { .ta-app.is-slim .ta-rail-off { position: absolute; top: 7px; right: 17px; margin: 0; } }
 .ta-rail-item[aria-current="page"] .ta-rail-glyph { color: var(--timmy-ui-accent-soft, #EAD0A3); }
 
 /* ── the top bar ── */

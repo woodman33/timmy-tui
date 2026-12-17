@@ -24,7 +24,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { JobManager } from '../../jobs/index.js';
 import { appendReceipt, readChain } from '../../utils/receipts.js';
 import { projectId } from '../../project/index.js';
-import { appDataDir, hostProblem, installedRevision, installedSource, MiniAppHost, principalKey } from './host.js';
+import { appDataDir, hostProblem, hostProblemKind, installedRevision, installedSource, MiniAppHost, principalKey } from './host.js';
 import { MINI_APPS, miniAppOf } from './registry.js';
 import { deliverInto } from './receipts.js';
 import { OPERATIONS } from '../workflow-ops.js';
@@ -91,6 +91,9 @@ export function mountMiniApps(app: express.Application, deps: MiniAppDeps): Mini
       return {
         id: a.id, title: a.title, kind: a.kind, lead: a.lead, availability: a.availability,
         hostable: a.availability === 'hostable' && problem === null, problem, running, observed: a.observed,
+        // why it cannot start as a word the page branches on (./host.ts hostProblemKind), and the variable its folder is named in
+        problemKind: a.availability === 'hostable' ? hostProblemKind(a, deps.env) : null,
+        folderVariable: a.host?.sourceEnv ?? null,
         theme: a.host?.theme ?? null,
         frame: a.host?.frame ?? null,
         installed: a.availability === 'hostable' ? installedSource(a, deps.env) : null,
