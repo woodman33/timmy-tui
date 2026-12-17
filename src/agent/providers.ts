@@ -1,119 +1,25 @@
 // OpenRouter is primary. The fallback accepts only installed local Ollama
 // weights: a localhost endpoint can also advertise cloud-backed models.
+//
+// R10 (H169; the lead's note of 2026-10-22): the probe (probeOllama, assertLocalOllamaModel, getLocalOllamaBaseUrl) moved below
+// both the agent and the Models rail's catalog, unchanged, to src/models/ollama-list.ts; every caller imports it from here as
+// before. The catalog reads it there, so it imports nothing of the agent.
+import { cloudModelTag, validOllamaModelName } from '../setup/ollama-models.js';
+import { assertLocalOllamaModel, getLocalOllamaBaseUrl, ollamaDeadline } from '../models/ollama-list.js';
 
-export interface OllamaProbeResult {
-  ok: boolean;
-  models: string[];
-  latencyMs?: number;
-}
+export {
+  assertLocalOllamaModel, getLocalOllamaBaseUrl, listLocalOllama, probeOllama,
+  type LocalOllamaListing, type LocalOllamaModelInfo, type OllamaAnswer, type OllamaProbeResult,
+} from '../models/ollama-list.js';
 
-export interface LocalOllamaModelInfo {
-  name: string;
-  capabilities: string[];
-  contextLength: number | null;
-  format: string;
-  family: string | null;
-  parameterSize: string | null;
-  quantizationLevel: string | null;
-}
-
-function deadline(timeoutMs: number): AbortSignal {
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
-    throw new Error('Ollama timeout must be an integer from 1 to 120000 milliseconds');
-  }
-  return AbortSignal.timeout(timeoutMs);
-}
-
-/** Resolve a local client endpoint without permitting credentials or redirects. */
-export function getLocalOllamaBaseUrl(base?: string): string {
-  const configured = base ?? process.env.OLLAMA_HOST ?? 'http://localhost:11434';
-  const url = new URL(configured.includes('://') ? configured : `http://${configured}`);
-  if (!['http:', 'https:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-      url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-    throw new Error('Local Ollama requires a loopback HTTP(S) origin without credentials, path or query');
-  }
-  return url.origin;
-}
-
+// R4 (H103): one rule for each, kept with the chat's model list (src/setup/ollama-models.ts: the setup imports nothing outside
+// its folder), the same regular expressions as were here.
 function cloudTag(model: string): boolean {
-  return /(?:^|[:/_-])cloud(?:$|[:/_-])/i.test(model);
+  return cloudModelTag(model);
 }
 
 function validModelName(model: string): boolean {
-  return typeof model === 'string' && model.length > 0 && model.length <= 512 &&
-    !/[\s\x00-\x1f\x7f]/.test(model);
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown> : {};
-}
-
-/** Read-only verification; does not load or download model weights. */
-export async function assertLocalOllamaModel(
-  model: string,
-  timeoutMs = 1500,
-  options: { baseUrl?: string; signal?: AbortSignal } = {},
-): Promise<LocalOllamaModelInfo> {
-  if (!validModelName(model) || cloudTag(model)) {
-    throw new Error('Local Ollama fallback refuses cloud-backed or invalid model tags');
-  }
-  const ownDeadline = deadline(timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, ownDeadline]) : ownDeadline;
-  const base = getLocalOllamaBaseUrl(options.baseUrl);
-  const response = await fetch(`${base}/api/show`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model }), signal, redirect: 'error',
-  });
-  if (!response.ok) throw new Error(`Ollama model verification failed: HTTP ${response.status}`);
-  const data = record(await response.json());
-  if ((data.remote_host !== undefined && data.remote_host !== null && data.remote_host !== '') ||
-      (data.remote_model !== undefined && data.remote_model !== null && data.remote_model !== '')) {
-    throw new Error('Local Ollama fallback refuses cloud-backed model metadata');
-  }
-  const details = record(data.details);
-  const format = details.format;
-  const capabilities = Array.isArray(data.capabilities)
-    ? data.capabilities.filter((value): value is string => typeof value === 'string') : [];
-  if ((format !== 'gguf' && format !== 'safetensors') || !capabilities.includes('completion')) {
-    throw new Error('Ollama model metadata does not establish installed local completion weights');
-  }
-  const contextLengths = Object.entries(record(data.model_info))
-    .filter(([key, value]) => key.endsWith('.context_length') && Number.isSafeInteger(value) && Number(value) > 0)
-    .map(([, value]) => Number(value));
-  const stringField = (key: string) => typeof details[key] === 'string' ? details[key] as string : null;
-  return {
-    name: model, capabilities, format,
-    contextLength: contextLengths.length ? Math.min(...contextLengths) : null,
-    family: stringField('family'), parameterSize: stringField('parameter_size'),
-    quantizationLevel: stringField('quantization_level'),
-  };
-}
-
-/** Only verified local completion models are reported as fallback candidates. */
-export async function probeOllama(timeoutMs = 1500): Promise<OllamaProbeResult> {
-  try {
-    const start = Date.now();
-    const signal = deadline(timeoutMs);
-    const base = getLocalOllamaBaseUrl();
-    const response = await fetch(`${base}/api/tags`, { signal, redirect: 'error' });
-    if (!response.ok) return { ok: false, models: [] };
-    const data = record(await response.json());
-    if (!Array.isArray(data.models) || data.models.length > 256) return { ok: false, models: [] };
-    const candidates = [...new Set(data.models.map(value => record(value).name)
-      .filter((name): name is string => typeof name === 'string' && validModelName(name) && !cloudTag(name)))];
-    const checked = await Promise.all(candidates.map(async model => {
-      try {
-        await assertLocalOllamaModel(model, timeoutMs, { baseUrl: base, signal });
-        return model;
-      } catch { return null; }
-    }));
-    const models = checked.filter((model): model is string => model !== null);
-    return { ok: models.length > 0, models, latencyMs: Date.now() - start };
-  } catch {
-    return { ok: false, models: [] };
-  }
+  return validOllamaModelName(model);
 }
 
 /** Input should come from probeOllama; completion rechecks metadata before use. */
@@ -131,7 +37,7 @@ export async function ollamaChatCompletion(
   messages: { role: string; content: string }[],
   timeoutMs = 60_000,
 ): Promise<string> {
-  const signal = deadline(timeoutMs);
+  const signal = ollamaDeadline(timeoutMs);
   const base = getLocalOllamaBaseUrl();
   await assertLocalOllamaModel(model, Math.min(timeoutMs, 1500), { baseUrl: base, signal });
   const response = await fetch(`${base}/v1/chat/completions`, {

@@ -1,0 +1,62 @@
+/* Round R24: Logs (pages/logs.jsx) — only this page's own parts; the shell's ta-panel / ta-table / ta-facts do the rest.
+   Colours are the app's tokens: text, secondary, muted, the accent for a selection, focus (amber) for what waits on a
+   person, verified (green) for nothing but a verified chain. A failed line is said in words and marked, never by colour alone. */
+.tx-logs-panel { min-height: 0; height: 100%; }
+.tx-logs-panel > .ta-panel-body, .tx-logs-panel > div:last-child { min-height: 0; }
+.tx-logs-wrap { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.tx-logs-scroll { flex: 1 1 auto; min-height: 200px; max-height: calc(100vh - 360px); overflow: auto; margin: 0 -6px; }
+.tx-logs-table { table-layout: fixed; font-family: var(--timmy-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
+.tx-logs-table th { position: sticky; top: 0; z-index: 1; background: var(--timmy-ui-surface, #111A23); font-family: var(--timmy-ui-font, inherit); }
+.tx-logs-table th:nth-child(1) { width: 76px; }
+.tx-logs-table th:nth-child(2) { width: 68px; }
+.tx-logs-table th:nth-child(3) { width: 132px; }
+.tx-logs-table th:nth-child(5) { width: 150px; }
+.tx-logs-table td { padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-logs-table tbody tr { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.tx-logs-table tbody tr:hover td { background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); }
+.tx-logs-table tbody tr:focus-visible { outline: 2px solid var(--timmy-ui-focus, #FFB000); outline-offset: -2px; }
+.tx-logs-table tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--timmy-ui-accent, #D6AA64); }
+.tx-logs-time { color: var(--timmy-ui-text-muted, #9AAFC3); font-variant-numeric: tabular-nums; }
+.tx-logs-what { color: var(--timmy-ui-text, #ECF1F5); }
+.tx-logs-col-tag { color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-logs-from { display: inline-block; min-width: 46px; padding: 1px 6px; border: 1px solid var(--ta-edge); border-radius: 6px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; text-align: center; color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-logs-from.is-receipt { border-color: var(--timmy-ui-border, #44586B); color: var(--timmy-ui-text, #ECF1F5); }
+.tx-logs-state { color: var(--timmy-ui-text-secondary, #BDCADA); }
+.tx-logs-state.is-attention { color: var(--timmy-ui-focus, #FFB000); }
+.tx-logs-state.is-attention::before { content: "! "; }
+.tx-logs-state.is-failure { color: var(--timmy-ui-text, #ECF1F5); font-weight: 600; }
+.tx-logs-state.is-failure::before { content: "✕ "; color: var(--timmy-ui-focus, #FFB000); }
+.tx-logs-new { position: absolute; right: 14px; bottom: 12px; padding: 6px 12px; border: 1px solid var(--timmy-ui-accent, #D6AA64); border-radius: 999px; background: var(--timmy-ui-surface, #111A23); color: var(--timmy-ui-text, #ECF1F5); font-size: 12px; cursor: pointer; }
+.tx-logs-new:hover { background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); }
+.tx-logs-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tx-logs-paused, .tx-logs-stale { margin: 0; font-size: 12px; color: var(--timmy-ui-focus, #FFB000); }
+.tx-logs-stale { padding: 8px 2px 0; }
+.tx-logs-empty { display: grid; gap: 12px; justify-items: start; }
+.tx-logs-chain { font-size: 13px; }
+.tx-logs-find { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; }
+.tx-logs-find-k { font-size: 10px; letter-spacing: .16em; color: var(--timmy-ui-text-muted, #9AAFC3); }
+.tx-logs-find-input { width: 200px; padding: 5px 10px; }
+.tx-logs-detail { display: grid; gap: 10px; min-width: 0; }
+.tx-logs-detail-title { margin: 0; font-size: 14px; color: var(--timmy-ui-text, #ECF1F5); overflow-wrap: anywhere; }
+.tx-logs-detail-k { margin: 6px 0 0; font-size: 10px; letter-spacing: .16em; color: var(--timmy-ui-text-muted, #9AAFC3); }
+.tx-logs-raw { margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; border: 1px solid var(--ta-edge); border-radius: 10px; background: var(--timmy-ui-canvas, #0B1118); color: var(--timmy-ui-text-secondary, #BDCADA); font-family: var(--timmy-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1024px) { .tx-logs-col-tag { display: none; } .tx-logs-find-input { width: 140px; } }
+/* a phone: the shell lets a table scroll sideways there; a log line is read whole instead. A line is two rows of text:
+   its time and its state, then its words (which wrap). The list still follows its end, and the selected line's record
+   is right under it (pages/logs.jsx brings it into view). */
+@media (max-width: 760px) {
+  .ta-table.tx-logs-table { display: block; overflow: visible; }
+  .tx-logs-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  .tx-logs-table tbody { display: block; }
+  .tx-logs-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time state" "what what"; column-gap: 12px; row-gap: 2px; padding: 7px 8px; border-bottom: 1px solid var(--ta-edge); }
+  .tx-logs-table tbody td { display: block; padding: 0; border: 0; }
+  .tx-logs-table tbody td:nth-child(2), .tx-logs-table tbody td.tx-logs-col-tag { display: none; }
+  .tx-logs-table tbody td.tx-logs-time { grid-area: time; font-size: 11px; }
+  .tx-logs-table tbody td.tx-logs-state { grid-area: state; font-size: 11px; }
+  .tx-logs-table tbody td.tx-logs-what { grid-area: what; white-space: normal; overflow-wrap: anywhere; }
+  .ta-table.tx-logs-table tbody tr:hover td, .ta-table.tx-logs-table tr[aria-selected="true"] td { background: none; }
+  .ta-table.tx-logs-table tr[aria-selected="true"] td:first-child { box-shadow: none; }
+  .tx-logs-table tbody tr:hover, .tx-logs-table tbody tr[aria-selected="true"] { background: var(--timmy-ui-highlight, rgba(255,255,255,.06)); }
+  .tx-logs-table tbody tr[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--timmy-ui-accent, #D6AA64); }
+  .tx-logs-scroll { max-height: 58vh; }
+}

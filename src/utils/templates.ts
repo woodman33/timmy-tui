@@ -87,8 +87,7 @@ export function listTemplates(dir?: string): string[] {
 }
 
 // Template market v0 — bundled "pro" templates, installable into the local
-// library. Offline and honest: market = curated bundles today, a hosted
-// store later (that's the paid tier per the research rulings).
+// library. Offline and honest: the market is curated bundles.
 export const MARKET_TEMPLATES: Record<string, { kind: string; total: number; beats: { at: number; dur: number; label: string; text: string }[]; blurb: string }> = {
   'music-video-30s': {
     kind: 'storyboard', total: 30, blurb: '6 beats × 5s — hook/verse/chorus/bridge/drop/outro',

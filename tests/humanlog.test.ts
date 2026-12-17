@@ -32,7 +32,7 @@ describe('human log layer', () => {
   });
 
   it('hides noise: per-line telemetry and mode changes', () => {
-    expect(humanizeLine('[2026-08-11T03:54:52.247Z] Telemetry sync: man33.workers.dev/telemetry')).toBeNull();
+    expect(humanizeLine('[2026-08-11T03:54:52.247Z] Telemetry sync: example.workers.dev/telemetry')).toBeNull();
     expect(humanizeLine('[2026-08-11T11:28:44.213Z] [INFO] [mode.change] {"mode":"brief"}')).toBeNull();
   });
 

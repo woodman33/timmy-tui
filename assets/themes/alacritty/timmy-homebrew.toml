@@ -1,0 +1,32 @@
+# Timmy Homebrew for Alacritty (generated from src/term/palettes.ts by scripts/ui/themes.ts; do not edit)
+[colors.primary]
+background = "#000000"
+foreground = "#f2efe9"
+
+[colors.cursor]
+cursor = "#ffb000"
+text = "#000000"
+
+[colors.selection]
+background = "#333333"
+text = "CellForeground"
+
+[colors.normal]
+black = "#070707"
+red = "#ff5f56"
+green = "#28fe14"
+yellow = "#ffb000"
+blue = "#6ca8ff"
+magenta = "#b58cff"
+cyan = "#5cc8d6"
+white = "#e8e4d9"
+
+[colors.bright]
+black = "#8e8e93"
+red = "#ff8a80"
+green = "#00d700"
+yellow = "#ffc94d"
+blue = "#9cc3ff"
+magenta = "#d0b3ff"
+cyan = "#8ee3ec"
+white = "#f2efe9"

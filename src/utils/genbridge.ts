@@ -4,15 +4,15 @@ import { homedir } from 'os';
 import { spawn } from 'child_process';
 import type { GenerationProvider } from './providers.js';
 
-// TIMMY → generation-agent bridge. The user's openrouter-agent
-// (~/Desktop/Ebay-Selling-Cards/tools/openrouter-agent) already owns the
-// OpenRouter/Venice/WaveSpeed clients and their async job plumbing; TIMMY
-// shells into its one-shot npm scripts detached and seals the run locally.
+// TIMMY → generation-agent bridge. A generation agent in a folder of its own
+// (TIMMY_GEN_AGENT_DIR names it) owns the OpenRouter/Venice/WaveSpeed clients
+// and their async job plumbing; TIMMY shells into its one-shot npm scripts
+// detached and seals the run locally.
 
 export function locateGenAgent(): string | null {
   const candidates = [
     process.env.TIMMY_GEN_AGENT_DIR,
-    join(homedir(), 'Desktop', 'Ebay-Selling-Cards', 'tools', 'openrouter-agent')
+    join(homedir(), 'Desktop', 'Ebay-Selling-Cards', 'tools', 'openrouter-agent') // @private-line one computer's own folder (the public source reads TIMMY_GEN_AGENT_DIR only)
   ].filter(Boolean) as string[];
   for (const dir of candidates) {
     if (existsSync(join(dir, 'package.json'))) return dir;

@@ -1,0 +1,206 @@
+{
+  "v": 1,
+  "$comment": "What the public source tree takes from this repository (scripts/release/export-public.mjs reads it). The tree is the source of the timmy-tui package: what a person needs to build and run Timmy with their own keys. Lists the build already keeps (package.json files, the build's runtime assets, tsconfig's include) and the imports of those files are followed by the tool; this file adds the source folders and root files of a build, names what never goes, and holds the last scan's rules. It is not part of the public tree.",
+  "include": [
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "vitest.config.ts",
+    "boot.cjs",
+    "cli.tsx",
+    "timmy.ts",
+    "headless.ts",
+    "LICENSE",
+    ".npmrc",
+    ".env.example",
+    "src/**",
+    "companion/timmy-app/**",
+    "companion/studio-canvas/**",
+    "scripts/copy-runtime-assets.mjs",
+    "scripts/companion-web-build.mjs",
+    "scripts/generate-version.ts",
+    "scripts/timmy-dev.mjs",
+    "scripts/canvas/**",
+    "tests/isolation-setup.ts",
+    "tests/heartbeat-setup.ts",
+    "tests/globalsetup.ts",
+    "tests/stuck-file-reporter.ts",
+    "tests/master-*.test.ts",
+    "tests/timmy-app-master-*.test.ts",
+    "tests/timmy-app-logs-browser.test.ts",
+    "tests/privacy-scan-reads-the-tree.test.ts",
+    "tests/privacy-fixture-made-up.test.ts",
+    "tests/timmy-app-camera-guard.test.ts",
+    "tests/timmy-app-workspace-*-browser.test.ts",
+    "tests/overview-every-section.test.ts"
+  ],
+  "exclude": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/.DS_Store",
+    "release/**",
+    "scripts/release/**",
+    "docs/**",
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "src/cloud/**",
+    "src/venue/**",
+    "src/agent/terminal-softwares.md",
+    "src/companion/cloudflare-worker.ts"
+  ],
+  "overlay": "release/public/overlay",
+  "package": {
+    "keepScripts": [
+      "start",
+      "timmy",
+      "timmy:doctor",
+      "timmy:setup",
+      "dev",
+      "build",
+      "build:canvas",
+      "build:app",
+      "test",
+      "version:generate",
+      "prebuild",
+      "pretest",
+      "prepack",
+      "prepublishOnly",
+      "agent",
+      "cmcp"
+    ],
+    "set": {
+      "description": "Timmy TUI: a terminal and browser workspace for running AI agents with your own keys."
+    },
+    "unset": []
+  },
+  "privacyPatterns": {
+    "dropIds": [
+      "pii.person_name",
+      "net.mac_nvidia_oui",
+      "net.hostname_spark",
+      "net.other_hosts",
+      "custody.*",
+      "brand.*",
+      "media.personal"
+    ],
+    "keepHashed": [
+      "identity.fixture"
+    ],
+    "dropIgnore": [
+      "docs/JOURNAL\\.md$",
+      "lanes/privacy/sanitize\\.mjs$"
+    ]
+  },
+  "forbid": [
+    {
+      "id": "private-mark",
+      "re": "@private-(begin|end|line)",
+      "why": "a private region's mark was left in"
+    },
+    {
+      "id": "price",
+      "re": "\\$\\s?\\d+(\\.\\d\\d)?\\s?(/|per)\\s?(mo|month|yr|year|seat)\\b|\\$\\s?\\d{2,}(\\.\\d\\d)?\\s+(pack|plan|tier|licen[cs]e|lifetime)\\b",
+      "why": "a price"
+    },
+    {
+      "id": "checkout",
+      "re": "(checkout|buy)\\.stripe\\.com",
+      "why": "a checkout link"
+    },
+    {
+      "id": "paid-tier",
+      "re": "\\bTimmy Pro\\b|paid tier|\\bUltra Pro\\b|\\bEdge Pro\\b|feat/pro-cli|docs/PRO\\.md",
+      "why": "the paid tier"
+    },
+    {
+      "id": "cloud-console",
+      "re": "\\btimmy cloud\\b|\\{ name: 'cloud'|/cloud (status|use|help)\\b|\\bsrc/cloud/|cloud/(answer|cli|commands|read|repl|store|token)\\.(js|ts)\\b|cloud/(overview|config)\\.json",
+      "why": "the hosting console (it stays in the private repository)",
+      "skip": [
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "hosting-section",
+      "re": "\\bHosting(Section|Item|Step)\\b|\\bhosting(Section|Lines|Html|Item)\\b|\\bov-(hosting|order)\\b|\\bProviderSpend\\b|provider spend|['\"]hosting['\"]|\\bhosting:",
+      "why": "the overview's hosting section or the provider's spend (they stay in the private repository)",
+      "only": [
+        "src/overview/**",
+        "src/repl/**",
+        "src/cli.ts",
+        "tests/**"
+      ]
+    },
+    {
+      "id": "personal-email",
+      "re": "[A-Za-z0-9._%+-]+@(gmail|icloud|me|yahoo|hotmail|outlook|proton)\\.(com|me)\\b",
+      "why": "a personal email address",
+      "skip": [
+        "companion/studio-canvas/licenses/**",
+        "lanes/privacy/fixtures/**",
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "private-names",
+      "re": "Founder\\s+Terminal|founder-terminal|sceneforge tree|marketing-plan|never push publicly|launch-assets/",
+      "why": "a private folder or product name"
+    },
+    {
+      "id": "strategy",
+      "re": "go-to-market|\\binvestors?\\b|fundrais|\\bcompetitors?\\b|business model|monetiz|\\bmoat\\b|pitch deck",
+      "why": "strategy or positioning language",
+      "skip": [
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "home-path",
+      "re": "/Users/(?!someuser\\b|you\\b|me\\b|name\\b|example\\b|[A-Z<{$])[a-z][a-z0-9._-]+/",
+      "why": "a home path",
+      "flags": "",
+      "skip": [
+        "lanes/privacy/**",
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "workers-subdomain",
+      "re": "\\b(?!example\\.|your-|<)[a-z0-9-]+\\.workers\\.dev\\b",
+      "why": "a Cloudflare account's subdomain",
+      "skip": [
+        "lanes/privacy/**",
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "pages-subdomain",
+      "re": "\\b(?!example\\.|your-|<)[a-z0-9-]+\\.pages\\.dev\\b",
+      "why": "a Cloudflare Pages project's address",
+      "skip": [
+        "lanes/privacy/**",
+        "package-lock.json"
+      ]
+    }
+  ],
+  "privateScanner": {
+    "$comment": "The last scan also runs this repository's own privacy scanner (lanes/privacy/scan.mjs) over the tree with its full pattern set: the site's own names and the hashed identity terms. The names stay in the scanner's files and are not repeated here. A literal word the scanner has no rule for goes in .timmy/private/public-export-forbid.json (never tracked).",
+    "failOn": [
+      "critical",
+      "high",
+      "medium"
+    ],
+    "alsoFailOnIds": [
+      "pii.person_name",
+      "brand.*",
+      "custody.*"
+    ],
+    "skip": [
+      "lanes/privacy/fixtures/**",
+      "companion/studio-canvas/LICENSE-tldraw.md",
+      "companion/studio-canvas/licenses/**"
+    ]
+  }
+}
