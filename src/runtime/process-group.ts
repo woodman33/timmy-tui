@@ -63,13 +63,21 @@ function pidAlive(pid: number): boolean {
  * init that reaps orphans late (some containers' first process never does) kept a job whose last process had ended
  * "running", so recovery never settled it. On Linux /proc says whether it is a zombie; elsewhere the signal check is the
  * answer, as for groupLive.
+ *
+ * 2026-12-17: the two looks are not one moment. An init reaps a zombie when it chooses to; when that fell between the
+ * signal check (passed: the zombie was still there) and the /proc read (failed: no such process), this said "runs" of a
+ * process that had just ended and gone. A job's record was then read as live an instant after it had been read as stale,
+ * and recovery left its agent run "just ended: /recover again" where it records it as interrupted (GitHub's gate, run
+ * 50048386947; tests/process-group-reaped-between-looks.test.ts). So a read that fails asks the signal check once more:
+ * a process that is gone by then does not run. One whose /proc entry cannot be read but which is still there runs, as
+ * before (the cautious answer).
  */
 export function pidRuns(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
   if (!pidAlive(pid)) return false;
   if (process.platform !== 'linux') return true;
   let stat: string;
-  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return true; }
+  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return pidAlive(pid); }
   const state = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0];
   return state !== 'Z' && state !== 'X';
 }
