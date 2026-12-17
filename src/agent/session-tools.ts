@@ -22,6 +22,7 @@
 import { tool } from '@openrouter/sdk/lib/tool.js';
 import { z } from 'zod/v4';
 import { SENDS_MAX, TTL_MAX } from '../session/contract.js';
+import { sessionKeyLookup } from '../setup/home-keys.js';
 import { PLAN_NOTE_MAX, listSessions, proposeSession, readSession, sendToSession, waitForPlan, waitSession, type Said } from '../session/service.js';
 
 export interface SessionToolOptions {
@@ -29,7 +30,7 @@ export interface SessionToolOptions {
   /** where the service seals instead of the project's store (tests) */
   storeDir?: string;
   /** the service's options instead of its own (a test's engine, clock and sleep) */
-  service?: Pick<import('../session/service.js').SessionOpts, 'engine' | 'env' | 'now' | 'sleep'>;
+  service?: Pick<import('../session/service.js').SessionOpts, 'engine' | 'env' | 'keys' | 'now' | 'sleep'>;
 }
 
 /** How long session_propose waits for the person when it is not told (seconds), and the most it may be told. */
@@ -44,7 +45,9 @@ const HOW_TO_OPEN = 'A person opens a session to agents on the Master page (+, w
 const said = (r: Said): Record<string, unknown> => ({ ...r.json, words: r.lines.join('\n').slice(0, 2000) });
 
 export function createSessionTools(o: SessionToolOptions) {
-  const opts = () => ({ by: 'agent' as const, ...(o.storeDir ? { storeDir: o.storeDir } : {}), ...(o.service ?? {}) });
+  // (round R26) what the agent asks for is checked against the saved keys too: a route whose key was saved on the Models
+  // page is not refused as having none (the person still opens it, and the program still gets its route's variables only)
+  const opts = () => ({ by: 'agent' as const, ...(o.storeDir ? { storeDir: o.storeDir } : {}), ...(sessionKeyLookup(o.service ?? {}, o.root()) as { keys?: NodeJS.ProcessEnv }), ...(o.service ?? {}) });
 
   const list = tool({
     name: 'session_list',

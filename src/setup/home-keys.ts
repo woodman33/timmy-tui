@@ -237,3 +237,13 @@ export function forgetHomeKey(id: string, env: Env = process.env): HomeKeyResult
   const row = rowOf(k, stillEnv ? env : { ...env, [k.env]: undefined }, rest);
   return { ok: true, removed: had, row, words };
 }
+
+/**
+ * For a caller in this process that was given no environment of its own (the terminal's `timmy session`, Timmy's MCP tools,
+ * the chat's session tools): the lookup a session needs for its route's key, this process's environment with the saved
+ * keys it does not set. A caller that was handed an environment or a lookup (a test, the companion's Master scope) keeps
+ * what it was handed: nothing is read from the Timmy home on its behalf.
+ */
+export function sessionKeyLookup(opts: { env?: Env; keys?: Env }, cwd: string): { keys?: Env } {
+  return opts.env || opts.keys ? {} : { keys: savedKeysFor(process.env, cwd) };
+}

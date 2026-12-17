@@ -8,6 +8,7 @@ import { chooseProject } from '../project/index.js';
 import { ENGINES, MODES, SESSION_REFUSED_EXIT, SESSION_SCHEMA, SENDS_MAX, TTL_MAX } from './contract.js';
 import { parseSessionArgs, sessionDo, type SessionDoOpts } from './cli.js';
 import { ENDPOINTS } from './routes.js';
+import { sessionKeyLookup } from '../setup/home-keys.js';
 
 const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required });
 const text = { type: 'string' };
@@ -100,6 +101,8 @@ export async function callSessionTool(name: string, args: Record<string, unknown
     if ('error' in chosen) return { schema: SESSION_SCHEMA, ok: false, error: chosen.error, exit_code: 1 };
     root = chosen.root;
   }
-  const said = await sessionDo(p, root, { ...opts, by: 'agent' });
+  // (round R26) a route's key is looked up in the saved keys too, as the Master page and `timmy session` look it up; the
+  // program still gets its route's variables only
+  const said = await sessionDo(p, root, { ...(sessionKeyLookup(opts, root) as Pick<SessionDoOpts, 'keys'>), ...opts, by: 'agent' });
   return { ...said.json, exit_code: said.code, ...(said.code === SESSION_REFUSED_EXIT ? { refused: true } : {}), lines: said.lines };
 }

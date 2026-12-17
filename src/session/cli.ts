@@ -2,7 +2,7 @@
 // turn their arguments into the same argv, so one parser and one runner check both.
 import { readFileSync } from 'node:fs';
 import { chooseProject } from '../project/index.js';
-import { savedKeysFor } from '../setup/home-keys.js';
+import { sessionKeyLookup } from '../setup/home-keys.js';
 import { ENGINE_INFO, SESSION_ID, SESSION_SCHEMA } from './contract.js';
 import { TmuxEngine } from './engines/tmux.js';
 import { harnessProfiles } from './harnesses.js';
@@ -272,7 +272,7 @@ export async function sessionMain(argv: string[], o: { json?: boolean } = {}): P
   // (round R26) from the terminal too, a route's key is looked up in the keys saved in the Timmy home (the app's Models
   // page, `timmy keys`) when the environment does not set it. The program still gets this environment and its route's
   // variables only: the saved keys of other providers are not handed to it.
-  const said = await sessionDo(p, root, { by: 'person', keys: savedKeysFor(process.env, root) });
+  const said = await sessionDo(p, root, { by: 'person', ...(sessionKeyLookup({}, root) as Pick<SessionOpts, 'keys'>) });
   if (p.json) process.stdout.write(`${JSON.stringify({ ...said.json, exit_code: said.code })}\n`);
   else (said.code === 2 ? process.stderr : process.stdout).write(`${said.lines.join('\n')}\n`);
   return said.code;
