@@ -27,7 +27,10 @@ button { font: inherit; }
 /* ── the frame: rail | main (top bar, page, dock, footer) ── */
 .ta-app { display: grid; grid-template-columns: var(--ta-rail) minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden;
   background: var(--timmy-ui-elev-canvas, #080B0F); }
-.ta-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; }
+/* (2026-12-17) one track, as wide as the column and no wider. A grid's automatic track is at least as wide as the min-content
+   of its widest row; with no track named, a top bar whose words did not fit beside its tools made every row of the column
+   (the bar, the page, the dock) wider than a phone's window, and the right edge of all of it was cut off. */
+.ta-main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; }
 .ta-pagewrap { min-height: 0; overflow: auto; }
 
 /* ── the rail ── */
@@ -69,9 +72,15 @@ button { font: inherit; }
   background: var(--timmy-ui-elev-top, #0E151D); }
 .ta-menu { display: none; border: 1px solid var(--ta-edge); border-radius: 9px; background: var(--timmy-ui-surface, #111A23); color: var(--timmy-ui-text, #ECF1F5); width: 36px; height: 34px; cursor: pointer; }
 .ta-crumb { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--timmy-ui-text-muted, #9AAFC3); white-space: nowrap; }
-.ta-crumb-root { overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
-.ta-crumb-page { color: var(--timmy-ui-text, #ECF1F5); }
-.ta-topbar-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+/* (2026-12-17) the bar's words give way to its tools, which keep their size. The project's name alone shrinks, to an
+   ellipsis; the page's title does not (a share of the shrinking, however small, would put an ellipsis on a title that
+   fits). On the narrowest phones the name and its stroke step aside (the last rule here) and the title has the room,
+   with an ellipsis of its own only when it is longer than the bar. */
+.ta-crumb-root { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
+.ta-crumb-sep { flex: none; }
+.ta-crumb-page { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--timmy-ui-text, #ECF1F5); }
+.ta-topbar-tools { margin-left: auto; flex: none; display: flex; align-items: center; gap: 10px; }
+@media (max-width: 380px) { .ta-crumb-root, .ta-crumb-sep { display: none; } }
 .ta-theme, .ta-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; border: 1px solid var(--ta-edge); background: var(--timmy-ui-canvas, #080B0F); box-shadow: inset 0 1px 3px var(--ta-shade); }
 .ta-theme button, .ta-seg button { font-size: 12px; padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--timmy-ui-text-secondary, #BDCADA); cursor: pointer; }
 .ta-theme button[aria-pressed="true"], .ta-seg button[aria-pressed="true"], .ta-seg button[aria-selected="true"] { background: var(--timmy-ui-elev-raised, #1C2936); color: var(--timmy-ui-text, #ECF1F5); box-shadow: var(--timmy-ui-shadow-raised, none); }
