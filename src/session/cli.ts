@@ -2,6 +2,7 @@
 // turn their arguments into the same argv, so one parser and one runner check both.
 import { readFileSync } from 'node:fs';
 import { chooseProject } from '../project/index.js';
+import { savedKeysFor } from '../setup/home-keys.js';
 import { ENGINE_INFO, SESSION_ID, SESSION_SCHEMA } from './contract.js';
 import { TmuxEngine } from './engines/tmux.js';
 import { harnessProfiles } from './harnesses.js';
@@ -268,7 +269,9 @@ export async function sessionMain(argv: string[], o: { json?: boolean } = {}): P
     }
     root = chosen.root;
   }
-  const said = await sessionDo(p, root, { by: 'person' });
+  // (round R26) from the terminal too, a session finds the keys saved in the Timmy home (the app's Models page, `timmy keys`)
+  // that the environment does not set: a copy of the environment, nothing of this process's is changed
+  const said = await sessionDo(p, root, { by: 'person', env: savedKeysFor(process.env, root) });
   if (p.json) process.stdout.write(`${JSON.stringify({ ...said.json, exit_code: said.code })}\n`);
   else (said.code === 2 ? process.stderr : process.stdout).write(`${said.lines.join('\n')}\n`);
   return said.code;

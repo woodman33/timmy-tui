@@ -887,3 +887,21 @@ html:root {
 /* a disabled button takes no pointer events, so the browser's own slow tip never comes up for it; tips.js finds it by where
    the pointer is and shows why it is off (the dock's Add, Harvest, Ask and Trace say what to pick first) */
 .ta-app button:disabled:not([class*="tlui-"]) { pointer-events: none; }
+
+/* ── (round R26) keys pasted on the page: one field and one button; the rows of the other keys Timmy can use ── */
+.ta-keyform { display: grid; gap: 6px; min-width: 0; }
+/* the field's label is spoken, not shown: the heading right above it already names the key (said once) */
+.ta-keyform-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* (in a narrow card the button goes under the field, so the field stays wide enough to see what is pasted into it) */
+.ta-keyform-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.ta-keyform-input { flex: 1 1 190px; min-width: 0; box-sizing: border-box; padding: 7px 11px; border: 1px solid var(--timmy-ui-border, #44586B); border-radius: 10px; background: var(--ta-field); color: var(--timmy-ui-text, #ECF1F5); font: 13px var(--timmy-ui-font-mono, ui-monospace, "SF Mono", Menlo, monospace); box-shadow: inset 0 2px 5px var(--ta-shade); }
+.ta-keyform-input:focus-visible { border-color: var(--timmy-ui-accent, #D6AA64); outline: none; }
+.ta-keydetails { margin-top: 2px; }
+.ta-keydetails[open] { display: grid; gap: 8px; }
+.ta-keyrows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ta-keyrow { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 12px; border: 1px solid var(--ta-edge); border-radius: 12px; background: var(--ta-sunk); }
+.ta-keyrow-head { display: grid; gap: 3px; min-width: 0; }
+.ta-keyrow-name { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ta-keyrow-head p { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.ta-keyrow-facts { color: var(--timmy-ui-text-muted, #9AAFC3); }
+@media (max-width: 900px) { .ta-keyrows { grid-template-columns: minmax(0, 1fr); } }

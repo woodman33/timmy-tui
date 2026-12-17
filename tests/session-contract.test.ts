@@ -213,7 +213,7 @@ describe('model routes', () => {
     expect(parseRoute(`ollama:${'m'.repeat(201)}`)).toHaveProperty('error');
   });
 
-  it('the six endpoints, each with the name of its key variable and never a key', () => {
+  it('the seven endpoints, each with the name of its key variable and never a key', () => {
     expect(ENDPOINTS.map((e) => [e.id, e.baseUrl, e.keyEnv])).toEqual([
       ['ollama', 'http://127.0.0.1:11434/v1', null],
       ['openrouter', 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY'],
@@ -221,6 +221,8 @@ describe('model routes', () => {
       ['huggingface', 'https://router.huggingface.co/v1', 'HF_TOKEN'],
       // round R23 (named and not contacted: no key was entered)
       ['orcarouter', 'https://api.orcarouter.ai/v1', 'ORCAROUTER_API_KEY'],
+      // round R26 (the address AnonRouter's own documentation gives; named and not contacted: no key was entered)
+      ['anonrouter', 'https://api.anonrouter.ai/v1', 'ANONROUTER_API_KEY'],
       ['cloudflare', 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1', 'CLOUDFLARE_API_TOKEN'],
     ]);
   });

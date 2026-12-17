@@ -56,7 +56,7 @@ export function checkKeyShape(id: KeyedProvider, raw: unknown): { key: string } 
 type Body = Record<string, unknown>;
 
 /** providers.json as an object: absent (empty), or why it cannot be used (never overwritten then). */
-function readBody(file: string): { body: Body } | { why: string } {
+export function readBody(file: string): { body: Body } | { why: string } {
   let raw: string;
   try { raw = readFileSync(file, 'utf8'); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -70,7 +70,7 @@ function readBody(file: string): { body: Body } | { why: string } {
 }
 
 /** Writes providers.json: a temporary file (0600) beside it, flushed, renamed over it. */
-function writeBody(file: string, body: Body): void {
+export function writeBody(file: string, body: Body): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const tmp = join(dirname(file), `.providers.json.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
   let fd: number | undefined;

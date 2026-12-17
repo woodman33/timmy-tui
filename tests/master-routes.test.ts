@@ -153,7 +153,7 @@ describe.skipIf(!hasTmux)('the Master page’s routes, with real tmux (round R23
     expect(['kimi', 'kilo', 'cursor', 'crush'].map((id) => [id, harness(id)?.evidence, harness(id)?.program])).toEqual([['kimi', 'runtime-profile', 'kimi'], ['kilo', 'runtime-profile', 'kilo'], ['cursor', 'runtime-profile', 'cursor-agent'], ['crush', 'runtime-profile', 'crush']]);
     for (const h of r.body.harnesses) expect(typeof h.found, h.id).toBe('boolean');
     const endpoint = (id: string) => r.body.endpoints.find((e: any) => e.id === id);
-    expect(r.body.endpoints.map((e: any) => e.id)).toEqual(['ollama', 'openrouter', 'venice', 'huggingface', 'orcarouter', 'cloudflare']);
+    expect(r.body.endpoints.map((e: any) => e.id)).toEqual(['ollama', 'openrouter', 'venice', 'huggingface', 'orcarouter', 'anonrouter', 'cloudflare']);
     expect(endpoint('orcarouter')).toMatchObject({ base_url: 'https://api.orcarouter.ai/v1', key_env: 'ORCAROUTER_API_KEY', key_set: true, local: false });
     // an account's id goes into the address only for the program: every listing keeps the placeholder
     expect(endpoint('cloudflare')).toMatchObject({ base_url: 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1', key_env: 'CLOUDFLARE_API_TOKEN', key_set: false, url_env: 'CLOUDFLARE_ACCOUNT_ID', url_env_set: true });

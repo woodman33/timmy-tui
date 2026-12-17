@@ -2,7 +2,7 @@
 // its name and state once, its actions once, its endpoint facts in Details), the models on this computer (asked with permission
 // first), the cloud models an Ollama account adds, and OpenRouter's catalog. Choosing a model writes the setup's choice
 // (POST /api/chat/choose); "Continue to workspace" then opens the Chat.
-import { Catalog, ChooseResult, CloudModels, LocalModels, ProviderCard, chosenOf, whereOf } from '../models-parts.jsx';
+import { Catalog, ChooseResult, CloudModels, KeysPanel, LocalModels, ProviderCard, chosenOf, whereOf } from '../models-parts.jsx';
 import { Page, Panel } from '../shell.jsx';
 import { checkProvider, goTo, loadModels, useApp } from '../store.js';
 import { Button, Empty, Facts, StateWord } from '../ui.jsx';
@@ -51,6 +51,10 @@ export default function ModelsPage() {
             : <div className="ta-providers">{providers.map((p) => <ProviderCard key={p.id} p={p} theme={theme} />)}</div>}
         </Panel>
       </div>
+      {/* (round R26) the keys of the harness routes and the tools: Hugging Face, OrcaRouter, AnonRouter, Venice, Cloudflare, Roboflow, tldraw */}
+      <Panel id="keys" kicker="KEYS" title="Other keys Timmy can use">
+        <KeysPanel />
+      </Panel>
       <Panel id="catalog" kicker="CLOUD MODELS" title="OpenRouter’s catalog">
         <Catalog />
         <ChooseResult source="openrouter" />

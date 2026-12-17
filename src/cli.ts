@@ -56,6 +56,8 @@ Usage: timmy <command> [options]
 Commands:
   app             Timmy's main UI in your browser: a board of cards (tldraw) with live faces (Rive): models, chat, receipts
                   (starts the companion on 127.0.0.1 and opens it with its token; o opens it again, q stops; --port, --no-open)
+  keys            The keys Timmy can use (OpenRouter, Ollama Cloud, Hugging Face, OrcaRouter, AnonRouter, Venice, Cloudflare,
+                  Roboflow, the tldraw licence): list them by name, set one at a hidden prompt, import a NAME=value file, forget one
   repl            The inline REPL, also plain timmy: chat in your scrollback (timmy repl --demo needs no key)
   watch           The full-screen monitor (the Command Post); its browser companion is on 127.0.0.1 (q on HOME shows its address
                   with its token); --lan also serves it on your local network for a phone (plain HTTP; only on a network you trust);
@@ -193,7 +195,7 @@ if (cleanArgs.length === 0 && !args.includes('--help') && !args.includes('-h')) 
 }
 // the commands that print their own help
 const OWN_HELP: readonly string[] = [
-  'app', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect',
+  'app', 'keys', 'vision', 'repl', 'center', 'studio', 'receipts', 'tools', 'drop', 'act', 'md', 'evidence', 'op', 'workbench', 'workspace', 'connect',
   'cloud', // @private-line
   'fleet', 'decide',
 ];
@@ -558,6 +560,13 @@ if (command === 'app') {
   // the terminal: the companion starts on this computer and the browser opens /app with its token (src/app/launch.ts)
   const { runApp } = await import('./app/launch.js');
   process.exit(await runApp(cleanArgs.slice(1).concat(args.includes('--help') || args.includes('-h') ? ['--help'] : [])));
+}
+
+if (command === 'keys') {
+  // R26 (the operator's order of 2026-12-17): the keys Timmy can use, set and brought in from the terminal; the Timmy app's
+  // Models page writes the same store (src/setup/keys-cli.ts). The raw arguments after the verb go on: a file's path is its own.
+  const { runKeys } = await import('./setup/keys-cli.js');
+  process.exit(await runKeys(args.slice(args.indexOf('keys') + 1)));
 }
 
 if (command === 'watch') {

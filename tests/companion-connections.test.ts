@@ -141,6 +141,8 @@ let companion: Server;
 let base = '';
 let mounted: ReturnType<typeof mountConnections>;
 const events: Array<{ user: string } & ConnectionsEvent> = [];
+/** round R26: who a key of src/setup/home-keys.ts was saved or forgotten for (ConnectionsDeps.homeKeysChanged) */
+const changed: string[] = [];
 
 /** FAKE withUser (this test's): the user named by a header; 401 without one. The real one (C1) verifies a session JWT. */
 const fakeWithUser: express.RequestHandler = (req, res, next) => {
@@ -182,10 +184,10 @@ beforeEach(async () => {
   openrouter = fakeOpenRouter(); ollamaCom = fakeOllamaCom(); ollama = fakeOllama();
   routes = { 'https://openrouter.ai': await listen(openrouter.server), 'https://ollama.com': await listen(ollamaCom.server) };
   ollamaOrigin = await listen(ollama.server);
-  asked.length = 0; events.length = 0;
+  asked.length = 0; events.length = 0; changed.length = 0;
   vi.stubGlobal('fetch', routed); // the local probe (src/agent/providers.ts) asks through the global fetch
   const app = express();
-  mounted = mountConnections(app, { withUser: fakeWithUser, userEnv, fetch: routed, platform: 'linux', signInTimeoutMs: 60_000, confirmTimeoutMs: 60_000, notify: (user, e) => { events.push({ user, ...e }); } });
+  mounted = mountConnections(app, { withUser: fakeWithUser, userEnv, fetch: routed, platform: 'linux', signInTimeoutMs: 60_000, confirmTimeoutMs: 60_000, notify: (user, e) => { events.push({ user, ...e }); }, homeKeysChanged: (u) => { changed.push(u.id); } });
   companion = createServer(app);
   base = await listen(companion);
 });
@@ -533,6 +535,112 @@ describe('the Connections routes: the four providers under the signed-in user\'s
     const del = await realFetch(`${base}/api/connections/ollama-local`, as('alice', { method: 'DELETE' }));
     expect(del.status).toBe(400);
     expect((await jsonOf(del)).error).toContain('nothing is kept for Ollama (this computer)');
+  });
+
+  it('OpenRouter (round R26): a key pasted into the body is saved under the user\'s home and never echoed; a refused key is replaced by a pasted one; only the FAKE key endpoint is asked', async () => {
+    const bad = await post('/api/connections/openrouter/key', 'alice', { key: 'short' });
+    expect(bad.status).toBe(400);
+    expect((await jsonOf(bad)).error).toContain('20 to 512 characters');
+    expect((await post('/api/connections/openrouter/key', 'alice', { key: 'https://openrouter.ai/keys/not-a-key-but-an-address' })).status).toBe(400);
+    // a key OpenRouter does not know: saved, then refused by the check
+    const dead = `FAKE-or-revoked-${randomBytes(8).toString('hex')}`;
+    const first = await jsonOf(await post('/api/connections/openrouter/key', 'alice', { key: dead }));
+    expect(first.ok).toBe(true);
+    expect(JSON.stringify(first)).not.toContain(dead);
+    expect(first.fingerprint).toMatch(/^key [0-9a-f]{12}$/);
+    expect(String(first.words)).toMatch(/^Saved, not checked: /);
+    expect((first.state as Record<string, unknown>).state).toBe('saved, not checked');
+    const file = join(root, 'users', 'alice', 'timmy', 'providers.json');
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { openrouter_api_key: string }).openrouter_api_key).toBe(dead);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const refused = await jsonOf(await post('/api/connections/openrouter/check', 'alice', {}));
+    expect((refused.state as Record<string, unknown>).state).toBe('refused');
+    expect(String((refused.state as Record<string, unknown>).next)).toBe('Sign in again, or paste a new key from openrouter.ai/keys');
+    // the way on the words promise: a new key pasted over the refused one
+    const key = `FAKE-or-pasted-${randomBytes(8).toString('hex')}`;
+    openrouter.keys.add(key);
+    const saved = await jsonOf(await post('/api/connections/openrouter/key', 'alice', { key }));
+    expect(saved.ok).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain(key);
+    expect(saved.fingerprint).not.toBe(first.fingerprint);
+    expect((saved.state as Record<string, unknown>).state, 'the refusal was of the key before').toBe('saved, not checked');
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { openrouter_api_key: string }).openrouter_api_key).toBe(key);
+    const checked = await jsonOf(await post('/api/connections/openrouter/check', 'alice', {}));
+    expect((checked.state as Record<string, unknown>).state).toBe('checked');
+    expect(JSON.stringify(checked)).not.toContain(key);
+    // bob has none of it; the pages were told each change; nothing but the key endpoint was asked
+    expect((await cards('bob')).openrouter.state).toBe('not set up');
+    expect(events.filter((e) => e.user === 'alice' && e.provider === 'openrouter').map((e) => e.state)).toEqual(['saved, not checked', 'refused', 'saved, not checked', 'checked']);
+    expect(JSON.stringify(events)).not.toContain(key);
+    expect(asked.filter((a) => a.startsWith('https://openrouter.ai/'))).toEqual(['https://openrouter.ai/api/v1/key', 'https://openrouter.ai/api/v1/key']);
+    const gone = await jsonOf(await realFetch(`${base}/api/connections/openrouter`, as('alice', { method: 'DELETE' })));
+    expect(gone.removed).toBe(true);
+    expect((await cards('alice')).openrouter.state).toBe('not set up');
+  });
+
+  it('the other keys (round R26): listed by name, saved under the user\'s home, never echoed, nothing sent anywhere to check one; forgotten on DELETE', async () => {
+    const list = await jsonOf(await realFetch(`${base}/api/keys`, as('alice')));
+    expect(list).toMatchObject({ ok: true, schema: 'timmy.home-keys/1' });
+    const rows = list.keys as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.id)).toEqual(['huggingface', 'orcarouter', 'anonrouter', 'venice', 'cloudflare', 'cloudflare-account', 'roboflow', 'tldraw']);
+    expect(rows.every((r) => r.set === false && r.from === null)).toBe(true);
+    const bad = await post('/api/keys/huggingface', 'alice', { value: 'short' });
+    expect(bad.status).toBe(400);
+    expect((await post('/api/keys/nope', 'alice', { value: 'FAKE-value-0123456789' })).status).toBe(404);
+    expect(changed).toEqual([]);
+    const token = `FAKE-hf-token-${randomBytes(8).toString('hex')}`;
+    const saved = await jsonOf(await post('/api/keys/huggingface', 'alice', { value: token }));
+    expect(saved).toMatchObject({ ok: true, key: { id: 'huggingface', env: 'HF_TOKEN', set: true, saved: true, from: 'providers.json' } });
+    expect(JSON.stringify(saved)).not.toContain(token);
+    expect((saved.key as Record<string, unknown>).fingerprint).toMatch(/^key [0-9a-f]{12}$/);
+    const file = join(root, 'users', 'alice', 'timmy', 'providers.json');
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { hf_token: string }).hf_token).toBe(token);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // an id is shown as it is; a licence may be long
+    expect(await jsonOf(await post('/api/keys/cloudflare-account', 'alice', { value: 'acctfake123' }))).toMatchObject({ ok: true, key: { kind: 'id', value: 'acctfake123', fingerprint: null } });
+    expect((await post('/api/keys/tldraw', 'alice', { value: `tldraw-FAKE-${'x'.repeat(300)}` })).status).toBe(200);
+    expect(changed).toEqual(['alice', 'alice', 'alice']);
+    const after = (await jsonOf(await realFetch(`${base}/api/keys`, as('alice')))).keys as Array<Record<string, unknown>>;
+    expect(after.filter((r) => r.set).map((r) => r.id)).toEqual(['huggingface', 'cloudflare-account', 'tldraw']);
+    expect(JSON.stringify(after)).not.toContain(token);
+    // bob's are his own
+    expect(((await jsonOf(await realFetch(`${base}/api/keys`, as('bob')))).keys as Array<Record<string, unknown>>).every((r) => r.set === false)).toBe(true);
+    const gone = await jsonOf(await realFetch(`${base}/api/keys/huggingface`, as('alice', { method: 'DELETE' })));
+    expect(gone).toMatchObject({ ok: true, removed: true, key: { id: 'huggingface', set: false, saved: false } });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('hf_token');
+    expect(changed).toEqual(['alice', 'alice', 'alice', 'alice']);
+    // without a user: refused; and no request left this computer for any of it
+    expect((await realFetch(`${base}/api/keys`)).status).toBe(401);
+    expect((await realFetch(`${base}/api/keys/huggingface`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: token }) })).status).toBe(401);
+    expect(asked).toEqual([]);
+  });
+
+  it('the launch token (round R26): with a token guard given, every route here needs it before the user is looked at; the sign-in\'s callback alone does not', async () => {
+    const app = express();
+    const tokened: express.RequestHandler = (req, res, next) => { if (req.get('X-FAKE-Token') === 'yes') { next(); return; } refuseRequest(res, 401, 'FAKE withToken: no token on this request'); };
+    const guarded = mountConnections(app, { withToken: tokened, withUser: fakeWithUser, userEnv, fetch: routed, platform: 'linux', signInTimeoutMs: 60_000, confirmTimeoutMs: 60_000 });
+    const server = createServer(app);
+    const at = await listen(server);
+    try {
+      const routesHere: Array<[string, string]> = [
+        ['GET', '/api/connections'], ['POST', '/api/connections/openrouter/start'], ['POST', '/api/connections/openrouter/key'], ['POST', '/api/connections/openrouter/check'],
+        ['POST', '/api/connections/ollama-local/check'], ['POST', '/api/connections/ollama-local/pull'], ['POST', '/api/connections/ollama-local/pull/confirm'], ['POST', '/api/connections/ollama-local/pull/cancel'],
+        ['POST', '/api/connections/ollama-cloud/key'], ['POST', '/api/connections/ollama-cloud/check'], ['POST', '/api/connections/cloudflare'], ['DELETE', '/api/connections/openrouter'],
+        ['GET', '/api/keys'], ['POST', '/api/keys/huggingface'], ['DELETE', '/api/keys/huggingface'],
+      ];
+      for (const [method, path] of routesHere) {
+        // a user, a body with a key in it, and no token: refused before either is read
+        const r = await realFetch(`${at}${path}`, as('alice', { method, ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'FAKE-key-that-must-not-be-saved-0123', value: 'FAKE-key-that-must-not-be-saved-0123' }) } : {}) }));
+        expect(r.status, `${method} ${path}`).toBe(401);
+        expect(((await r.json()) as { error: string }).error, `${method} ${path}`).toContain('FAKE withToken');
+      }
+      expect(existsSync(join(root, 'users', 'alice', 'timmy', 'providers.json'))).toBe(false);
+      // with the token the same request is the user's
+      const ok = await realFetch(`${at}/api/keys`, as('alice', { headers: { 'X-FAKE-Token': 'yes' } }));
+      expect(ok.status).toBe(200);
+      // the callback is opened by OpenRouter's page: it carries a state and no token, and an unknown state is refused as before
+      expect((await realFetch(`${at}/api/connections/openrouter/callback/${'a'.repeat(22)}?code=FAKE`)).status).toBe(410);
+    } finally { guarded.close(); await close(server); }
   });
 
   it('Cloudflare: optional settings in the user\'s home, nothing sent to Cloudflare; https only, no credential in the address; removable', async () => {

@@ -162,6 +162,7 @@ import { ConnectorOps, mountConnectorOps, tregState, type ConnectorDeps } from '
 import { verifyHello } from './identity/middleware.js';
 import { SESSION_WORDS, sessionTokenOf } from './identity/session.js';
 import { mountConnections } from './connections.js';
+import { applyHomeKeys, savedKeysFor } from '../setup/home-keys.js';
 import { mountChatRun } from './chat-run.js';
 import { boardDocsOf, mountTimmyApp } from './timmy-app.js';
 import { tildePath } from '../utils/home-scrub.js';
@@ -911,7 +912,10 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
   // R11 round 4 (H170): the Connections screen's routes (/api/connections…), each under the signed-in user's own home; what
   // changes is told to that user's pages over their sockets ({ type: 'connections', provider, state, words })
   mountConnections(app, {
-    withUser: withUserOrOperator, userEnv: (u) => principalEnv(u),
+    withToken, withUser: withUserOrOperator, userEnv: (u) => principalEnv(u),
+    // round R26: a key saved or forgotten on the operator's page reaches this process's own environment at once (the
+    // licence the app's config hands the page, Roboflow, a harness route); a variable the environment itself set stays
+    homeKeysChanged: (u) => { if (u.operator && !options.chatEnv) applyHomeKeys(process.env); },
     notify: (userId, event) => { for (const [ws, v] of views) if (v.user && v.user.id === userId) sendTo(ws, event); },
   });
   // R11 round 4 (H169, contract C3): the page's chat is the real agent turn (POST /api/chat/turn SSE, /api/chat/answer,
@@ -1048,7 +1052,10 @@ export async function startCompanionServer(port = 3001, options: CompanionOption
       const p = own ? userProjectOf(req) : projectFor(req);
       if (!p || !u) return null;
       const env = own ? identity.envOf(req) : { ...chatEnv() };
-      return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env: { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) } };
+      // round R26: a session's program finds the keys the chat finds and the ones saved in the Timmy home (the environment's
+      // own win); until R26 a harness route read the environment only, so a key saved on a page was "NOT set" for it
+      const withHome = { ...env, TIMMY_HOME: env.TIMMY_HOME ?? baseHome(options.workspace?.env ?? process.env) };
+      return { principal: own ? `user:${u.id}` : 'operator', operator: !own, project: { name: p.name, root: p.root }, env: savedKeysFor(withHome, p.root) };
     },
     ...(options.master ? options.master : {}),
   });

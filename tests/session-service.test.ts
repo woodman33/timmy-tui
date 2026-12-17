@@ -505,6 +505,7 @@ describe('timmy session, the verbs (one runner for the CLI and the MCP tools)', 
       { id: 'ollama', key_env: null, key_set: null }, { id: 'openrouter', key_set: false }, { id: 'venice', key_env: 'VENICE_API_KEY', key_set: true }, { id: 'huggingface', key_set: false },
       // round R23: an id that goes into the address is named and said to be set or not, and the listed address keeps its placeholder
       { id: 'orcarouter', key_env: 'ORCAROUTER_API_KEY', key_set: false },
+      { id: 'anonrouter', key_env: 'ANONROUTER_API_KEY', key_set: false },
       { id: 'cloudflare', key_env: 'CLOUDFLARE_API_TOKEN', key_set: false, url_env: 'CLOUDFLARE_ACCOUNT_ID', url_env_set: false, base_url: 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1' },
     ]);
     expect(JSON.stringify([engines, harnesses, endpoints])).not.toContain(KEY);
