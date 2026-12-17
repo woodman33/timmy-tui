@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { projectId } from '../project/index.js';
 import { boardDir } from '../studio/boards.js';
 import { studioConfig } from '../studio/config.js';
+import { withHomeKeys } from '../setup/home-keys.js';
 import { CanvasDocuments, MAX_CANVAS_BYTES, canvasDir } from '../studio/document.js';
 import { installSteps, SIZE_NOTE, STARTER_MODELS } from '../setup/ollama-local.js';
 import { tildePath } from '../utils/home-scrub.js';
@@ -165,8 +166,13 @@ export function mountTimmyApp(app: express.Application, deps: TimmyAppDeps): { r
   app.use('/app/dist', policy, express.static(dist, { etag: true, index: false, fallthrough: true }));
   const guards = [deps.withToken, deps.withUser].filter((g): g is express.RequestHandler => typeof g === 'function');
   app.get('/api/app/config', ...guards, (req, res) => {
-    const config = studioConfig(deps.env ?? process.env);
     const p = (() => { try { return deps.projectOf ? deps.projectOf(req) : null; } catch { return null; } })();
+    // (round R26) the licence: the environment's, else the one saved on the page in the Timmy home (src/setup/home-keys.ts).
+    // A signed-in user's own (their environment's, else the one saved in their own Timmy home) is the one their page gets;
+    // without one, the companion's, as before.
+    const companions = withHomeKeys(deps.env ?? process.env);
+    const users = p && p.env ? withHomeKeys(p.env) : null;
+    const config = studioConfig((users && users.TLDRAW_LICENSE_KEY ? users : companions) as NodeJS.ProcessEnv);
     // R12 (the finish brief's private-cache scope): who this page reads as, as a short one-way key (never the id itself): the
     // page keys what it keeps in its browser (the Canvas desk) by it, so two principals on one browser never share a desk
     const u = (req as express.Request & { user?: { id?: unknown; operator?: boolean } }).user;

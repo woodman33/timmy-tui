@@ -4,8 +4,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { postJson } from './api.js';
 import { ProviderFace } from './rive.jsx';
-import { answerLocalPermission, cancelPull, checkProvider, choose, clearPull, confirmPull, loadModels, setSearch, startPull, useApp } from './store.js';
-import { Button, Empty, Out, StateWord } from './ui.jsx';
+import { answerLocalPermission, cancelPull, checkProvider, choose, clearPull, confirmPull, forgetKeyOf, forgetProviderKey, loadKeys, loadModels, saveKeyOf, saveProviderKey, setSearch, startPull, useApp } from './store.js';
+import { Button, Empty, Out, StateWord, keepKeys } from './ui.jsx';
 
 export const PROVIDER_NAMES = { openrouter: 'OpenRouter', 'ollama-local': 'Ollama on this computer', 'ollama-cloud': 'Ollama cloud', cloudflare: 'Cloudflare' };
 export const providerName = (id) => PROVIDER_NAMES[id] || id;
@@ -177,6 +177,76 @@ export function ChooseResult({ source }) {
   return <p className={`ta-result${r.ok ? ' is-ok' : ''}`} role="status">{r.words || r.error}</p>;
 }
 
+/**
+ * (round R26) A key pasted on the page. A password field, so it is never shown; sent once, in the body of one request to this
+ * page's own companion; then the field is cleared, whether or not the key was taken. The key is not kept in the page's state.
+ */
+export function KeyForm({ id, label, placeholder, onSave, secret = true, saveWord = 'Save key', clearOn = null }) {
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState(null);
+  // what this form last said is taken down when its owner says something newer about the same key ("Forgotten: …"): one line, the latest
+  useEffect(() => { setSaid(null); }, [clearOn]);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!value.trim() || busy) return;
+    const pasted = value;
+    setBusy(true);
+    setValue('');
+    const r = await onSave(pasted);
+    setBusy(false);
+    // (an owner that says the outcome itself, as a provider's card does with its state and line, answers ok with no words)
+    setSaid(r && (r.words || r.error) ? { ok: !!r.ok, words: r.words || r.error } : r && r.ok ? null : { ok: false, words: 'The companion did not answer.' });
+  };
+  return (
+    <form className="ta-keyform" data-keyform={id} onSubmit={submit} autoComplete="off" {...keepKeys}>
+      <label className="ta-keyform-label" htmlFor={`ta-key-${id}`}>{label}</label>
+      <div className="ta-keyform-row">
+        <input id={`ta-key-${id}`} className="ta-keyform-input" type={secret ? 'password' : 'text'} value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder}
+          autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-lpignore="true" data-1p-ignore="true" disabled={busy} />
+        <Button kind="primary" type="submit" disabled={busy || !value.trim()} title={value.trim() ? 'Save it in your Timmy home (providers.json, readable by you only)' : 'Paste it first'}>{busy ? 'Saving…' : saveWord}</Button>
+      </div>
+      {said ? <p className={`ta-result${said.ok ? ' is-ok' : ''}`} role="status">{said.words}</p> : null}
+    </form>
+  );
+}
+
+const KEY_PAGES = { openrouter: 'https://openrouter.ai/keys', 'ollama-cloud': 'https://ollama.com/settings/keys' };
+
+/** The other keys Timmy can use (GET /api/keys): each by name, set or not, where it is kept; a field to paste one. */
+export function KeysPanel() {
+  const keys = useApp((s) => s.keys);
+  const [busy, setBusy] = useState('');
+  const [said, setSaid] = useState({});
+  useEffect(() => { loadKeys(); }, []);
+  if (!keys) return <Empty>Reading the keys…</Empty>;
+  if (keys.error) return <Empty>{keys.error}</Empty>;
+  const forget = async (id) => { setBusy(id); const r = await forgetKeyOf(id); setBusy(''); setSaid((s) => ({ ...s, [id]: r && (r.words || r.error) ? { ok: !!r.ok, words: r.words || r.error } : null })); };
+  return (
+    <div className="ta-keys">
+      <p className="ta-muted">{keys.words}</p>
+      <ul className="ta-keyrows" aria-label="Other keys Timmy can use">
+        {keys.rows.map((k) => (
+          <li key={k.id} className="ta-keyrow" data-key={k.id} data-set={k.set ? 'yes' : 'no'}>
+            <div className="ta-keyrow-head">
+              <h3 className="ta-keyrow-name">{k.name} <StateWord word={k.set ? (k.from === 'environment' ? 'set in the environment' : 'saved') : 'not set'} live={k.set} /></h3>
+              <p className="ta-muted">{k.uses}</p>
+              <p className="ta-keyrow-facts"><code>{k.env}</code>{k.fingerprint ? <> · {k.fingerprint}</> : null}{k.value ? <> · {k.value}</> : null} · {k.words}</p>
+            </div>
+            <KeyForm id={k.id} label={k.kind === 'id' ? `${k.name}` : `${k.name}: paste it here`} secret={k.kind !== 'id'} saveWord={k.saved ? 'Replace' : 'Save'}
+              placeholder={k.kind === 'id' ? 'The id' : 'Paste the key'} clearOn={said[k.id] || null} onSave={(v) => { setSaid((s) => ({ ...s, [k.id]: null })); return saveKeyOf(k.id, v); }} />
+            <div className="ta-row">
+              {k.page ? <Out href={k.page}>Where to make one</Out> : null}
+              {k.saved ? <Button onClick={() => forget(k.id)} disabled={busy === k.id} title="Remove it from your Timmy home. A variable your terminal sets is not changed.">{busy === k.id ? 'Forgetting…' : 'Forget'}</Button> : null}
+            </div>
+            {said[k.id] ? <p className={`ta-result${said[k.id].ok ? ' is-ok' : ''}`} role="status">{said[k.id].words}</p> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 async function startOpenRouterSignIn() {
   const r = await postJson('/api/connections/openrouter/start', { callback: `${location.origin}/api/connections/openrouter/callback` });
   if (r.ok && r.url) window.open(r.url, '_blank', 'noopener');
@@ -191,11 +261,16 @@ export function ProviderCard({ p, theme, compact = false }) {
   const view = useApp((s) => s.view);
   const c = useApp((s) => s.check[p.id]);
   const [signIn, setSignIn] = useState(null);
+  const [forgot, setForgot] = useState(null);
   const word = c && c.state ? c.state : p.state;
   const words = c && c.words ? c.words : p.words;
   const source = c ? `POST /api/connections/${p.id}/check` : 'GET /api/chat/view (providers)';
   const ready = view && view.route && view.route.ready;
-  const canCheck = p.id === 'openrouter' || p.id === 'ollama-local';
+  // (round R26) the two providers a key is pasted for; the paste field is open when there is no key or the provider refused it
+  const keyed = p.id === 'openrouter' || p.id === 'ollama-cloud';
+  const hasKey = keyed && word !== 'not set up';
+  const needsKey = keyed && (word === 'not set up' || word === 'refused');
+  const canCheck = p.id === 'openrouter' || p.id === 'ollama-local' || (p.id === 'ollama-cloud' && hasKey);
   return (
     <article className={`ta-provider${compact ? ' is-compact' : ''}`} data-provider={p.id} data-fed={c && c.state && c.state !== 'checking' ? 'true' : 'false'}>
       <ProviderFace provider={p.id} name={providerName(p.id)} state={word} source={source} theme={theme} size="card" fed={!!(c && c.state && c.state !== 'checking')} />
@@ -203,10 +278,29 @@ export function ProviderCard({ p, theme, compact = false }) {
         <h3 className="ta-provider-name">{providerName(p.id)} <StateWord word={word} live={isLive(word)} /></h3>
         <p className="ta-provider-line">{words}</p>
         <div className="ta-row">
-          {p.id === 'openrouter' && p.state === 'not set up' ? <Button kind={ready ? 'quiet' : 'primary'} onClick={async () => setSignIn(await startOpenRouterSignIn())}>Sign in with OpenRouter</Button> : null}
+          {/* (round R26) the sign-in is offered whenever OpenRouter has not taken a key, not only when none was ever saved: a
+              refused key said "Sign in again, or paste a new key" and offered neither */}
+          {p.id === 'openrouter' && !isLive(word) && word !== 'pending' && word !== 'checking' ? <Button kind={ready && word !== 'refused' ? 'quiet' : 'primary'} onClick={async () => setSignIn(await startOpenRouterSignIn())}>Sign in with OpenRouter</Button> : null}
           {canCheck ? <Button onClick={() => checkProvider(p.id)} disabled={word === 'checking'}>{word === 'checking' ? 'Checking…' : 'Check'}</Button> : null}
         </div>
         {signIn ? <p className="ta-muted" role="status">{signIn.words || signIn.error}{signIn.ok && signIn.url ? <> If no tab opened: <Out href={signIn.url}>OpenRouter’s sign-in page</Out></> : null}</p> : null}
+        {keyed ? (
+          <details className="ta-details ta-keydetails" open={needsKey || undefined} data-keyfor={p.id}>
+            <summary>{hasKey ? 'Paste a new key' : 'Paste a key'}</summary>
+            <KeyForm id={p.id} label={`${providerName(p.id)} key`} placeholder="Paste the key" saveWord={hasKey ? 'Replace key' : 'Save key'} clearOn={forgot}
+              onSave={async (key) => {
+                setForgot(null);
+                const r = await saveProviderKey(p.id, key);
+                // saved and checked: the card's own state word and line say how it went (one place, not two); a refused paste is said here
+                return r && r.ok ? { ok: true } : r;
+              }} />
+            <div className="ta-row">
+              <Out href={KEY_PAGES[p.id]}>Where to make one</Out>
+              {hasKey ? <Button onClick={async () => setForgot(await forgetProviderKey(p.id))} title="Remove the saved key from your Timmy home. A key your terminal sets is not changed.">Forget the saved key</Button> : null}
+            </div>
+            {forgot ? <p className={`ta-result${forgot.ok ? ' is-ok' : ''}`} role="status">{forgot.words || forgot.error}</p> : null}
+          </details>
+        ) : null}
         <details className="ta-details">
           <summary>Details</summary>
           <dl className="ta-facts">

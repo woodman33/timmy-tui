@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { CompanionServer } from '../companion/server.js';
 import { APP_NOT_BUILT, appRoot } from '../companion/timmy-app.js';
 import { askedCompanionPort, companionPortNote } from '../setup/companion-port.js';
+import { applyHomeKeys } from '../setup/home-keys.js';
 import { openBrowser } from '../utils/logserver.js';
 import { companionPorts } from '../workbench/servers.js';
 
@@ -74,6 +75,12 @@ export async function runApp(argv: readonly string[], deps: AppLaunchDeps = {}):
   const at = argv.indexOf('--port');
   if (at >= 0 && !/^\d{1,5}$/.test(argv[at + 1] ?? '')) { out(`timmy app: --port needs a port (1 to 65535).\n\n${APP_USAGE}`); return 2; }
   try { asked = askedCompanionPort(at >= 0 ? ['--companion-port', argv[at + 1]] : [], env); } catch (e) { out(`timmy app: ${e instanceof Error ? e.message : String(e)}`); return 2; }
+  // round R26: the keys saved in the Timmy home (the tldraw licence, Roboflow, the harness routes') fill the variables this
+  // terminal does not set, so a plain `timmy app` has them; names only are said, never a value. (A test's own start gets none.)
+  if (!deps.start && env === process.env) {
+    const keys = applyHomeKeys(process.env);
+    if (keys.applied.length) out(`Keys from your Timmy home: ${keys.applied.join(', ')}.`);
+  }
   const start = deps.start ?? (async (port: number) => (await import('../companion/server.js')).startCompanionServer(port));
   let server: CompanionServer | null = null;
   let last: unknown = null;

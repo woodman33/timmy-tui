@@ -9,6 +9,7 @@ import { OPEN_FROM_TIMMY, TOKEN, call, onRefused, refusal } from './api.js';
 import { pageOf } from './nav.js';
 import { Dock, Footer, Rail, Topbar, useRailSlim } from './shell.jsx';
 import { ConfigureAid } from './configure.jsx';
+import { installTips } from './tips.js';
 import { getState, loadConfig, loadModels, refreshView, setDrawer, setTheme, useApp } from './store.js';
 import ChatPage from './pages/chat.jsx';
 import ModelsPage from './pages/models.jsx';
@@ -39,6 +40,8 @@ function App() {
   const slim = useRailSlim();
   const [refused, setRefused] = useState(refusal());
   useEffect(() => onRefused(setRefused), []);
+  // (round R26) every control's own words, as a pop-up on hover and on keyboard focus (./tips.js)
+  useEffect(() => installTips(), []);
   useEffect(() => { document.title = `${pageOf(page).title} · Timmy`; }, [page]);
   useEffect(() => {
     let stopped = false;

@@ -42,6 +42,7 @@ const initial = {
   /** 'unasked' | 'granted' | 'declined': whether this page may ask the Ollama on this computer for its list of models */
   localPermission: ['granted', 'declined'].includes(read(LOCAL_PERMISSION, '')) ? read(LOCAL_PERMISSION, '') : 'unasked',
   check: {}, // provider id → POST /api/connections/<id>/check's state
+  keys: null, // GET /api/keys (round R26): the other keys Timmy can use; each row's name, set or not, where kept (never a key)
   models: {}, // source → GET /api/chat/models answer
   modelsAsking: {},
   search: { openrouter: '' },
@@ -162,6 +163,57 @@ export async function checkProvider(id) {
   // the provider's Rive faces (the Models card's, the Canvas desk's) move with this page's own check
   if (r && r.state && typeof r.state.state === 'string') riveFeed.provider(id, r.state.state, `POST /api/connections/${id}/check`);
   return st;
+}
+
+// ── round R26: keys a person pastes on the page. A key is an argument of these functions and the body of one request to this
+// page's own companion; it is never put in this store, an address, or the records dock (which lists method, path, status). ──
+
+async function deleteJson(path) {
+  try {
+    const r = await call(path, { method: 'DELETE' });
+    const out = await r.json().catch(() => null);
+    return out && typeof out === 'object' ? { status: r.status, ...out } : { ok: r.ok, status: r.status };
+  } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+}
+
+/** POST /api/connections/<id>/key (openrouter, ollama-cloud): saved in the Timmy home, then checked (no model is called). */
+export async function saveProviderKey(id, key) {
+  const r = await postJson(`/api/connections/${id}/key`, { key });
+  if (r && r.ok) set((s) => { const { [id]: _was, ...rest } = s.check; return { check: rest }; });
+  await refreshView();
+  if (r && r.ok) await checkProvider(id);
+  return r;
+}
+
+/** DELETE /api/connections/<id>: the saved key is forgotten (a key the environment sets is not Timmy's to remove). */
+export async function forgetProviderKey(id) {
+  const r = await deleteJson(`/api/connections/${id}`);
+  set((s) => { const { [id]: _was, ...rest } = s.check; return { check: rest }; });
+  await refreshView();
+  return r;
+}
+
+/** GET /api/keys: the other keys Timmy can use, by name (set or not, where kept; never a key). */
+export async function loadKeys() {
+  const r = await getJson('/api/keys');
+  set({ keys: r && r.ok && Array.isArray(r.keys) ? { rows: r.keys, words: r.words || '', at: new Date().toISOString() } : { rows: [], error: (r && r.error) || 'The companion did not list the keys.' } });
+  return r;
+}
+
+/** POST /api/keys/<id> { value }: saved in the Timmy home. The licence is read again so the next board has it. */
+export async function saveKeyOf(id, value) {
+  const r = await postJson(`/api/keys/${id}`, { value });
+  await loadKeys();
+  if (r && r.ok && id === 'tldraw') await loadConfig();
+  return r;
+}
+
+/** DELETE /api/keys/<id>. */
+export async function forgetKeyOf(id) {
+  const r = await deleteJson(`/api/keys/${id}`);
+  await loadKeys();
+  if (r && r.ok && id === 'tldraw') await loadConfig();
+  return r;
 }
 
 /** POST /api/chat/choose — the model the next turn uses (the setup's own write path). */

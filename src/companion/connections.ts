@@ -35,6 +35,7 @@ import type { Env } from '../setup/home.js';
 import { timmyHome } from '../setup/home.js';
 import { authorizationUrl, codeShape, exchangeOpenRouterCode, pkcePair, SIGN_IN_TIMEOUT_MS } from '../setup/openrouter-signin.js';
 import { checkKeyShape, forgetKey, keyFingerprint, keyInUse, KEY_PAGE, saveKey, type KeyedProvider } from '../setup/provider-keys.js';
+import { forgetHomeKey, homeKeyRows, saveHomeKey } from '../setup/home-keys.js';
 import { confirmPull, installSteps, ollamaInstalled, ollamaPull, SIZE_NOTE, STARTER_MODELS, units, type PullConfirmation } from '../setup/ollama-local.js';
 import { checkProvider, CLOUDFLARE_SETTINGS_SCHEMA, cloudflareSettingsFile, cloudflareSettingsLines, describeCheck, ollamaOrigin, providerStates, PROVIDER_LABEL, readCloudflareSettings, writeObservation, type CloudflareSettings, type ProviderId, type ProviderState } from '../setup/providers-state.js';
 import { failRequest } from '../utils/server-failure.js';
@@ -53,6 +54,14 @@ export interface ConnectionsUser { id: string; username?: string; email?: string
 type UserRequest = express.Request & { user?: ConnectionsUser };
 
 export interface ConnectionsDeps {
+  /**
+   * Round R26: the companion's launch token, checked before anything else on every route here but the sign-in's callback
+   * (which OpenRouter's page opens, carrying only its state). Until R26 these routes answered without it. Absent (a test
+   * that mounts the routes alone): nothing is checked.
+   */
+  withToken?: express.RequestHandler;
+  /** Round R26: called after a key of src/setup/home-keys.ts is saved or forgotten (the companion refreshes its own environment for the operator). */
+  homeKeysChanged?: (user: ConnectionsUser, env: Env) => void;
   /** C1: answers 401 in words without a verified session; sets req.user. */
   withUser: express.RequestHandler;
   /** C1: the user's own Timmy home (TIMMY_HOME, TIMMY_SETTINGS_DIR, TIMMY_MCP_HOME under <TIMMY_HOME>/users/<id>/). */
@@ -380,9 +389,11 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
     if (!p.res.writableEnded) p.res.end();
   };
   const bodyJson = (limit: string): express.RequestHandler => express.json({ limit });
+  // round R26: the launch token first, on every route here but the sign-in's callback (ConnectionsDeps.withToken)
+  const guard: express.RequestHandler = deps.withToken ?? ((_req, _res, next) => { next(); });
 
   // GET /api/connections: the four states and the screen's words (files only: nothing is asked of any provider)
-  app.get('/api/connections', deps.withUser, (req, res) => {
+  app.get('/api/connections', guard, deps.withUser, (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const env = envOf(deps, user);
     const pending: ProviderId[] = [...(signIns.has(user.id) ? ['openrouter' as const] : []), ...([...pulls.values()].some((p) => p.user.id === user.id) ? ['ollama-local' as const] : [])];
@@ -392,7 +403,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/openrouter/start { callback }: the verifier stays here; the page gets the address to open
-  app.post('/api/connections/openrouter/start', deps.withUser, bodyJson('4kb'), (req, res) => {
+  app.post('/api/connections/openrouter/start', guard, deps.withUser, bodyJson('4kb'), (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const raw = (req.body as { callback?: unknown } | undefined)?.callback;
     let cb: URL;
@@ -441,8 +452,25 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
     tell(p.user, env, 'openrouter');
   });
 
+  // POST /api/connections/openrouter/key { key }: round R26. A key pasted from openrouter.ai/keys, in the JSON body only;
+  // saved under the user's home; never echoed. It is the other way the provider's own words promise when a key is refused
+  // ("Sign in again, or paste a new key"): until R26 no route took one, so a refused key could not be replaced on a page.
+  app.post('/api/connections/openrouter/key', guard, deps.withUser, bodyJson('4kb'), (req, res) => {
+    const user = userOf(req, res); if (!user) return;
+    const raw = (req.body as { key?: unknown } | undefined)?.key;
+    const shape = checkKeyShape('openrouter', raw);
+    if ('why' in shape) { failRequest(res, 400, shape.why); return; }
+    const env = envOf(deps, user);
+    endSignIn(user.id); // (a sign-in under way is over: the person took the other way)
+    const saved = saveKey('openrouter', shape.key, env, cwdOf(env));
+    if (!saved.ok) { failRequest(res, 500, saved.why); return; }
+    const s = tell(user, env, 'openrouter');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, fingerprint: saved.fingerprint, words: `${saved.words} ${describeCheck('openrouter').words}`, state: s, page: KEY_PAGE.openrouter });
+  });
+
   // POST /api/connections/openrouter/check: the key endpoint, no model called (describeCheck says what is sent)
-  app.post('/api/connections/openrouter/check', deps.withUser, async (req, res) => {
+  app.post('/api/connections/openrouter/check', guard, deps.withUser, async (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const env = envOf(deps, user);
     const s = await checkProvider('openrouter', { env, cwd: cwdOf(env), fetch: doFetch, platform: deps.platform ?? process.platform });
@@ -452,7 +480,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/ollama-local/check: the Ollama at the user's address (this computer), nothing leaves it
-  app.post('/api/connections/ollama-local/check', deps.withUser, async (req, res) => {
+  app.post('/api/connections/ollama-local/check', guard, deps.withUser, async (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const env = envOf(deps, user);
     const s = await checkProvider('ollama-local', { env, cwd: cwdOf(env), fetch: doFetch, platform: deps.platform ?? process.platform, timeoutMs: 4000 });
@@ -463,7 +491,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
 
   // POST /api/connections/ollama-local/pull { model }: SSE. First `size` (the catalog's, else Ollama's /api/show, else unknown),
   // then it waits for the person's confirmation (…/pull/confirm), then `progress`, and `done` | `cancelled` | `error`.
-  app.post('/api/connections/ollama-local/pull', deps.withUser, bodyJson('2kb'), async (req, res) => {
+  app.post('/api/connections/ollama-local/pull', guard, deps.withUser, bodyJson('2kb'), async (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const model = String((req.body as { model?: unknown } | undefined)?.model ?? '').trim();
     if (!MODEL_NAME.test(model)) { failRequest(res, 400, 'that is not a model name Ollama pulls (letters, digits and . _ : / -)'); return; }
@@ -499,7 +527,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/ollama-local/pull/confirm { id }: the person's step, then the download with its progress
-  app.post('/api/connections/ollama-local/pull/confirm', deps.withUser, bodyJson('1kb'), async (req, res) => {
+  app.post('/api/connections/ollama-local/pull/confirm', guard, deps.withUser, bodyJson('1kb'), async (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const id = String((req.body as { id?: unknown } | undefined)?.id ?? '');
     const p = PULL_ID.test(id) ? pulls.get(id) : undefined;
@@ -523,7 +551,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/ollama-local/pull/cancel { id }: aborts; Ollama keeps what it downloaded, a later pull resumes
-  app.post('/api/connections/ollama-local/pull/cancel', deps.withUser, bodyJson('1kb'), (req, res) => {
+  app.post('/api/connections/ollama-local/pull/cancel', guard, deps.withUser, bodyJson('1kb'), (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const id = String((req.body as { id?: unknown } | undefined)?.id ?? '');
     const p = PULL_ID.test(id) ? pulls.get(id) : undefined;
@@ -535,7 +563,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/ollama-cloud/key { key }: the key in the JSON body only; saved under the user's home; never echoed
-  app.post('/api/connections/ollama-cloud/key', deps.withUser, bodyJson('4kb'), (req, res) => {
+  app.post('/api/connections/ollama-cloud/key', guard, deps.withUser, bodyJson('4kb'), (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const raw = (req.body as { key?: unknown } | undefined)?.key;
     const shape = checkKeyShape('ollama-cloud', raw);
@@ -549,7 +577,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/ollama-cloud/check: Ollama Cloud's model list with the key (no model run)
-  app.post('/api/connections/ollama-cloud/check', deps.withUser, async (req, res) => {
+  app.post('/api/connections/ollama-cloud/check', guard, deps.withUser, async (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const env = envOf(deps, user);
     const s = await checkProvider('ollama-cloud', { env, cwd: cwdOf(env), fetch: doFetch, platform: deps.platform ?? process.platform });
@@ -559,7 +587,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // POST /api/connections/cloudflare { gatewayUrl?, cloudLogs? }: optional settings in the user's home; nothing sent to Cloudflare
-  app.post('/api/connections/cloudflare', deps.withUser, bodyJson('4kb'), (req, res) => {
+  app.post('/api/connections/cloudflare', guard, deps.withUser, bodyJson('4kb'), (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const body = (req.body ?? {}) as { gatewayUrl?: unknown; cloudLogs?: unknown };
     const env = envOf(deps, user);
@@ -582,7 +610,7 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
   });
 
   // DELETE /api/connections/<id>: forgets a key or the settings; Ollama on this computer keeps nothing to forget
-  app.delete('/api/connections/:id', deps.withUser, (req, res) => {
+  app.delete('/api/connections/:id', guard, deps.withUser, (req, res) => {
     const user = userOf(req, res); if (!user) return;
     const id = String(req.params.id ?? '') as ProviderId;
     const env = envOf(deps, user);
@@ -606,6 +634,34 @@ export function mountConnections(app: express.Express, deps: ConnectionsDeps): {
     }
     if (id === 'ollama-local') { failRequest(res, 400, `nothing is kept for ${PROVIDER_LABEL['ollama-local']}: its models stay in Ollama (ollama rm <model> removes one there)`); return; }
     failRequest(res, 404, 'no such provider: openrouter, ollama-local, ollama-cloud or cloudflare');
+  });
+
+  // ── round R26: the other keys Timmy can use (src/setup/home-keys.ts): Hugging Face, OrcaRouter, AnonRouter, Venice,
+  // Cloudflare, Roboflow, the tldraw licence. Kept in the user's Timmy home (providers.json, 0600); a key is never echoed,
+  // only its fingerprint; nothing is sent to any provider to check one. ──
+  const KEYS_WORDS = 'Kept in providers.json in your Timmy home (0600). A variable set in the environment Timmy was started from is used before a saved one. Nothing is sent anywhere to check a key here.';
+  app.get('/api/keys', guard, deps.withUser, (req, res) => {
+    const user = userOf(req, res); if (!user) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, schema: 'timmy.home-keys/1', keys: homeKeyRows(envOf(deps, user)), words: KEYS_WORDS });
+  });
+  app.post('/api/keys/:id', guard, deps.withUser, bodyJson('8kb'), (req, res) => {
+    const user = userOf(req, res); if (!user) return;
+    const env = envOf(deps, user);
+    const r = saveHomeKey(String(req.params.id ?? ''), (req.body as { value?: unknown } | undefined)?.value, env);
+    if (!r.ok) { failRequest(res, r.status, r.why); return; }
+    try { deps.homeKeysChanged?.(user, env); } catch { /* the next start reads it */ }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, key: homeKeyRows(env).find((k) => k.id === r.row.id) ?? r.row, words: r.words });
+  });
+  app.delete('/api/keys/:id', guard, deps.withUser, (req, res) => {
+    const user = userOf(req, res); if (!user) return;
+    const env = envOf(deps, user);
+    const r = forgetHomeKey(String(req.params.id ?? ''), env);
+    if (!r.ok) { failRequest(res, r.status, r.why); return; }
+    try { deps.homeKeysChanged?.(user, env); } catch { /* the next start reads it */ }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, removed: r.removed === true, key: homeKeyRows(env).find((k) => k.id === r.row.id) ?? r.row, words: r.words });
   });
 
   return {

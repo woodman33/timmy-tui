@@ -20,6 +20,8 @@ import {
   type SessionOpts,
 } from '../src/session/service.js';
 import { readChain, verifyChain } from '../src/utils/receipts.js';
+import { forgetHomeKey, saveHomeKey } from '../src/setup/home-keys.js';
+import { callSessionTool } from '../src/session/mcp.js';
 import { FakeSessionEngine } from './helpers/fake-session-engine.js';
 
 const roots: string[] = [];
@@ -93,7 +95,7 @@ describe('an agent asks for a session: the plan is kept and nothing starts (roun
 
     const keyless = proposeSession({ harness: 'pi', route: 'openrouter:some/model' }, root, agent(engine, { env: {} }));
     expect(keyless.code).toBe(1);
-    expect(keyless.lines[0]).toMatch(/^not asked: the openrouter route needs OPENROUTER_API_KEY set in the environment Timmy runs in/);
+    expect(keyless.lines[0]).toMatch(/^not asked: the openrouter route needs OPENROUTER_API_KEY \(save it with timmy keys or on the app's Models page, or set it in the environment Timmy runs in\)/);
     expect(keyless.json).toMatchObject({ startable: false, missing_env: 'OPENROUTER_API_KEY' });
 
     class NotHere extends FakeSessionEngine { preflight(): string | null { return 'pi is not on this machine’s PATH'; } }
@@ -239,6 +241,35 @@ describe('the chat agent’s session_propose only asks and waits (round R24, sli
     expect(schema.safeParse({ harness: '/bin/sh' }).success).toBe(false);
     expect(schema.safeParse({ harness: 'pi', wait_s: PROPOSE_WAIT_MAX_S + 1 }).success).toBe(false);
     expect(schema.safeParse({}).success).toBe(false);
+  });
+
+  it('a route whose key was saved (not exported) is not refused as having none: the chat tool and Timmy\'s MCP tool look in the saved keys (round R26)', async () => {
+    // (this file's own Timmy home, set by the test setup; a FAKE key; the engine starts nothing)
+    const key = 'FAKE-venice-key-saved-on-the-models-page';
+    const clean = process.env.VENICE_API_KEY; delete process.env.VENICE_API_KEY;
+    try {
+      const root = project();
+      const before = await toolOf(root, { engine: new FakeSessionEngine() }).execute({ harness: 'pi', route: 'venice:some-model', wait_s: 0 });
+      expect(before.words).toMatch(/^not asked: the venice route needs VENICE_API_KEY/);
+      expect(saveHomeKey('venice', key, process.env)).toMatchObject({ ok: true });
+      // a route-only key is never put into this process: it is found by the lookup, not in the environment
+      const engine = new FakeSessionEngine();
+      const asked = await toolOf(root, { engine }).execute({ harness: 'pi', route: 'venice:some-model', wait_s: 0 });
+      expect(process.env.VENICE_API_KEY).toBeUndefined();
+      expect(asked).toMatchObject({ ok: true, opened: false, state: 'waiting', harness: 'pi' });
+      expect(JSON.stringify(asked)).not.toContain(key);
+      expect(engine.opened).toHaveLength(0);
+      // the same lookup for Timmy's MCP tool (its plan is checked the same way; nothing starts)
+      const viaMcp = await callSessionTool('timmy_session_plan', { program: ['x'], route: 'venice:some-model', project: root }, { engine: new FakeSessionEngine() });
+      expect(viaMcp.ok, JSON.stringify(viaMcp).slice(0, 300)).toBe(true);
+      expect(JSON.stringify(viaMcp)).not.toContain(key);
+      // a caller that hands its own environment is looked up there alone (nothing is read from the Timmy home for it)
+      const handed = await toolOf(root, { engine: new FakeSessionEngine(), env: {} }).execute({ harness: 'pi', route: 'venice:some-model', wait_s: 0 });
+      expect(handed.words).toMatch(/^not asked: the venice route needs VENICE_API_KEY/);
+    } finally {
+      forgetHomeKey('venice', process.env);
+      if (clean !== undefined) process.env.VENICE_API_KEY = clean;
+    }
   });
 
   it('asked with no wait: the plan is kept, nothing started, and the answer says it waits for the operator', async () => {

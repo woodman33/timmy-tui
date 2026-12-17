@@ -48,6 +48,13 @@ export const ENDPOINTS: readonly Endpoint[] = [
     id: 'orcarouter', label: 'OrcaRouter', baseUrl: 'https://api.orcarouter.ai/v1', keyEnv: 'ORCAROUTER_API_KEY', local: false,
     models: 'GET /models on the endpoint. `orcarouter/auto` lets the gateway choose the model for each request, so the model that answered is the endpoint\'s to report, not the route\'s',
   },
+  // Round R26 (the operator's order of 2026-12-17 names it). The address is the one AnonRouter's own documentation gives
+  // (docs.anonrouter.ai/authentication, read 2026-12-17: "use your inference key directly with https://api.anonrouter.ai/v1").
+  // The variable's name is Timmy's: their documentation names none. Not contacted by this round: no key was entered here.
+  {
+    id: 'anonrouter', label: 'AnonRouter', baseUrl: 'https://api.anonrouter.ai/v1', keyEnv: 'ANONROUTER_API_KEY', local: false,
+    models: 'GET /models on the endpoint',
+  },
   {
     id: 'cloudflare', label: 'Cloudflare Workers AI', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1',
     keyEnv: 'CLOUDFLARE_API_TOKEN', inUrl: 'CLOUDFLARE_ACCOUNT_ID', local: false,
