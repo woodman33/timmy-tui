@@ -11,13 +11,13 @@
 import express from 'express';
 import http from 'node:http';
 import net from 'node:net';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { framedPolicy, hostProblem, MiniAppHost } from '../src/companion/miniapps/host.js';
+import { framedPolicy, hostProblem, hostProblemKind, MiniAppHost } from '../src/companion/miniapps/host.js';
 import { mountMiniApps } from '../src/companion/miniapps/routes.js';
 import { projectId } from '../src/project/index.js';
 import { readChain, verifyChain } from '../src/utils/receipts.js';
@@ -94,8 +94,18 @@ describe('mini-apps hosted behind Timmy (FAKE app)', () => {
     }
     for (const a of MINI_APPS) expect(a.observed?.next).toBeTruthy();
     const ms = miniAppOf('model-studio')!;
-    expect(hostProblem(ms, {})).toMatch(/not installed with this Timmy/);
+    // why an app cannot start here, as a word a page can branch on and as one sentence that stands alone (an API's error,
+    // a catalog row): what is missing and the one step, with no word about a review package (2026-12-17)
+    expect(hostProblemKind(ms, {})).toBe('not-installed');
+    expect(hostProblem(ms, {})).toBe('3D Model Studio is not installed here: start Timmy with TIMMY_MODEL_STUDIO_DIR naming the app’s folder.');
+    expect(hostProblemKind(ms, { TIMMY_MODEL_STUDIO_DIR: join(base, 'nowhere') })).toBe('no-entry');
     expect(hostProblem(ms, { TIMMY_MODEL_STUDIO_DIR: join(base, 'nowhere') })).toMatch(/has no server\.mjs/);
+    const unbuilt = join(base, 'unbuilt');
+    mkdirSync(unbuilt, { recursive: true });
+    writeFileSync(join(unbuilt, 'server.mjs'), '// a folder with the app’s entry file and no built page\n');
+    expect(hostProblemKind(ms, { TIMMY_MODEL_STUDIO_DIR: unbuilt })).toBe('not-built');
+    expect(hostProblem(ms, { TIMMY_MODEL_STUDIO_DIR: unbuilt })).toMatch(/installed but not built/);
+    expect(hostProblemKind(ms, { TIMMY_MODEL_STUDIO_DIR: FAKE_APP })).toBeNull();
     expect(hostProblem(ms, { TIMMY_MODEL_STUDIO_DIR: FAKE_APP })).toBeNull();
     expect(framedPolicy("default-src 'self'; frame-ancestors 'none'", ['http://127.0.0.1:1'])).toBe("default-src 'self'; frame-ancestors http://127.0.0.1:1");
   });
@@ -105,9 +115,11 @@ describe('mini-apps hosted behind Timmy (FAKE app)', () => {
     const r = JSON.parse((await get(`${timmy}/api/apps`, { authorization: 'Bearer FAKE' })).body);
     expect(r.ok).toBe(true);
     const by = Object.fromEntries(r.apps.map((a: { id: string }) => [a.id, a]));
-    expect(by['model-studio']).toMatchObject({ hostable: true, running: false, problem: null });
-    expect(by['card-lab']).toMatchObject({ hostable: false, availability: 'hostable', problem: expect.stringMatching(/not installed with this Timmy/) });
-    expect(by['stream-studio']).toMatchObject({ hostable: false, availability: 'hostable', problem: expect.stringMatching(/not installed with this Timmy/) });
+    expect(by['model-studio']).toMatchObject({ hostable: true, running: false, problem: null, problemKind: null, folderVariable: 'TIMMY_MODEL_STUDIO_DIR' });
+    expect(by['card-lab']).toMatchObject({ hostable: false, availability: 'hostable', problemKind: 'not-installed', folderVariable: 'TIMMY_CARD_LAB_DIR', problem: 'Image Analysis is not installed here: start Timmy with TIMMY_CARD_LAB_DIR naming the app’s folder.' });
+    expect(by['stream-studio']).toMatchObject({ hostable: false, availability: 'hostable', problemKind: 'not-installed', folderVariable: 'TIMMY_STREAM_STUDIO_DIR', problem: expect.stringMatching(/^Stream Studio is not installed here: /) });
+    // no listing's words speak of the builder's review package: a person who downloaded Timmy never had one
+    expect(r.apps.map((a: { problem: string | null }) => a.problem).join(' ')).not.toMatch(/review package/);
     const refused = await get(`${timmy}/api/apps/stream-studio/open`, { authorization: 'Bearer FAKE', 'content-type': 'application/json' }, 'POST', '{}');
     expect(refused.status).toBe(409);
   });

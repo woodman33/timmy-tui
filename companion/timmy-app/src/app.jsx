@@ -10,7 +10,7 @@ import { pageOf } from './nav.js';
 import { Dock, Footer, Rail, Topbar, useRailSlim } from './shell.jsx';
 import { ConfigureAid } from './configure.jsx';
 import { installTips } from './tips.js';
-import { getState, loadConfig, loadModels, refreshView, setDrawer, setTheme, useApp } from './store.js';
+import { getState, loadApps, loadConfig, loadModels, refreshView, setDrawer, setTheme, useApp } from './store.js';
 import ChatPage from './pages/chat.jsx';
 import ModelsPage from './pages/models.jsx';
 import CanvasPage from './pages/canvas.jsx';
@@ -54,6 +54,8 @@ function App() {
         if (!stopped && !refusal()) c = await loadConfig();
       }
       if (stopped || !c.ok) return;
+      // which apps can open here, for the rail (not awaited: the Chat does not wait on it)
+      loadApps();
       await refreshView();
       if (getState().localPermission === 'granted') { loadModels('ollama-local'); loadModels('ollama-cloud'); }
       // the view again every few seconds while the page is shown and no turn of this page runs (the turn reads it when it ends)

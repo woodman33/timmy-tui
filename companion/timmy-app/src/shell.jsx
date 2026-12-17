@@ -86,6 +86,9 @@ export function useShortMenu() {
   return slim && short && inShortMenu(page);
 }
 
+/** What the rail says of an app that cannot open here, by why (the store's `apps`: GET /api/apps problemKind, or 'waiting'). */
+const APP_OFF = Object.freeze({ 'not-installed': 'not installed', 'no-entry': 'cannot start yet', 'not-built': 'cannot start yet', waiting: 'not available yet' });
+
 export function Rail() {
   const page = useApp((s) => s.page);
   const drawer = useApp((s) => s.drawer);
@@ -103,6 +106,8 @@ export function Rail() {
   }, [narrow, drawer]);
   const hidden = narrow && !drawer;
   const slim = useRailSlim();
+  // which apps can open here (GET /api/apps, asked by app.jsx when the page starts and by each app's page)
+  const apps = useApp((s) => s.apps);
   // round R24: the short menu, on a window wide enough for a rail (a phone's drawer keeps every page)
   const shortMenu = useShortMenu() && !narrow;
   if (shortMenu) {
@@ -143,12 +148,22 @@ export function Rail() {
       {GROUPS.map((g) => {
         const pages = PAGES.filter((p) => p.group === g.id);
         if (!pages.length) return null;
-        const items = pages.map((p) => (
-          <button key={p.id} type="button" className="ta-rail-item" aria-current={page === p.id ? 'page' : undefined} onClick={() => goTo(p.id)} data-nav={p.id} title={p.title}>
-            <span className="ta-rail-glyph" aria-hidden="true">{p.glyph}</span>
-            <span className="ta-rail-title">{p.title}</span>
-          </button>
-        ));
+        const items = pages.map((p) => {
+          // (2026-12-17) an app that cannot open here: its button stays (the rail is permanent) and says so before the
+          // click: in its name for a screen reader (a label, so the name holds folded to icons too and the title's own
+          // element stays the title alone), in its title for the pop-up, and a hollow ring and a muted title for the eye
+          // (the words do not fit beside the longest titles: 53 px are free at 232, 21 at 200)
+          const why = apps ? apps[p.id] : null;
+          const off = why && why !== 'ok' ? (APP_OFF[why] || 'cannot start yet') : '';
+          return (
+            <button key={p.id} type="button" className={`ta-rail-item${off ? ' is-off' : ''}`} aria-current={page === p.id ? 'page' : undefined} onClick={() => goTo(p.id)} data-nav={p.id}
+              data-app-state={off ? why : undefined} aria-label={off ? `${p.title} (${off})` : undefined} title={off ? `${p.title}: ${off}${why === 'not-installed' ? ' here' : ''}` : p.title}>
+              <span className="ta-rail-glyph" aria-hidden="true">{p.glyph}</span>
+              <span className="ta-rail-title">{p.title}</span>
+              {off ? <span className="ta-rail-off" aria-hidden="true" /> : null}
+            </button>
+          );
+        });
         // the WORKSPACES pages behind one disclosure: open while one of them is the page shown
         if (g.disclosure) {
           return (

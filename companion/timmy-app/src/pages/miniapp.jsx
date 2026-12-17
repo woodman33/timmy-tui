@@ -1,12 +1,13 @@
 // R13 (the 2026-10-26 integration order): the four launch mini-apps and Timmy Animate on the permanent rail. Each page reads
 // /api/apps (src/companion/miniapps/routes.ts): an app Timmy can host here opens inside this page's frame, through the gateway
-// address the companion gives for this principal and project (the launch address is one-time and short-lived); an app whose
-// reviewed source is not in hand says so with the integration register's record (owner, revision, date, the missing step).
-// Nothing here stands in for an app: no mock canvas, no sample data.
+// address the companion gives for this principal and project (the launch address is one-time and short-lived). An app that
+// cannot open here says so once, in plain words, with the one step that is missing (2026-12-17: a fresh clone names no app
+// folder, and every app page was a dead end in a builder's words); the integration register's record (owner, revision,
+// date, next step) is kept, folded. Nothing here stands in for an app: no mock canvas, no sample data.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getJson, postJson } from '../api.js';
 import { Page, Panel } from '../shell.jsx';
-import { PAGES, aimAgent, aimCanvasOperation, goBack, goTo, projectQuery, takeAppTarget, useApp } from '../store.js';
+import { PAGES, aimAgent, aimCanvasOperation, goBack, goTo, noteApps, projectQuery, takeAppTarget, useApp } from '../store.js';
 import { MenuButton, MenuGroup, MenuItem } from '../menu.jsx';
 import { operations } from './op-node.jsx';
 import { Button, Facts, StateWord } from '../ui.jsx';
@@ -32,15 +33,56 @@ export function themedPath(app, to, theme) {
 function useApps() {
   const generation = useApp((s) => s.projectId);
   const [apps, setApps] = useState(null);
-  const read = useCallback(() => getJson(`/api/apps${projectQuery()}`).then(setApps), []);
+  const read = useCallback(() => getJson(`/api/apps${projectQuery()}`).then((r) => { setApps(r); noteApps(r); }), []);
   useEffect(() => { read(); }, [read, generation]);
   return [apps, read];
 }
 
-function Record({ a }) {
+/**
+ * The integration register's record of an app's source (owner, revision, date, next step), folded: a builder's record, kept
+ * for whoever wants it. It was the page's content before (2026-12-17). `open`: shown unfolded, where its "next step" is
+ * the only word the page has on what is missing (an app whose source its owner has not handed over).
+ */
+function BuildRecord({ a, open = false }) {
   const o = a.observed;
   if (!o) return null;
-  return <Facts rows={[['owner', o.owner], ['source', o.revision], ['recorded', o.observedAt], ...(a.installed ? [['installed here', /^[0-9a-f]{40}$/.test(a.installed) ? a.installed.slice(0, 8) : a.installed]] : []), ['next step', o.next]]} />;
+  return (
+    <details className="ta-miniapp-record" open={open || undefined}>
+      <summary>Build record</summary>
+      <Facts rows={[['owner', o.owner], ['source', o.revision], ['recorded', o.observedAt], ...(a.installed ? [['installed here', /^[0-9a-f]{40}$/.test(a.installed) ? a.installed.slice(0, 8) : a.installed]] : []), ['next step', o.next]]} />
+    </details>
+  );
+}
+
+/**
+ * The one step that connects an app this Timmy was not given the folder of, for a person who has that folder on this
+ * computer: the line to start Timmy with. A button copies it and says so on itself for a moment (and to a screen reader
+ * through a status that takes no room); where the page may not use the clipboard, a line under it says to select it.
+ */
+function Connect({ a }) {
+  const [copied, setCopied] = useState(''); // '' | 'done' | 'failed'
+  const line = `${a.folderVariable}="/path/to/the/app" timmy app`;
+  const copy = async () => {
+    try { if (!window.isSecureContext || !navigator.clipboard) throw new Error('no clipboard on this page'); await navigator.clipboard.writeText(line); setCopied('done'); }
+    catch { setCopied('failed'); }
+  };
+  // the button goes back to "Copy" after a moment; a failure's line stays until the next try
+  useEffect(() => {
+    if (copied !== 'done') return undefined;
+    const back = setTimeout(() => setCopied(''), 2400);
+    return () => clearTimeout(back);
+  }, [copied]);
+  return (
+    <section className="ta-miniapp-connect" data-connect={a.id} aria-label={`Connect ${a.title}`}>
+      <p className="ta-kicker">HAVE ITS FOLDER ON THIS COMPUTER?</p>
+      <p className="ta-miniapp-step">Start Timmy with the folder named, putting its path in place of the example:</p>
+      <div className="ta-miniapp-line">
+        <pre className="ta-miniapp-cmd" tabIndex={0} aria-label="The line to start Timmy with"><code>{line}</code></pre>
+        <Button onClick={copy} data-act="copy-connect" title="Copy the line">{copied === 'done' ? 'Copied' : 'Copy'}</Button>
+      </div>
+      <p className={copied === 'failed' ? 'ta-muted ta-miniapp-copied' : 'tr-visually-hidden'} role="status">{copied === 'done' ? 'Copied.' : copied === 'failed' ? 'Select the line and copy it.' : ''}</p>
+    </section>
+  );
 }
 
 /**
@@ -177,18 +219,35 @@ export function MiniAppPage({ appId }) {
   }
 
   const hostable = a.hostable;
+  // (2026-12-17) an app that cannot open here says so once. No summary band: its two cells said "not available here" again
+  // and named the project the rail and the top bar already show. No lone "back" button: the rail is beside the page. What
+  // the app is for stands in the page's head, so it is not said a second time in the panel.
+  if (!hostable) {
+    const missing = a.problemKind === 'not-installed';
+    return (
+      <Page id={appId} actions={appId === 'model-studio' ? <SplatMenu /> : null} note={words || null}>
+        <Panel title={missing ? `${a.title} is not installed here` : a.problem ? `${a.title} cannot start yet` : WAITING[a.availability]} kicker={a.kind.toUpperCase()} id={`miniapp-${appId}`}>
+          <div className="ta-miniapp-missing" data-miniapp-missing={appId} data-miniapp-state={a.problemKind || a.availability}>
+            {missing ? <p className="ta-miniapp-why">It is a separate app, and this Timmy has not been given its folder.</p> : null}
+            {!missing && a.problem ? <p className="ta-result" role="status">{a.problem}</p> : null}
+            {missing && a.folderVariable ? <Connect a={a} /> : null}
+            <BuildRecord a={a} open={!a.problem} />
+          </div>
+        </Panel>
+      </Page>
+    );
+  }
   return (
     <Page
       id={appId}
-      actions={hostable ? <><Button kind="primary" onClick={() => start()} disabled={busy === 'open'}>{busy === 'open' ? 'Opening…' : a.running ? `Return to ${a.title}` : `Open ${a.title}`}</Button>{appId === 'model-studio' ? <SplatMenu /> : null}<Button onClick={() => goTo('files')}>Results in Files</Button></> : <>{appId === 'model-studio' ? <SplatMenu /> : null}<Button onClick={goBack}>← {fromTitle}</Button></>}
-      band={[['status', hostable ? (a.running ? 'running' : 'ready to open') : (a.problem ? 'not available here' : WAITING[a.availability] || a.availability)], ['project', apps.project || 'none open']]}
+      actions={<><Button kind="primary" onClick={() => start()} disabled={busy === 'open'}>{busy === 'open' ? 'Opening…' : a.running ? `Return to ${a.title}` : `Open ${a.title}`}</Button>{appId === 'model-studio' ? <SplatMenu /> : null}<Button onClick={() => goTo('files')}>Results in Files</Button></>}
+      band={[['status', a.running ? 'running' : 'ready to open'], ['project', apps.project || 'none open']]}
       note={words || null}
     >
-      <Panel title={hostable ? `${a.title} runs here as its owner built it` : (a.problem ? `${a.title} cannot start here` : WAITING[a.availability])} kicker={a.kind.toUpperCase()} id={`miniapp-${appId}`}>
+      <Panel title={`${a.title} runs here as its owner built it`} kicker={a.kind.toUpperCase()} id={`miniapp-${appId}`}>
         <p className="ta-miniapp-lead">{a.lead}</p>
-        {a.problem ? <p className="ta-result" role="status">{a.problem}</p> : null}
-        {hostable ? <p className="ta-muted">It keeps its work in this project’s own folder, separate for each person signed in. Paid model calls stay held.</p> : null}
-        <Record a={a} />
+        <p className="ta-muted">It keeps its work in this project’s own folder, separate for each person signed in. Paid model calls stay held.</p>
+        <BuildRecord a={a} />
       </Panel>
     </Page>
   );

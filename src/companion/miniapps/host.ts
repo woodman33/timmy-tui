@@ -121,15 +121,39 @@ export function installedSource(spec: MiniAppSpec, env: Env): string | null {
   try { const l = JSON.parse(readFileSync(join(dir, '.timmy-source.json'), 'utf8')).label; return typeof l === 'string' && l.trim() !== '' ? l.trim().slice(0, 80) : null; } catch { return null; }
 }
 
-/** The words for a hostable app that cannot start here: not installed (no folder named), or not built. */
-export function hostProblem(spec: MiniAppSpec, env: Env): string | null {
+/** Why an app cannot start here, as a word: see hostProblemKind. */
+export type HostProblemKind = 'not-hostable' | 'not-installed' | 'no-entry' | 'not-built';
+
+/**
+ * Why a hostable app cannot start here, as a word a page can branch on: no folder is named for it (not installed), its
+ * folder has no entry file, or it is not built. Null when it can start.
+ *
+ * 2026-12-17 (a fresh clone, where every app page was a dead end): the page had only a sentence to print, so it could not
+ * tell "not installed", which wants one step from the person, from a broken install, which wants a repair.
+ */
+export function hostProblemKind(spec: MiniAppSpec, env: Env): HostProblemKind | null {
   const h = spec.host;
-  if (!h) return `${spec.title} is not hostable yet: ${spec.observed?.next ?? 'its source is not in hand.'}`;
+  if (!h) return 'not-hostable';
   const dir = env[h.sourceEnv];
-  if (!dir) return `${spec.title} is not installed with this Timmy: ${h.sourceEnv} names no folder. The review package sets it to the copy it carries.`;
-  if (!existsSync(join(dir, h.entry))) return `${spec.title}'s folder (${h.sourceEnv}) has no ${h.entry}.`;
-  if (!existsSync(join(dir, h.builtFile))) return `${spec.title} is installed but not built: run npm run build in its folder.`;
+  if (!dir) return 'not-installed';
+  if (!existsSync(join(dir, h.entry))) return 'no-entry';
+  if (!existsSync(join(dir, h.builtFile))) return 'not-built';
   return null;
+}
+
+/**
+ * The same in one sentence that stands alone (an API's error, a catalog row, the Files page's "Send to" answer): what is
+ * missing and the one step. It names the variable, because the step is to set it. It says nothing of a review package: a
+ * person who downloaded Timmy never had one.
+ */
+export function hostProblem(spec: MiniAppSpec, env: Env): string | null {
+  const kind = hostProblemKind(spec, env);
+  const h = spec.host;
+  if (kind === null) return null;
+  if (kind === 'not-hostable' || !h) return `${spec.title} is not hostable yet: ${spec.observed?.next ?? 'its source is not in hand.'}`;
+  if (kind === 'not-installed') return `${spec.title} is not installed here: start Timmy with ${h.sourceEnv} naming the app’s folder.`;
+  if (kind === 'no-entry') return `${spec.title}'s folder (${h.sourceEnv}) has no ${h.entry}.`;
+  return `${spec.title} is installed but not built: run npm run build in its folder.`;
 }
 
 /** The response's CSP with frame-ancestors naming `ancestors` (the app's 'none' would refuse Timmy's frame). */
