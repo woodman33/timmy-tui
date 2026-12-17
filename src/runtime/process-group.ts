@@ -69,7 +69,12 @@ export function pidRuns(pid: number): boolean {
   if (!pidAlive(pid)) return false;
   if (process.platform !== 'linux') return true;
   let stat: string;
-  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return true; }
+  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch {
+    // R26: a zombie at the signal check may have been reaped before this read. Then it is gone, and saying "runs" here made
+    // a job record read at that instant not stale, so recovery left its run for a later pass. Only a process the signal
+    // check still finds (one /proc does not show, as with hidepid) is taken to run.
+    return pidAlive(pid);
+  }
   const state = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0];
   return state !== 'Z' && state !== 'X';
 }
