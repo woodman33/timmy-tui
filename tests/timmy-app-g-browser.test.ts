@@ -127,13 +127,23 @@ describe.skipIf(!browserPath)('the 05:03 order\'s G1–G3: one outcome, one setu
     await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-node-kind="image"] img')].map((i) => (i as HTMLImageElement).naturalWidth)), { timeout: 20_000 }).toEqual(expect.arrayContaining([120]));
     // every import lands where the camera reaches: on a full desk, to the right along its rows (the desk grows to hold it),
     // never on top of another card
-    for (let i = 0; i < 5; i++) { await page.click('[data-tool="Import"]'); await page.click('[data-import="from-apps/animate/j1/frame.svg"]'); await page.waitForTimeout(400); }
+    const displayIds = () => page.evaluate(() => [...document.querySelectorAll('.tl-shape[data-shape-type="timmy-display"]')].map((e) => e.getAttribute('data-shape-id')));
+    const importFrame = async () => { await page.click('[data-tool="Import"]'); await page.click('[data-import="from-apps/animate/j1/frame.svg"]'); await page.waitForTimeout(400); };
+    for (let i = 0; i < 4; i++) await importFrame();
+    await expect.poll(() => page.locator('[data-node-kind="image"]').count(), { timeout: 20_000 }).toBe(6);
+    const before = await displayIds();
+    await importFrame();
     await expect.poll(() => page.locator('[data-node-kind="image"]').count(), { timeout: 20_000 }).toBe(7);
+    const made = (await displayIds()).filter((id) => !before.includes(id));
+    expect(made.length, 'the last import made one card').toBe(1);
     const overlaps = await page.evaluate(() => { const r = [...document.querySelectorAll('.tl-shape[data-shape-type="timmy-display"]')].map((e) => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < r.length; i++) for (let k = i + 1; k < r.length; k++) { const a = r[i]; const b = r[k]; if (a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2) n++; } return n; });
     expect(overlaps).toBe(0);
     // the last one is reached by panning along the rows (the Hand tool drags the camera): it comes into the stage (tldraw
-    // draws only what is in view)
-    const last = page.locator('.tl-shape[data-shape-type="timmy-display"]').last();
+    // draws only what is in view). It is the card the last import made, found by its id: tldraw keeps the page's shapes in
+    // the order of their ids, which are random, so the last one in the page is any of the seven. (Found 2026-12-12: where
+    // that was the second import, which lies below the rows the camera is on after the last import, sixty drags along the
+    // rows never brought it into view, and its box was null.)
+    const last = page.locator(`.tl-shape[data-shape-id="${made[0]}"]`);
     const stage = (await page.locator('.ta-stage .tl-container').boundingBox())!;
     await page.click('[data-tool="Hand"]');
     // (the camera may start on either side of it: along the rows first, then back)
